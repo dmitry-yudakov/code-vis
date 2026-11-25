@@ -19,6 +19,7 @@ const SHELL_ICON_PATHS = {
   newChat: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v6M9 10h6',
   archive: 'M3 3h18v5H3zM5 8v13h14V8M10 12h4',
   copy: 'M9 9h12v12H9zM15 9V3H3v12h6',
+  edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
   code: 'm8 8-4 4 4 4m8-8 4 4-4 4m-3-11-2 14',
   plan: 'M9 5h11M9 12h11M9 19h11M3 5h.01M3 12h.01M3 19h.01',
   arrowUpRight: 'M7 17 17 7M7 7h10v10',

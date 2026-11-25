@@ -909,6 +909,13 @@ button:where(:not([class*="Mui"])):disabled { cursor: not-allowed; opacity: .45;
 .approval-heading button { min-width: 28px; padding: 2px; }
 .approval-summary { margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 12px/1.4 var(--mono); }
 .approval-actions { justify-content: flex-end; flex-wrap: wrap; }
+.queued-messages { margin: 0; padding: 2px 4px 2px 10px; list-style: none; display: grid; max-height: 30vh; overflow-y: auto; }
+.queued-message + .queued-message { border-top: 1px solid var(--line); }
+.queued-message-row { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 30px; }
+.queued-message-label { flex: none; color: var(--plot); font-size: 10px; }
+.queued-message-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+.queued-message-row .MuiButton-root { min-width: 0; padding: 1px 8px; }
+.queued-message-row .shell-icon { width: 14px; height: 14px; }
 .approval-review-content pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); }
 .conversation-scroll .chat-message { border: 0; border-radius: 6px; padding: 10px 8px; }
 .conversation-scroll .chat-message.assistant { margin-right: 0; background: transparent; }

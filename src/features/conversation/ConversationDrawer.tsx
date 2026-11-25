@@ -12,7 +12,7 @@ import type { TextFile } from '@/shared/textFiles';
 import type { ThemeName } from '@/shared/design/tokens';
 import type {
   AgentMode, AgentParticipant, AgentProvider, AgentRole, CanvasTarget, InstructionsLine, ModelChoices, ModelSelection,
-  RunDescriptor, SecurityLevel, SessionSnapshot,
+  RunDescriptor, SecurityLevel, SessionSnapshot, UserMessage,
 } from '@/shared/types';
 import { toolActivityLabel, type PendingPermission, type ToolActivityEntry } from '@/features/agents/toolActivity';
 import { ChatMessage } from './ChatMessage';
@@ -32,6 +32,7 @@ import { ShellIcon } from '@/features/shell/ShellIcon';
 import { conversationNavigation } from './messageNavigation';
 import { MessageNavigation } from './MessageNavigation';
 import { SessionArchiveSettings } from './SessionArchiveSettings';
+import { QueuedMessages } from './QueuedMessages';
 
 const STARTER_PROMPTS = [
   { label: 'Explore the project', detail: 'Understand the code and how it fits together', icon: 'code', text: 'Explain the architecture of this project and the main parts of the code.' },
@@ -158,6 +159,7 @@ export function ConversationDrawer({
   const [hasNewActivity, setHasNewActivity] = useState(false);
   const [starterFocus, setStarterFocus] = useState<string>();
   const [reviewRequest, setReviewRequest] = useState<{ id: string; revision: number; scope: string }>();
+  const [queuedEdit, setQueuedEdit] = useState<string>();
   const key = `${session?.machineId || ''}:${session?.id || ''}`;
   useLayoutEffect(() => {
     const anchor = prepend.current;
@@ -227,7 +229,14 @@ export function ConversationDrawer({
     for (const element of candidates) observer.observe(element);
     return () => observer.disconnect();
   }, [inlineDeferredIds, key, loadMessage, messageLoads, onLoadMessage, open, session?.messages, turn?.sequence, visible]);
-  const activitySignature = `${session?.messages.map(message => `${message.id}:${message.status}:${message.role === 'user' ? message.turn?.sequence || 0 : ''}`).join('|')}|${turn?.sequence || 0}|${preview.length}|${toolActivity.length}`;
+  const followUpRun = (message: NonNullable<typeof session>['messages'][number]) => message.role === 'user' && message.id !== liveMessageId
+    && message.turn?.lifecycle === 'queued' ? queuedRuns?.find(run => run.runId === message.turn?.runId) : undefined;
+  // Follow-ups wait above the composer, and an open edit keeps its message there after the turn starts.
+  const waiting = session?.messages.filter((message): message is UserMessage => message.role === 'user'
+    && Boolean(followUpRun(message) || queuedEdit === `${key}:${message.id}`)) || [];
+  const waitingIds = new Set(waiting.map(message => message.id));
+  const transcript = session?.messages.filter(message => !waitingIds.has(message.id)) || [];
+  const activitySignature = `${transcript.map(message => `${message.id}:${message.status}:${message.role === 'user' ? message.turn?.sequence || 0 : ''}`).join('|')}|${turn?.sequence || 0}|${preview.length}|${toolActivity.length}`;
   const jump = () => {
     navigationScrollTop.current = undefined;
     following.current = true;
@@ -256,7 +265,7 @@ export function ConversationDrawer({
     else if (previous !== undefined && previous !== activitySignature) setHasNewActivity(true);
   }, [visible, key, activitySignature, deferredIds?.length]);
   if (!open) return null;
-  const lastMessage = session?.messages[session.messages.length - 1];
+  const lastMessage = transcript[transcript.length - 1];
   const hasAssistantActivity = turn?.entries.some(entry => entry.kind === 'assistant');
   const streamingText = hasAssistantActivity
     ? turn?.entries.some(entry => entry.kind === 'assistant' && !entry.complete && entry.text)
@@ -283,7 +292,7 @@ export function ConversationDrawer({
     navigationScrollTop.current = scroll.scrollTop === before ? undefined : scroll.scrollTop;
     positions.current.set(key, { top: scroll.scrollTop, follow: false });
   };
-  const stops = conversationNavigation(session?.messages || [], turn);
+  const stops = conversationNavigation(transcript, turn);
   const navigation = new Map<string, ReactNode>();
   for (const [kind, ids] of [['user message', stops.users], ['response', stops.responses]] as const) {
     ids.forEach((id, index) => navigation.set(id, <MessageNavigation kind={kind} previous={ids[index - 1]} next={ids[index + 1]} onNavigate={navigate} />));
@@ -291,19 +300,14 @@ export function ConversationDrawer({
   const renderMessage = (message: NonNullable<typeof session>['messages'][number]) => {
     const deferred = deferredIds?.includes(message.id);
     const load = messageLoads[`${key}:${message.id}`];
-    const queued = message.role === 'user' && message.turn?.lifecycle === 'queued'
-      ? queuedRuns?.find(run => run.runId === message.turn?.runId) : undefined;
     const canRunNow = runNowId && message.role === 'user' && message.turn?.runId === runNowId && message.turn.lifecycle === 'queued';
-    const messageState = message.id === liveMessageId ? liveState || 'running' : queued || canRunNow ? 'queued' : undefined;
+    const messageState = message.id === liveMessageId ? liveState || 'running' : canRunNow ? 'queued' : undefined;
     return <div data-deferred-message-id={message.role === 'assistant' && inlineDeferredIds?.includes(message.id) ? message.id : undefined}>
       <ChatMessage
         message={message} theme={theme} participants={session!.participants} activeDiagramId={session?.activeDiagramId}
         navigation={navigation.get(`message:${message.id}`)}
         running={running} liveState={messageState}
         onEditQueuedMessage={messageState === 'queued' && message.role === 'user' && message.turn?.lifecycle === 'queued' && !deferred ? onEditQueuedMessage : undefined}
-        onSteer={queued?.steerRunId && onSteer && !deferred && message.role === 'user'
-          ? () => onSteer(queued.runId, queued.steerRunId!, message.text) : undefined}
-        onRemoveQueued={queued && onRemoveQueued ? () => onRemoveQueued(queued.runId) : undefined}
         onRunNow={canRunNow && onRunNow ? () => onRunNow(runNowId) : undefined}
         executePlanBlocked={nativeClaudeIsolationIssue({ provider: agents.find(agent => agent.id === message.authorId)?.provider || 'claude', execution: session?.execution, level: securityLevel, mode: 'agent', choice: session?.instructions })}
         onSelectDiagram={onSelectDiagram}
@@ -364,7 +368,7 @@ export function ConversationDrawer({
           </Button>
           {historyLoad?.key === key && historyLoad.error && <p role="alert">{historyLoad.error}</p>}
         </div>}
-        {session?.messages.map(message => {
+        {transcript.map(message => {
           if (message.role === 'assistant' && canonicalIds.has(message.id)) return null;
           const record = recordFor(message);
           return <div key={message.id} data-message-id={message.id}
@@ -378,7 +382,7 @@ export function ConversationDrawer({
               renderNavigation={id => navigation.get(id)}
               permissions={record.runId === turn?.runId ? permissions : []} onReview={id => setReviewRequest({ id, revision: Date.now(), scope: `${key}:${turn?.runId || ""}` })}
               renderFinal={id => {
-                const final = session.messages.find(item => item.id === id);
+                const final = session!.messages.find(item => item.id === id);
                 return final ? steeredRuns.has(record.runId) ? false : renderMessage(final) : null;
               }} />}
           </div>;
@@ -421,6 +425,18 @@ export function ConversationDrawer({
         {hasNewActivity && <Button className="jump-latest" onClick={jump}>Jump to latest · New activity</Button>}
         <ApprovalArea key={`${key}:${turn?.runId || ""}`} requests={permissions} agents={agents} deciding={decidingPermission} feedback={permissionFeedback}
           reviewRequest={reviewRequest?.scope === `${key}:${turn?.runId || ""}` ? reviewRequest : undefined} onDecide={onDecidePermission} onStop={onCancel} onRefresh={onRefreshPermissions} />
+        <QueuedMessages items={waiting.map(message => {
+          const run = followUpRun(message);
+          const deferred = deferredIds?.includes(message.id);
+          const editKey = `${key}:${message.id}`;
+          return {
+            id: message.id, text: message.text, queued: Boolean(run), editing: queuedEdit === editKey,
+            onEditingChange: editing => setQueuedEdit(editing ? editKey : undefined),
+            onSave: onEditQueuedMessage && !deferred ? (text, expectedText) => onEditQueuedMessage(message.id, text, expectedText) : undefined,
+            onSteer: run?.steerRunId && onSteer && !deferred ? () => onSteer(run.runId, run.steerRunId!, message.text) : undefined,
+            onRemove: run && onRemoveQueued ? () => onRemoveQueued(run.runId) : undefined,
+          };
+        })} />
         {(!running || queueReady) && sendBlocked && <small className="composer-blocked" role="status">{sendBlocked}</small>}
         <InstructionComposer
           key={key}

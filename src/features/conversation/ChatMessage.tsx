@@ -6,9 +6,7 @@ import Button from '@mui/material/Button';
 import Box from '@mui/material/Box';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
-import TextField from '@mui/material/TextField';
 import Alert from '@mui/material/Alert';
-import { MAX_MESSAGE_TEXT_CHARS } from '@/shared/limits';
 import { ShellIcon } from '@/features/shell/ShellIcon';
 
 import ReactMarkdown from 'react-markdown';
@@ -21,6 +19,7 @@ import { MarkdownTable } from '@/features/markdown/MarkdownTable';
 import { reportAttachmentSummary } from '@/features/reports/reportModel';
 import { imageAttachmentSummary } from './imageAttachments';
 import { CodeBlock } from './CodeBlock';
+import { QueuedMessageEditor } from './QueuedMessages';
 import { RepositoryLink, repositoryUrlTransform } from '@/features/repository/RepositoryFilesProvider';
 
 function attachmentSummary(records: DiagramAttachmentRecord[]): string {
@@ -33,7 +32,7 @@ function attachmentSummary(records: DiagramAttachmentRecord[]): string {
   return `${parts.join(' and ')} attached`;
 }
 
-export function ChatMessage({ message, theme, participants, activeDiagramId, detailsDeferred, detailsLoading, onLoadDetails, running, liveState, executePlanBlocked, onSelectDiagram, onRetry, onExecutePlan, onEditQueuedMessage, onSteer, onRemoveQueued, onRunNow, navigation }: {
+export function ChatMessage({ message, theme, participants, activeDiagramId, detailsDeferred, detailsLoading, onLoadDetails, running, liveState, executePlanBlocked, onSelectDiagram, onRetry, onExecutePlan, onEditQueuedMessage, onRunNow, navigation }: {
   message: ChatMessageType;
   detailsDeferred?: boolean;
   detailsLoading?: boolean;
@@ -48,16 +47,12 @@ export function ChatMessage({ message, theme, participants, activeDiagramId, det
   onRetry?(text: string, participantId: string, mode: AgentMode, reportIds: string[], imageCount: number, files?: TextFile[], uncertain?: boolean, activeFile?: import('@/shared/activeFileContext').ActiveFileContext): void;
   onExecutePlan?(participantId: string): void;
   onEditQueuedMessage?(messageId: string, text: string, expectedText: string): Promise<void>;
-  onSteer?(): Promise<void>;
-  onRemoveQueued?(): Promise<void>;
   onRunNow?(): Promise<void>;
   navigation?: ReactNode;
 }) {
   const [copyState, setCopyState] = useState<'copied' | 'failed'>();
-  const [edit, setEdit] = useState<{ text: string; original: string }>();
-  const [saving, setSaving] = useState(false);
-  const [editError, setEditError] = useState<string>();
-  const [queueAction, setQueueAction] = useState<'steer' | 'remove' | 'run-now'>();
+  const [editing, setEditing] = useState(false);
+  const [runningNow, setRunningNow] = useState(false);
   const [queueError, setQueueError] = useState<string>();
   useEffect(() => {
     if (copyState !== 'copied') return;
@@ -67,12 +62,12 @@ export function ChatMessage({ message, theme, participants, activeDiagramId, det
   const author = participants.find((participant) => participant.id === message.authorId);
   if (message.role === 'user') {
     const addressee = participants.find((participant) => participant.id === message.addressedParticipantId);
-    const runQueueAction = async (kind: NonNullable<typeof queueAction>, action: () => Promise<void>) => {
+    const runNow = async (action: () => Promise<void>) => {
       setQueueError(undefined);
-      setQueueAction(kind);
+      setRunningNow(true);
       try { await action(); }
       catch (error) { setQueueError(error instanceof Error ? error.message : 'The queued message could not be updated.'); }
-      finally { setQueueAction(undefined); }
+      finally { setRunningNow(false); }
     };
     return (
       <article className={`chat-message user ${message.status}`} data-navigation-id={`message:${message.id}`} tabIndex={-1}>
@@ -83,24 +78,9 @@ export function ChatMessage({ message, theme, participants, activeDiagramId, det
             {navigation}
           </Box>
         </div>
-        {edit ? <Box component="form" sx={{ display: 'grid', gap: 1, my: 1 }} onSubmit={async event => {
-          event.preventDefault();
-          if (saving || !edit.text.trim() || !onEditQueuedMessage) return;
-          setSaving(true); setEditError(undefined);
-          try { await onEditQueuedMessage(message.id, edit.text.trim(), edit.original); setEdit(undefined); }
-          catch (error) { setEditError(error instanceof Error ? error.message : 'Could not save. Your edit is kept.'); }
-          finally { setSaving(false); }
-        }}>
-          <TextField autoFocus fullWidth multiline minRows={3} maxRows={12} label="Queued message" value={edit.text} disabled={saving}
-            slotProps={{ htmlInput: { maxLength: MAX_MESSAGE_TEXT_CHARS } }}
-            onChange={event => setEdit({ ...edit, text: event.target.value })} />
-          <Box sx={{ display: 'flex', gap: 1 }}>
-            <Button type="submit" variant="contained" disabled={saving || !edit.text.trim() || liveState !== 'queued'}>{saving ? 'Saving…' : 'Save message'}</Button>
-            <Button type="button" disabled={saving} onClick={() => { setEdit(undefined); setEditError(undefined); }}>Cancel edit</Button>
-          </Box>
-          {liveState !== 'queued' && <Alert severity="warning">This turn has started. Your edit has not been sent.</Alert>}
-          {editError && <Alert severity="error">{editError}</Alert>}
-        </Box> : <p>{message.text}</p>}
+        {editing && onEditQueuedMessage ? <QueuedMessageEditor text={message.text} queued={liveState === 'queued'}
+          onSave={(text, expectedText) => onEditQueuedMessage(message.id, text, expectedText)} onClose={() => setEditing(false)} />
+          : <p>{message.text}</p>}
         {message.diagramAttachments.length > 0 && <div className="message-attachments">{attachmentSummary(message.diagramAttachments)}</div>}
         {message.reportAttachments?.length ? <div className="message-attachments report">{reportAttachmentSummary(message.reportAttachments)}</div> : null}
         {message.imageAttachments?.length ? <div className="message-attachments image">{imageAttachmentSummary(message.imageAttachments)}</div> : null}
@@ -114,12 +94,10 @@ export function ChatMessage({ message, theme, participants, activeDiagramId, det
         {(liveState || message.status !== 'sent' || message.steeredRunId) && (
           <div className="message-state">
             <span>{message.steeredRunId ? 'Steered active turn' : liveState === 'queued' ? 'Queued' : liveState === 'needs-you' ? 'Needs approval' : liveState ? 'Working' : message.status === 'sending' ? 'Checking delivery' : message.status}{message.delivery === 'possibly-sent' ? ' · delivery uncertain' : ''}</span>
-            {liveState === 'queued' && !edit && <div className="message-state-actions">
-              {onRunNow && <Button type="button" disabled={Boolean(queueAction)} title="Skip the wait for earlier sessions to be archived."
-                onClick={() => void runQueueAction('run-now', onRunNow)}>{queueAction === 'run-now' ? 'Starting…' : 'Run now'}</Button>}
-              {(onSteer || queueAction === 'steer') && <Button type="button" disabled={Boolean(queueAction)} onClick={() => { if (onSteer) void runQueueAction('steer', onSteer); }}>{queueAction === 'steer' ? 'Steering…' : 'Steer'}</Button>}
-              {onEditQueuedMessage && <Button type="button" aria-label="Edit message" disabled={Boolean(queueAction)} onClick={() => { setEdit({ text: message.text, original: message.text }); setEditError(undefined); }}>Edit</Button>}
-              {onRemoveQueued && <Button type="button" disabled={Boolean(queueAction)} onClick={() => void runQueueAction('remove', onRemoveQueued)}>{queueAction === 'remove' ? 'Removing…' : 'Remove'}</Button>}
+            {liveState === 'queued' && !editing && <div className="message-state-actions">
+              {onRunNow && <Button type="button" disabled={runningNow} title="Skip the wait for earlier sessions to be archived."
+                onClick={() => void runNow(onRunNow)}>{runningNow ? 'Starting…' : 'Run now'}</Button>}
+              {onEditQueuedMessage && <Button type="button" aria-label="Edit message" disabled={runningNow} onClick={() => setEditing(true)}>Edit</Button>}
             </div>}
             {onRetry && !running && !liveState && message.status !== 'sending' && <Button type="button" onClick={() => onRetry(message.text, message.addressedParticipantId, message.mode || 'ask',
               message.reportAttachments?.map((report) => report.reportId) || [], message.imageAttachments?.length || 0, message.fileAttachments?.map(({ name, text }) => ({ name, text })), message.status === 'sending' || message.delivery === 'possibly-sent', message.activeFile)}>Retry</Button>}

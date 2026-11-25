@@ -57,6 +57,8 @@ for (const [theme, width] of [['light', 1280], ['dark', 320]] as const) {
     const input = conversation.getByRole('textbox', { name: 'Instruction', exact: true });
     const queue = conversation.getByRole('button', { name: 'Queue', exact: true });
     const message = (text: string) => conversation.locator('.chat-message.user').filter({ hasText: text });
+    const queuedList = conversation.getByRole('list', { name: 'Queued messages', exact: true });
+    const queued = (text: string) => queuedList.getByRole('listitem').filter({ hasText: text });
     await conversation.getByLabel(/^Mode: /).click();
     await page.getByRole('radio', { name: 'Ask', exact: true }).click();
     await input.fill('[wait-for-steer] Hold for a clarification.');
@@ -67,16 +69,19 @@ for (const [theme, width] of [['light', 1280], ['dark', 320]] as const) {
     await input.fill('Do this afterwards.');
     await expect(queue).toBeInViewport();
     await input.press('Enter');
-    await expect(message('Do this afterwards.').getByText('Queued', { exact: true })).toBeVisible();
+    await expect(queued('Do this afterwards.')).toBeVisible();
+    await expect(message('Do this afterwards.')).toHaveCount(0);
+    expect((await queuedList.boundingBox())!.y + (await queuedList.boundingBox())!.height)
+      .toBeLessThanOrEqual((await conversation.locator('.instruction-composer').boundingBox())!.y);
     await expect(input).toHaveValue('');
     await input.fill('Drop this follow-up.');
     await queue.click();
-    await expect(message('Drop this follow-up.').getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
-    await message('Drop this follow-up.').getByRole('button', { name: 'Remove', exact: true }).click();
+    await queued('Drop this follow-up.').getByRole('button', { name: 'Remove queued message', exact: true }).click();
+    await expect(queued('Drop this follow-up.')).toHaveCount(0);
     await expect(message('Drop this follow-up.')).toContainText('cancelled');
     await input.fill('Please change direction.');
     await queue.click();
-    await expect(message('Please change direction.').getByRole('button', { name: 'Steer', exact: true })).toBeVisible();
+    await expect(queued('Please change direction.').getByRole('button', { name: 'Steer', exact: true })).toBeVisible();
     await expect(conversation.getByRole('button', { name: 'Cancel', exact: true })).toBeEnabled();
     await input.fill('Keep this unsent draft.');
     await expect(queue).toBeEnabled();
@@ -89,14 +94,14 @@ for (const [theme, width] of [['light', 1280], ['dark', 320]] as const) {
 
     await page.reload();
     await expect(input).toHaveValue('Keep this unsent draft.');
-    const followUp = message('Do this afterwards.');
-    await followUp.getByRole('button', { name: 'Edit message', exact: true }).click();
+    await queued('Do this afterwards.').getByRole('button', { name: 'Edit message', exact: true }).click();
     await conversation.getByRole('textbox', { name: 'Queued message', exact: true }).fill('Do the revised follow-up afterwards.');
     await conversation.getByRole('button', { name: 'Save message', exact: true }).click();
-    await expect(message('Do the revised follow-up afterwards.')).toBeVisible();
+    await expect(queued('Do the revised follow-up afterwards.')).toBeVisible();
     expect((await runs()).active[0].runId).toBe(activeRunId);
 
-    await message('Please change direction.').getByRole('button', { name: 'Steer', exact: true }).click();
+    await queued('Please change direction.').getByRole('button', { name: 'Steer', exact: true }).click();
+    await expect(queued('Please change direction.')).toHaveCount(0);
     await expect(message('Please change direction.')).toContainText('Steered active turn');
     const replies = conversation.locator('.chat-message.assistant.complete');
     await expect(replies).toHaveCount(2);
@@ -133,7 +138,7 @@ test('attaches the promoted follow-up while another session is open', async ({ p
     await input.fill(text);
     await expect(conversation.getByRole('button', { name: 'Queue', exact: true })).toBeEnabled();
     await input.press('Enter');
-    await expect(conversation.locator('.chat-message.user').filter({ hasText: text }).getByText('Queued', { exact: true })).toBeVisible();
+    await expect(conversation.getByRole('list', { name: 'Queued messages', exact: true }).getByRole('listitem').filter({ hasText: text })).toBeVisible();
   }
   const { active, followUps } = await (await request.get(`${origin}/api/agent/runs?sessionId=${first.id}`)).json() as RunDiscovery;
   const [successor, steering] = followUps!;
