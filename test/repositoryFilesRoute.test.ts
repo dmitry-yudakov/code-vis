@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({ denied: undefined as Response | undefined, resolve: vi.fn(), file: vi.fn(), directory: vi.fn(), search: vi.fn() }));
 vi.mock('@/server/config', () => ({ getConfig: () => ({ repositoriesRoot: '/repositories', repositoryDiscoveryDepth: 1 }) }));
 vi.mock('@/server/devices/deviceAuthorization', () => ({ authorizeDeviceRequest: async () => state.denied }));
-vi.mock('@/server/repository/checkoutRegistry', () => ({ getCheckoutRegistry: () => ({ resolve: state.resolve }) }));
+vi.mock('@/server/repository/checkoutRegistry', () => ({ getCheckoutRegistry: () => ({ resolve: state.resolve, resolveForFileRecheck: state.resolve }) }));
 vi.mock('@/server/repository/repositoryFiles', async importOriginal => ({
   ...await importOriginal<typeof import('@/server/repository/repositoryFiles')>(),
   readRepositoryFile: state.file, listRepositoryDirectory: state.directory, listRepositoryFiles: state.search,
@@ -58,6 +58,32 @@ it('lists the root with an omitted path, while file reads require a path', async
   expect((await files(new Request('http://localhost/api/repository/files?checkoutId=alpha'))).status).toBe(200);
   expect(state.directory).toHaveBeenCalledWith('/repositories/alpha', '');
   expect((await file(new Request('http://localhost/api/repository/file?checkoutId=alpha'))).status).toBe(400);
+});
+
+it('validates file contents after authorization before returning an unchanged response', async () => {
+  const request = (etag?: string) => file(new Request('http://localhost/api/repository/file?checkoutId=alpha&path=README.md', {
+    headers: etag ? { 'If-None-Match': etag } : undefined,
+  }));
+  const original = await request();
+  const etag = original.headers.get('ETag');
+  expect(etag).toBeTruthy();
+  expect(await original.json()).toEqual({ file: { path: 'README.md', text: '# Read me' } });
+  const unchanged = await request(etag!);
+  expect(unchanged.status).toBe(304);
+  expect(unchanged.headers.get('Cache-Control')).toBe('no-store');
+  expect(await unchanged.text()).toBe('');
+
+  state.file.mockResolvedValueOnce({ path: 'README.md', text: '# See me!' });
+  const changed = await request(etag!);
+  expect(changed.status).toBe(200);
+  expect(changed.headers.get('ETag')).not.toBe(etag);
+  expect(await changed.json()).toEqual({ file: { path: 'README.md', text: '# See me!' } });
+
+  state.file.mockRejectedValueOnce(new RepositoryFileError('Not found.', 404));
+  expect((await request(etag!)).status).toBe(404);
+  state.denied = new Response(null, { status: 401 });
+  expect((await request(etag!)).status).toBe(401);
+  expect(state.file).toHaveBeenCalledTimes(4);
 });
 
 it('search authorizes before resolving and listing, and serves only the resolved checkout', async () => {

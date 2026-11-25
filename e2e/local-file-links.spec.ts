@@ -1,7 +1,7 @@
 import { sessionTab } from './session-tabs';
 import { selectWorkspaceView } from './workspace-navigation';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AssistantMessage, CheckoutsResponse, DurableSession, PublicSession, UserMessage } from '../src/shared/types';
 import { createTurn, finishTurn, updateActivity } from '../src/shared/turnActivity';
@@ -224,6 +224,105 @@ test('source highlighting preserves multiline tokens and exact text through a re
   await page.getByRole('button', { name: 'Missing', exact: true }).click();
   await expect(source).toHaveText('<b>Plain text</b>');
   await expect(source.locator('b, [class^="hljs-"]')).toHaveCount(0);
+});
+
+test('the visible file catches disk edits and recovers from replacement without losing its view', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const folder = await mkdtemp(path.resolve('test/fixtures/projects/alpha/file-refresh-'));
+  const filename = path.join(folder, 'live.md');
+  const replacement = path.join(folder, 'saved.tmp');
+  const text = (version: string) => Array.from({ length: 250 }, (_, index) => `Line ${index + 1} ${version}`).join('\n');
+  try {
+    await writeFile(filename, text('one'));
+    await openConversation(page, request);
+    await page.getByRole('navigation', { name: 'Views', exact: true }).getByRole('button', { name: 'Files', exact: true }).click();
+    const files = page.getByRole('list', { name: 'Repository files', exact: true });
+    await files.getByRole('button', { name: path.basename(folder), exact: true }).click();
+    await files.getByRole('button', { name: 'live.md', exact: true }).click();
+    const viewer = activeFile(page);
+    await viewer.getByRole('button', { name: 'Source', exact: true }).click();
+    const source = viewer.getByLabel('File source');
+    const scroll = viewer.locator('.diff-inspector-scroll');
+    await expect(source).toContainText('Line 250 one');
+    await viewer.getByRole('button', { name: 'Wrap text' }).click();
+    await scroll.evaluate(node => { node.scrollTop = 500; });
+
+    await writeFile(replacement, text('two'));
+    await rename(replacement, filename);
+    await expect(source).toContainText('Line 250 two', { timeout: 8_000 });
+    await expect(viewer.getByRole('button', { name: 'Wrap text' })).toHaveAttribute('aria-pressed', 'false');
+    expect(await scroll.evaluate(node => node.scrollTop)).toBe(500);
+
+    await rm(filename);
+    await expect(viewer.getByRole('alert')).toContainText('no longer exists', { timeout: 8_000 });
+    await expect(source).toContainText('Line 250 two');
+    expect(await scroll.evaluate(node => node.scrollTop)).toBe(500);
+    await writeFile(filename, text('new'));
+    await expect(source).toContainText('Line 250 new', { timeout: 8_000 });
+    await expect(viewer.getByRole('alert')).toHaveCount(0);
+    expect(await scroll.evaluate(node => node.scrollTop)).toBe(500);
+    const unchanged = await page.waitForResponse(response => response.status() === 304
+      && new URL(response.url()).searchParams.get('path') === `${path.basename(folder)}/live.md`, { timeout: 8_000 });
+    expect(await unchanged.request().headerValue('If-None-Match')).toBe(await unchanged.headerValue('ETag'));
+    await expect(source).toContainText('Line 250 new');
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test('automatic file reads pause while hidden and preserve manual refresh during a slow check', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
+  const reads: string[] = [];
+  let title = 'First preview';
+  let delay = false;
+  let release: (() => void) | undefined;
+  await page.route('**/api/repository/file?*', async route => {
+    const path = new URL(route.request().url()).searchParams.get('path')!;
+    reads.push(path);
+    if (path !== 'docs/file-links.md') return route.fallback();
+    const text = `# ${title}`;
+    if (delay) {
+      delay = false;
+      await new Promise<void>(resolve => { release = resolve; });
+    }
+    return route.fulfill({ json: { file: { path, text } } });
+  });
+  await openConversation(page, request);
+  await page.getByRole('button', { name: 'Package file', exact: true }).click();
+  await expect(activeFile(page).getByLabel('File source')).toContainText('alpha');
+  await page.getByRole('button', { name: 'Document', exact: true }).click();
+  await expect(activeFile(page).getByRole('heading', { name: title })).toBeVisible();
+  const before = reads.length;
+  await pane(page).getByRole('button', { name: 'Hide file view', exact: true }).click();
+  await expect(pane(page)).toBeHidden();
+  await page.clock.fastForward(3_500);
+  expect(reads).toHaveLength(before);
+
+  await page.locator('.app-header').getByRole('button', { name: 'File view', exact: true }).click();
+  const setVisibility = (visibilityState: 'hidden' | 'visible') => page.evaluate(value => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, visibilityState);
+  await setVisibility('hidden');
+  await page.clock.fastForward(3_500);
+  expect(reads).toHaveLength(before);
+
+  title = 'Updated preview';
+  await setVisibility('visible');
+  await page.clock.runFor(200);
+  await expect(activeFile(page).getByRole('heading', { name: title })).toBeVisible();
+  expect(reads.slice(before)).toEqual(['docs/file-links.md']);
+
+  delay = true;
+  await page.clock.fastForward(3_500);
+  await expect.poll(() => Boolean(release)).toBe(true);
+  title = 'Manual refresh';
+  await activeFile(page).getByRole('button', { name: 'Refresh file' }).click();
+  await page.clock.fastForward(3_500);
+  expect(reads).toHaveLength(before + 2);
+  release!();
+  await expect(activeFile(page).getByRole('heading', { name: title })).toBeVisible({ timeout: 1_500 });
 });
 
 test('missing file recovery and outside paths retain tabs; late reads cannot replace a new selection', async ({ page, request }) => {

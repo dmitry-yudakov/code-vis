@@ -2,8 +2,8 @@
 
 import { useEffect } from 'react';
 
-/** Activation refreshes only the repository view the user can currently see. No polling. */
-export function useRepositoryAutoRefresh(active: boolean, refresh: () => void) {
+/** Revalidate visible repository content when the browser becomes active. */
+export function useRepositoryAutoRefresh(active: boolean, refresh: () => void, { refreshOnOpen = true } = {}) {
   useEffect(() => {
     if (!active) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -12,7 +12,7 @@ export function useRepositoryAutoRefresh(active: boolean, refresh: () => void) {
       if (document.visibilityState === 'hidden') return;
       timer = setTimeout(refresh, 150);
     };
-    if (document.visibilityState !== 'hidden') refresh();
+    if (refreshOnOpen && document.visibilityState !== 'hidden') refresh();
     window.addEventListener('focus', activate);
     document.addEventListener('visibilitychange', activate);
     return () => {
@@ -20,5 +20,5 @@ export function useRepositoryAutoRefresh(active: boolean, refresh: () => void) {
       window.removeEventListener('focus', activate);
       document.removeEventListener('visibilitychange', activate);
     };
-  }, [active, refresh]);
+  }, [active, refresh, refreshOnOpen]);
 }

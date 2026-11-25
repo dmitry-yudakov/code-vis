@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -32,6 +32,27 @@ describe('CheckoutRegistry', () => {
     const checkouts = await new CheckoutRegistry(root).list();
     expect(checkouts).toHaveLength(1);
     expect(checkouts[0].relativePath).toBe('.');
+  });
+
+  it('rechecks a known marked checkout without rediscovering siblings and rejects a replaced path', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'codeai-file-recheck-'));
+    try {
+      const checkoutPath = path.join(root, 'alpha');
+      await mkdir(checkoutPath);
+      await writeFile(path.join(checkoutPath, 'package.json'), '{}');
+      const registry = new CheckoutRegistry(root);
+      const [checkout] = await registry.refresh();
+      const refresh = vi.spyOn(registry, 'refresh');
+      await expect(registry.resolveForFileRecheck(checkout.id)).resolves.toEqual(checkout);
+      expect(refresh).not.toHaveBeenCalled();
+
+      const moved = path.join(root, 'moved');
+      await rename(checkoutPath, moved);
+      await symlink(moved, checkoutPath);
+      await expect(registry.resolveForFileRecheck(checkout.id)).rejects.toThrow('Checkout no longer resolves');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('keeps nested checkout ids resolvable when the root gains a repository marker', async () => {

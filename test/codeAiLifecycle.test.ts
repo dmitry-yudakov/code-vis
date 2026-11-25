@@ -101,11 +101,11 @@ describe('the managed server’s lifecycle', () => {
     expect(registry.acquireMaintenance()).toBe('acquired');
   });
 
-  it('closes admission and waits for actual Git helper leases before starting the build', async () => {
+  it.each([false, true])('closes admission and waits for checkout read leases (creation compatible: %s)', async creationCompatible => {
     const { bridge, sent } = fakeBridge();
     const registry = new RunRegistry();
     const lifecycle = new CodeAiLifecycle(bridge, registry);
-    const read = registry.acquireCheckoutRead('/checkout')!;
+    const read = registry.acquireCheckoutRead('/checkout', undefined, creationCompatible)!;
     expect(registry.list().active).toEqual([]);
     expect(lifecycle.start()).toMatchObject({ accepted: true, snapshot: { phase: 'suspending' } });
     expect(sent).toEqual([]);

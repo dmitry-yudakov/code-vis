@@ -205,7 +205,12 @@ export class RunRegistry implements MaintenanceLease {
       && run.checkoutPath !== checkoutPath && pathContains(run.checkoutPath, checkoutPath))) return undefined;
     const token = Symbol();
     this.checkoutReaders.set(token, { path: checkoutPath, creationCompatible });
-    return () => { this.checkoutReaders.delete(token); this.schedule(); this.notifyChanges(); };
+    return () => {
+      this.checkoutReaders.delete(token);
+      this.schedule();
+      // The scheduler publishes starts. Maintenance also needs release notifications to drain leases.
+      if (!creationCompatible || this.maintenance) this.notifyChanges();
+    };
   }
 
   /** Recovery cannot reorder runnable accepted work. Ideas waiting for session archives yield. */

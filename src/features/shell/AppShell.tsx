@@ -491,7 +491,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   }) || [], [checkouts, session?.repositories]);
   const fileRepositories = useMemo(() => (session?.repositories || selectedProject?.repositories || []).filter(binding => binding.hostId === hostId)
     .sort((a, b) => Number(b.role === 'primary') - Number(a.role === 'primary'))
-    .flatMap(binding => checkouts.filter(checkout => checkout.id === binding.checkoutId).map(checkout => ({ id: checkout.id, name: checkout.name }))), [session?.repositories, selectedProject?.repositories, checkouts, hostId]);
+    .flatMap(binding => checkouts.filter(checkout => checkout.id === binding.checkoutId)
+      .map(({ id, name, worktree }) => ({ id, name, worktree }))), [session?.repositories, selectedProject?.repositories, checkouts, hostId]);
   const repositoryFiles = useRepositoryFileWorkspace({ scope: session?.id || projectScope,
     parentScope: session?.projectId ? JSON.stringify([machineId, session.projectId]) : undefined,
     repositories: fileRepositories, apiBase: repositoryApiBase, docker: session?.execution === 'docker', onOpen: panelLayout.openFiles });
@@ -3517,7 +3518,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       )}
 
       {!loading && !arenaOpen && (session || projectWorkspace) && <div className="file-view-region" hidden={!panelLayout.filesShown}>
-        <RepositoryFilePane visible={panelLayout.filesShown} paneControl={paneControl('files', 'File view')} onHide={panelLayout.closeFiles} revision={repositoryChanges.revision} />
+        <RepositoryFilePane visible={panelLayout.filesShown && !immersiveActive} paneControl={paneControl('files', 'File view')} onHide={panelLayout.closeFiles} revision={repositoryChanges.revision} />
         {panelLayout.filesShown && !maximized && !compact && (!panelLayout.canvasHidden || panelLayout.conversationShown) && <div
           className="panel-resize-handle repository-resize-handle" role="separator" tabIndex={0}
           aria-label="Resize file view" aria-orientation="vertical" aria-valuemin={320}

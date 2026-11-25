@@ -73,6 +73,22 @@ describe('machine API gateway', () => {
     expect(new Headers(init.headers).get('origin')).toBeNull();
   });
 
+  it('forwards conditional file reads and bodyless unchanged responses to the browser', async () => {
+    const etag = 'W/"file-version"';
+    fetchMock.mockResolvedValue(new Response(null, { status: 304, headers: { ETag: etag } }));
+    const response = await proxyMachineRequest(REMOTE_ID, ['repository', 'file'], new Request(
+      `https://home.test/api/machines/${REMOTE_ID}/repository/file?checkoutId=executor&path=README.md`,
+      { headers: { 'If-None-Match': etag } },
+    ));
+    const [target, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(target.href).toBe('https://laptop.test:3023/api/repository/file?checkoutId=executor&path=README.md');
+    expect(new Headers(init.headers).get('If-None-Match')).toBe(etag);
+    expect(response.status).toBe(304);
+    expect(response.headers.get('ETag')).toBe(etag);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(response.body).toBeNull();
+  });
+
   it('round-trips executing-machine turn identities, Unicode tool results and full approval reviews', async () => {
     const runId = crypto.randomUUID();
     const turn = updateActivity(createTurn(runId, crypto.randomUUID(), 'remote-agent', new Date().toISOString()), 2,

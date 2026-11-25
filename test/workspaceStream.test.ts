@@ -7,6 +7,17 @@ import { RunRegistry } from '@/server/runs/runRegistry';
 afterEach(() => vi.useRealTimers());
 
 describe('shared workspace snapshots', () => {
+  it('does not invalidate the workspace when a read-only checkout lease is released', () => {
+    const registry = new RunRegistry();
+    const changed = vi.fn();
+    const release = registry.subscribeChanges(changed);
+    registry.acquireCheckoutRead('/repo', undefined, true)!();
+    expect(changed).not.toHaveBeenCalled();
+    registry.acquireCheckoutRead('/repo')!();
+    expect(changed).toHaveBeenCalledOnce();
+    release();
+  });
+
   it('expires recent run discovery without a later polling request', async () => {
     vi.useFakeTimers();
     const registry = new RunRegistry(2);

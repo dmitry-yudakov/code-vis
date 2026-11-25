@@ -754,6 +754,10 @@ executing machine. `RepositoryFilePane` renders them independently of repository
 the shell owns pane visibility, width and maximize. Scope changes clear tabs and abort reads.
 Source reads retain the existing bounded, authorized file routes; diff tabs use the same Git
 diff route and refresh revision as repository review. Contents and tabs are not durable records.
+The visible source or Markdown tab checks every three seconds and on browser activation. Managed
+worktrees check every 15 seconds because each read verifies their Git linkage. Unchanged reads
+return no file body. Rechecks may reuse up to 30 seconds of checkout discovery, with the selected
+checkout and file path verified on each read.
 
 `src/server/repository/gitRepository.ts` runs a fixed set of read-only git invocations without a
 shell, in the selected repository checkout, with bounded output

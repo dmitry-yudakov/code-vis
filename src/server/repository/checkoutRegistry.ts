@@ -10,6 +10,7 @@ const REPOSITORY_MARKERS = [
   'pnpm-lock.yaml', 'pyproject.toml', 'go.mod', 'Cargo.toml', 'pom.xml',
 ];
 const IGNORED = new Set(['node_modules', 'dist', 'build', 'coverage', '.next', '.next-e2e', 'out', 'target']);
+const FILE_RECHECK_DISCOVERY_MS = 30_000;
 
 function isContained(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
@@ -34,6 +35,8 @@ function checkoutId(realPath: string): string {
 }
 
 export class CheckoutRegistry {
+  private discovery?: { root: string; completedAt: number; checkouts: ReadonlyMap<string, ServerCheckout> };
+
   constructor(
     private readonly configuredRoot: string,
     private readonly discoveryDepth = 1,
@@ -58,7 +61,7 @@ export class CheckoutRegistry {
     while (queue.length) {
       const current = queue.shift()!;
       const candidate = await realpath(current.directory).catch(() => undefined);
-      if (!candidate || !isContained(root, candidate)) continue;
+      if (candidate !== current.directory || !isContained(root, candidate)) continue;
       if (await isRepository(candidate)) {
         candidates.push({ realPath: candidate, relativePath: path.relative(root, candidate).split(path.sep).join('/') });
       }
@@ -68,8 +71,9 @@ export class CheckoutRegistry {
     }
     if (!candidates.length) {
       for (const name of immediateChildren) {
-        const candidate = await realpath(path.join(root, name)).catch(() => undefined);
-        if (candidate && isContained(root, candidate)) candidates.push({ realPath: candidate, relativePath: name });
+        const directory = path.join(root, name);
+        const candidate = await realpath(directory).catch(() => undefined);
+        if (candidate === directory && isContained(root, candidate)) candidates.push({ realPath: candidate, relativePath: name });
       }
     }
 
@@ -96,6 +100,7 @@ export class CheckoutRegistry {
         checkouts.set(checkout.id, checkout);
       }
     }
+    this.discovery = { root, completedAt: performance.now(), checkouts };
     return [...checkouts.values()];
   }
 
@@ -114,17 +119,36 @@ export class CheckoutRegistry {
     return Promise.all(ids.map(async (id) => {
       const checkout = checkouts.get(id);
       if (!checkout) throw new Error('Unknown checkout');
-      if (checkout.worktree) {
-        const record = (await readWorktreeRecords(this.config!.dataDir)).find((item) => item.checkoutId === id);
-        if (!record) throw new Error('Managed checkout is no longer registered.');
-        return resolveManagedWorktree(record, this.config!);
-      }
-      const current = await realpath(checkout.realPath);
-      if (!isContained(rootRealPath, current) || current !== checkout.realPath) {
-        throw new Error('Checkout no longer resolves within the configured repositories root');
-      }
-      return checkout;
+      return this.verifyCheckout(checkout, rootRealPath);
     }));
+  }
+
+  /** Use recent discovery for file rechecks while proving the selected checkout on each read. */
+  async resolveForFileRecheck(id: string): Promise<ServerCheckout> {
+    const discovery = this.discovery;
+    const checkout = discovery?.checkouts.get(id);
+    if (discovery && checkout && performance.now() - discovery.completedAt < FILE_RECHECK_DISCOVERY_MS) {
+      const root = await realpath(this.configuredRoot);
+      if (root === discovery.root) {
+        const verified = await this.verifyCheckout(checkout, root);
+        // Marker-free fallback checkouts depend on discovery across the configured root.
+        if (verified.worktree || await isRepository(verified.realPath)) return verified;
+      }
+    }
+    return this.resolve(id);
+  }
+
+  private async verifyCheckout(checkout: ServerCheckout, rootRealPath: string): Promise<ServerCheckout> {
+    if (checkout.worktree) {
+      const record = (await readWorktreeRecords(this.config!.dataDir)).find((item) => item.checkoutId === checkout.id);
+      if (!record) throw new Error('Managed checkout is no longer registered.');
+      return resolveManagedWorktree(record, this.config!);
+    }
+    const current = await realpath(checkout.realPath);
+    if (!isContained(rootRealPath, current) || current !== checkout.realPath) {
+      throw new Error('Checkout no longer resolves within the configured repositories root');
+    }
+    return checkout;
   }
 
   async resolve(id: string): Promise<ServerCheckout> {

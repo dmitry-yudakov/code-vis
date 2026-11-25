@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
 import Link from '@mui/material/Link';
@@ -12,17 +13,19 @@ import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MarkdownTable } from '@/features/markdown/MarkdownTable';
 import { ShellIcon } from '@/features/shell/ShellIcon';
-import type { GitChangedFile } from '@/shared/types';
+import type { CheckoutSummary, GitChangedFile } from '@/shared/types';
 import { openTab, closeTab, resolveTab, tabFileContext, type FileTabs } from './repositoryFileTabs';
 import type { ActiveFileContext } from '@/shared/activeFileContext';
 import type { RepositoryFile } from '@/shared/repositoryFiles';
 import { localFileLink, type LocalFileLink } from './localFileLinks';
 import { MarkdownPreviewCodeBlock } from './MarkdownPreviewCodeBlock';
 import { RepositoryFileSource } from './RepositoryFileSource';
+import { useRepositoryAutoRefresh } from './useRepositoryAutoRefresh';
 
 type OpenFile = (link: LocalFileLink, checkoutId?: string) => void;
+type FileRepository = Pick<CheckoutSummary, 'id' | 'name' | 'worktree'>;
 interface FilesContextValue extends FileTabs {
-  repositories: { id: string; name: string }[];
+  repositories: FileRepository[];
   apiBase: string;
   openFile: OpenFile;
   openDiff(checkoutId: string, file: GitChangedFile): void;
@@ -46,7 +49,7 @@ export const useOpenRepositoryFile = () => {
 export function useRepositoryFileWorkspace({ scope, parentScope, repositories, apiBase, docker = false, onOpen }: {
   scope: string;
   parentScope?: string;
-  repositories: { id: string; name: string }[];
+  repositories: FileRepository[];
   apiBase: string;
   docker?: boolean;
   onOpen(emptyPane: boolean): void;
@@ -174,17 +177,20 @@ export function RepositoryLink({ href, children, documentPath, checkoutId }: {
   return <span title={local ? 'Attach a repository to open this file.' : href}>{children}</span>;
 }
 
+const FILE_REFRESH_INTERVAL_MS = 3_000;
+const WORKTREE_FILE_REFRESH_INTERVAL_MS = 15_000;
+
 export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, active, navigation, onResolved }: {
-  link: LocalFileLink; checkoutId?: string; repositories: { id: string; name: string }[]; apiBase: string;
+  link: LocalFileLink; checkoutId?: string; repositories: FileRepository[]; apiBase: string;
   active: boolean; navigation: number; onResolved(checkoutId: string, path: string): void;
 }) {
   const [result, setResult] = useState<{ file: RepositoryFile; checkoutId: string }>();
   const [error, setError] = useState<string>();
-  const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState(Boolean(link.line) || !/\.(md|markdown)$/i.test(link.path));
   const [wrap, setWrap] = useState(true);
   const content = useRef<HTMLDivElement>(null);
+  const readFile = useRef<(foreground?: boolean) => void>(undefined);
   const resolvedCallback = useRef(onResolved);
   resolvedCallback.current = onResolved;
   const lastNavigation = useRef<number>(undefined);
@@ -192,30 +198,82 @@ export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, 
     : link.path.startsWith('/') ? repositories : repositories.slice(0, 1)).map(item => item.id));
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
+    setResult(undefined);
     setError(undefined);
     // Relative chat references belong to the primary repository. Absolute references may name
     // any bound repository; the server proves containment separately for each candidate.
     const candidates = JSON.parse(candidateIds) as string[];
-    void (async () => {
-      for (const candidate of candidates) {
-        const query = new URLSearchParams({ checkoutId: candidate, path: link.path });
-        const response = await fetch(`${apiBase}/repository/file?${query}`, { cache: 'no-store', signal: controller.signal });
-        const data = await response.json() as { file?: RepositoryFile; error?: string };
-        if (response.status === 404 && candidates.length > 1) continue;
-        if (!response.ok || !data.file) throw new Error(data.error || 'Could not open this file.');
-        if (!controller.signal.aborted) {
-          setResult({ file: data.file, checkoutId: candidate });
-          resolvedCallback.current(candidate, data.file.path);
-        }
+    let lastRead: typeof result;
+    let etag: string | null = null;
+    let reading = false;
+    let pendingManualRead = false;
+    const read = async (foreground = false) => {
+      if (reading) {
+        if (foreground) pendingManualRead = true;
         return;
       }
-      throw new Error('File not found in this conversation’s repositories.');
-    })().catch((reason: unknown) => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not open this file.');
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [apiBase, candidateIds, link.path, revision]);
+      reading = true;
+      if (foreground) setLoading(true);
+      try {
+        const available = lastRead ? [lastRead.checkoutId] : candidates;
+        for (const candidate of available) {
+          const query = new URLSearchParams({ checkoutId: candidate, path: link.path });
+          const headers = !foreground && etag ? { 'If-None-Match': etag } : undefined;
+          const response = await fetch(`${apiBase}/repository/file?${query}`, { cache: 'no-store', signal: controller.signal, headers });
+          if (controller.signal.aborted) return;
+          if (response.status === 304 && etag) {
+            setError(undefined);
+            return;
+          }
+          const data = await response.json() as { file?: RepositoryFile; error?: string };
+          if (controller.signal.aborted) return;
+          if (response.status === 404 && available.length > 1) continue;
+          if (!response.ok || !data.file) throw new Error(data.error || 'Could not open this file.');
+          const sameFile = lastRead?.checkoutId === candidate && lastRead.file.path === data.file.path;
+          if (!sameFile || lastRead?.file.text !== data.file.text) {
+            lastRead = { file: data.file, checkoutId: candidate };
+            setResult(lastRead);
+          }
+          if (!sameFile) resolvedCallback.current(candidate, data.file.path);
+          etag = response.headers.get('ETag');
+          setError(undefined);
+          return;
+        }
+        throw new Error('File not found in this conversation’s repositories.');
+      } catch (reason: unknown) {
+        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not open this file.');
+      } finally {
+        reading = false;
+        if (!controller.signal.aborted) {
+          if (foreground) setLoading(false);
+          if (pendingManualRead) {
+            pendingManualRead = false;
+            void read(true);
+          }
+        }
+      }
+    };
+    readFile.current = foreground => { void read(foreground); };
+    readFile.current(true);
+    return () => {
+      readFile.current = undefined;
+      controller.abort();
+    };
+  }, [apiBase, candidateIds, link.path]);
+  const refresh = useCallback(() => readFile.current?.(), []);
+  const retry = () => readFile.current?.(true);
+  useRepositoryAutoRefresh(active, refresh, { refreshOnOpen: false });
+  const resolvedCheckoutId = result?.checkoutId || checkoutId;
+  // Managed worktree access verifies the source's Git metadata on each read.
+  const interval = repositories.some(repo => repo.worktree && (!resolvedCheckoutId || repo.id === resolvedCheckoutId))
+    ? WORKTREE_FILE_REFRESH_INTERVAL_MS : FILE_REFRESH_INTERVAL_MS;
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') refresh();
+    }, interval);
+    return () => window.clearInterval(timer);
+  }, [active, interval, refresh]);
   const file = result?.file;
   const lines = useMemo(() => file?.text.split('\n') || [], [file]);
   const lineExists = Boolean(link.line && link.line <= lines.length);
@@ -236,7 +294,7 @@ export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, 
   return <section className="repository-inspector diff-inspector repository-file-viewer">
       <header className="diff-inspector-header">
         <div><span className="eyebrow">{repositories.find(item => item.id === result?.checkoutId)?.name || 'Repository'} · read only</span><strong title={file?.path || link.path}>Repository file: {file?.path || link.path}</strong></div>
-        <IconButton aria-label="Refresh file" disabled={loading} onClick={() => setRevision(value => value + 1)}><ShellIcon name="refresh" /></IconButton>
+        <IconButton aria-label="Refresh file" disabled={loading} onClick={retry}><ShellIcon name="refresh" /></IconButton>
       </header>
       <div className="diff-inspector-toolbar">
         {markdown && <ToggleButtonGroup size="small" exclusive value={source ? 'source' : 'preview'} aria-label="File view"
@@ -244,12 +302,13 @@ export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, 
           <ToggleButton value="preview">Preview</ToggleButton><ToggleButton value="source">Source</ToggleButton>
         </ToggleButtonGroup>}
         {source && <ToggleButton size="small" value="wrap" selected={wrap} onChange={() => setWrap(!wrap)} aria-label="Wrap text">Wrap</ToggleButton>}
-        <span className="diff-preview-source">Current working-tree file{lineExists ? ` · Line ${link.line}${link.endLine ? `–${Math.min(link.endLine, lines.length)}` : ''}` : ''}</span>
+        <span className="diff-preview-source">{file && error ? 'Last readable version' : 'Current working-tree file'}{lineExists ? ` · Line ${link.line}${link.endLine ? `–${Math.min(link.endLine, lines.length)}` : ''}` : ''}</span>
+        {file && error && <Alert severity="warning" sx={{ width: '100%', overflowWrap: 'anywhere' }}>{error}</Alert>}
       </div>
       <div ref={content} className="diff-inspector-scroll">
-        {loading ? <div className="repository-state" role="status"><p>Reading file…</p></div>
-          : error ? <div className="repository-state error" role="alert"><strong>File unavailable</strong><p>{error}</p><Button onClick={() => setRevision(value => value + 1)}>Try again</Button></div>
-          : file && (source ? <>
+        {!file && loading && <div className="repository-state" role="status"><p>Reading file…</p></div>}
+        {!file && !loading && error && <div className="repository-state error" role="alert"><strong>File unavailable</strong><p>{error}</p><Button onClick={retry}>Try again</Button></div>}
+        {file && (source ? <>
             {link.line && !lineExists && <p role="status">Line {link.line} is beyond this file ({lines.length} lines).</p>}
             <RepositoryFileSource file={file} wrap={wrap} lines={lines} line={lineExists ? link.line : undefined} endLine={link.endLine} />
           </> : <article className="assistant-blocks diff-markdown-preview" aria-label="Markdown preview">

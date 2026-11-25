@@ -15,7 +15,7 @@ async function boundedBody(request: Request): Promise<ArrayBuffer | undefined> {
   return (await boundedRequestBody(request, MAX_PROXY_BODY_BYTES)).buffer;
 }
 
-function responseHeaders(remote: Response): Headers {
+function responseHeaders(remote: Response, repositoryFile: boolean): Headers {
   const headers = new Headers();
   for (const name of [
     'content-type', 'cache-control', 'x-content-type-options', 'content-security-policy',
@@ -24,6 +24,8 @@ function responseHeaders(remote: Response): Headers {
     const value = remote.headers.get(name);
     if (value) headers.set(name, value.slice(0, 500));
   }
+  const etag = repositoryFile ? remote.headers.get('etag') : null;
+  if (etag) headers.set('ETag', etag.slice(0, 500));
   headers.set('Cache-Control', 'no-store');
   return headers;
 }
@@ -52,6 +54,9 @@ export async function proxyMachineRequest(
     });
     const contentType = request.headers.get('content-type');
     if (contentType) headers.set('Content-Type', contentType.slice(0, 200));
+    const repositoryFile = target.pathname === '/api/repository/file';
+    const validator = repositoryFile ? request.headers.get('if-none-match') : null;
+    if (validator) headers.set('If-None-Match', validator.slice(0, 500));
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
@@ -71,7 +76,7 @@ export async function proxyMachineRequest(
       clearTimeout(timeout);
       request.signal.removeEventListener('abort', abort);
     }
-    const response = new Response(remote.body, { status: remote.status, headers: responseHeaders(remote) });
+    const response = new Response(remote.body, { status: remote.status, headers: responseHeaders(remote, repositoryFile) });
     return pathSegments[0] === 'agent' && ['message', 'stream'].includes(pathSegments[1])
       ? withBrowserRunBudget(request, response) : response;
   } catch (error) {
