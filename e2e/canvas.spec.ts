@@ -172,7 +172,7 @@ test('creates, annotates, revises, restores, and exports a canvas session', asyn
     const host = new URL(request.url()).hostname;
     if (host === 'fonts.googleapis.com' || host === 'fonts.gstatic.com') externalFontRequests.push(request.url());
   });
-  await page.goto('/');
+  await page.goto('/?project=none');
   await expect(page.getByRole('heading', { name: 'Good ideas start here.', exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.fonts.status)).toBe('loaded');
   const fontVariables = await page.evaluate(() => {
@@ -317,14 +317,10 @@ test('creates, annotates, revises, restores, and exports a canvas session', asyn
   await expect(page.locator('.canvas-titleblock strong')).toHaveText('Diagram 1');
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('code-ai:web2:v1:')))).toEqual([]);
 
-  // A separate browser context hydrates the same committed host session after selecting its project.
+  // A separate browser context hydrates the same committed host session from its URL.
   const secondContext = await page.context().browser()!.newContext();
   const secondPage = await secondContext.newPage();
-  await secondPage.goto('/');
-  if (!(await secondPage.locator('.project-search-trigger').textContent())?.includes(WORKSPACE_NAME)) {
-    await secondPage.locator('.project-search-trigger').click();
-    await secondPage.getByRole('option', { name: new RegExp(WORKSPACE_NAME) }).click();
-  }
+  await secondPage.goto(page.url());
   await expect(secondPage.locator('.canvas-titleblock strong')).toHaveText('Diagram 2');
   await secondContext.close();
 
@@ -337,9 +333,7 @@ test('creates, annotates, revises, restores, and exports a canvas session', asyn
 });
 
 test('keeps a repository-free loose session usable and durable', async ({ page }) => {
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: /No project.*Loose sessions/ }).click();
+  await page.goto('/?project=none');
   await startSession(page);
   const manager = page.getByRole('region', { name: 'Session repositories' });
   await expect(manager).toContainText('Attach a repository to enable agent turns');
@@ -370,7 +364,7 @@ test('loads the bounded spatial room on demand and restores its device-only layo
     if (request.url().startsWith('http') && new URL(request.url()).hostname !== '127.0.0.1') externalRequests.push(request.url());
   });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/');
+  await page.goto('/?project=none');
   await createNamedProject(page, name);
   await startSession(page);
   await ensureRepository(page);
@@ -489,9 +483,7 @@ test('loads the bounded spatial room on demand and restores its device-only layo
 
   const secondContext = await page.context().browser()!.newContext();
   const secondPage = await secondContext.newPage();
-  await secondPage.goto('/');
-  await secondPage.locator('.project-search-trigger').click();
-  await secondPage.getByRole('option', { name: new RegExp(name) }).click();
+  await secondPage.goto(page.url());
   await expect(secondPage.getByRole('button', { name: 'Flat', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(await secondPage.evaluate(() => window.__CODEAI_SPATIAL_INSTRUMENTATION__)).toBeUndefined();
   let abortedSpatialChunk = false;
@@ -547,7 +539,7 @@ test('enters and cleans up the immersive workspace through an injectable XR adap
     };
   });
 
-  const response = await page.goto('/');
+  const response = await page.goto('/?project=none');
   expect(response?.headers()['permissions-policy']).toBe('xr-spatial-tracking=(self)');
   await createNamedProject(page, `E2E immersive ${Date.now()}`);
   await startSession(page);
@@ -621,7 +613,7 @@ test('enters and cleans up the immersive workspace through an injectable XR adap
 });
 
 test('keeps multiple session views and their device layout usable during background work', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?project=none');
   await expect(page.locator('.new-session-menu > button')).toBeVisible();
   await createNamedProject(page, `Background views ${Date.now()}`);
   await startSession(page);
@@ -681,7 +673,7 @@ test('keeps multiple session views and their device layout usable during backgro
 });
 
 test('runs two turns, queues a third, and recovers background approval and promotion', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?project=none');
   await createNamedProject(page, `Concurrent workspace ${Date.now()}`);
 
   await startSession(page);
@@ -738,7 +730,7 @@ test('runs two turns, queues a third, and recovers background approval and promo
 });
 
 test('routes Arena views through browser history without remounting the shell', async ({ page, request }) => {
-  await page.goto('/');
+  await page.goto('/?project=none');
   await expect(page.locator('.app-shell')).toBeVisible();
   await page.locator('.app-shell').evaluate((shell) => { shell.setAttribute('data-route-sentinel', 'preserved'); });
 
@@ -791,7 +783,7 @@ test('orchestrates cross-project attention, archives from the Inbox, and starts 
   page.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept(); });
   const alphaProject = `Arena Alpha ${Date.now()}`;
   const betaProject = `Arena Beta ${Date.now()}`;
-  await page.goto('/');
+  await page.goto('/?project=none');
 
   await createNamedProject(page, alphaProject);
   await startSession(page);
@@ -901,7 +893,7 @@ test('archives and restores an idle session from the Arena', async ({ page, requ
   const dialogs: string[] = [];
   page.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept(); });
   const projectName = `Arena archive ${Date.now()}`;
-  await page.goto('/');
+  await page.goto('/?project=none');
   await createNamedProject(page, projectName);
   await startSession(page);
   const projects = (await (await request.get('/api/projects')).json()) as {
@@ -959,7 +951,7 @@ test('archives the open session from the More menu', async ({ page, request }) =
   const dialogs: string[] = [];
   page.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept(); });
   const projectName = `Menu archive ${Date.now()}`;
-  await page.goto('/');
+  await page.goto('/?project=none');
   await createNamedProject(page, projectName);
   await startSession(page);
   await startSession(page);
@@ -1023,7 +1015,7 @@ test('stacks notices as toasts in the canvas corner and lets only what can wait 
   const dialogs: string[] = [];
   page.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept(); });
   await page.clock.install();
-  await page.goto('/');
+  await page.goto('/?project=none');
   await createNamedProject(page, `Toasts ${Date.now()}`);
   await startSession(page);
   await showCanvas(page);
@@ -1190,12 +1182,12 @@ test.describe('touch notifications', () => {
   });
 });
 
-/** A project of its own, bound to the alpha fixture, which the shell opens first as the newest. */
+/** Open a project of its own bound to the alpha fixture. */
 async function openAlphaProject(page: Page, request: APIRequestContext, name: string) {
   const { checkouts } = await (await request.get('/api/checkouts')).json() as { checkouts: Array<{ id: string; name: string }> };
   const alpha = checkouts.find((checkout) => checkout.name === 'alpha')!;
-  await request.post('/api/projects', { data: { name: `${name} ${Date.now()}`, checkoutIds: [alpha.id] } });
-  await page.goto('/');
+  const { project } = await (await request.post('/api/projects', { data: { name: `${name} ${Date.now()}`, checkoutIds: [alpha.id] } })).json();
+  await page.goto(`/?project=${project.id}`);
   await startSession(page);
 }
 
@@ -1262,7 +1254,7 @@ test('keeps a toast on screen beside the Spatial room, at every width', async ({
 });
 
 test('separates replay from live recovery events and keeps terminal actions per session', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?project=none');
   await createNamedProject(page, `Recovery outcomes ${Date.now()}`);
 
   await startSession(page);
@@ -1331,7 +1323,7 @@ test('separates replay from live recovery events and keeps terminal actions per 
 });
 
 test('preserves device views when the session catalog request fails', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?project=none');
   await startSession(page);
   const draft = `preserve this draft ${Date.now()}`;
   await page.getByRole('complementary', { name: 'Conversation' }).locator('textarea').fill(draft);
@@ -1360,23 +1352,24 @@ test('preserves device views when the session catalog request fails', async ({ p
 test('explains sessions hidden because a newer CodeAI wrote them, only while there are some', async ({ page, request }) => {
   const projectName = `Newer format ${Date.now()}`;
   const { project } = await (await request.post('/api/projects', { data: { name: projectName, checkoutIds: [] } })).json();
-  expect((await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).status()).toBe(201);
-  // The newest project opens first, so the Arena below has to switch projects to reach the session.
-  await request.post('/api/projects', { data: { name: `${projectName} (opens first)`, checkoutIds: [] } });
+  const created = await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } });
+  expect(created.status()).toBe(201);
+  const { session } = await created.json();
+  const { project: other } = await (await request.post('/api/projects', { data: { name: `${projectName} (other)`, checkoutIds: [] } })).json();
   let newerFormatSessions = 2;
   await page.route('**/api/health', async (route) => {
     const upstream = await route.fetch();
     await route.fulfill({ response: upstream, json: { ...await upstream.json(), newerFormatSessions } });
   });
   const notice = page.getByRole('status').filter({ hasText: 'newer CodeAI' });
-  await page.goto('/');
+  await page.goto(`/?project=${other.id}`);
   await expect(notice).toHaveText(/^2 sessions were written by a newer CodeAI and are hidden here\./);
-  await expect(page.locator('.project-search-trigger')).toContainText('(opens first)');
+  await expect(page.locator('.project-search-trigger')).toContainText(other.name);
   // Opening another project's session from the Arena reloads this machine's catalog, not its health.
   await page.getByRole('link', { name: 'Arena', exact: true }).click();
   const arena = page.getByRole('main', { name: 'Arena' });
   await arena.getByRole('tab', { name: /Active/ }).click();
-  await arena.getByRole('region', { name: projectName }).getByRole('link', { name: /^Open / }).click();
+  await arena.locator(`a[href="/?session=${session.id}"]`).click();
   await expect(page.locator('.project-search-trigger')).toContainText(projectName);
   await expect(notice).toHaveText(/^2 sessions were written by a newer CodeAI and are hidden here\./);
   await notice.getByRole('button', { name: 'Dismiss notification' }).click();
@@ -1395,7 +1388,7 @@ test('explains sessions hidden because a newer CodeAI wrote them, only while the
 });
 
 test('sketches a blank canvas and sends the drawing as the instruction', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?project=none');
   await startSession(page);
   await ensureRepository(page);
   await closeConversation(page);
@@ -1430,8 +1423,9 @@ test('sketches a blank canvas and sends the drawing as the instruction', async (
 });
 
 test('discovers, reattaches, and cancels a turn that outlives a reload', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?project=none');
   await startSession(page);
+  await ensureRepository(page);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
   await conversation.locator('textarea').fill('Wait for reload cancellation.');
   await conversation.getByRole('button', { name: 'Send' }).click();
@@ -1452,7 +1446,7 @@ test('discovers, reattaches, and cancels a turn that outlives a reload', async (
 test('recovers a host-wide run in its canonical project scope', async ({ page }) => {
   const ownerProject = `ZZZ run owner ${Date.now()}`;
   const landingProject = `AAA reload landing ${Date.now()}`;
-  await page.goto('/');
+  await page.goto('/?project=none');
   await createNamedProject(page, ownerProject);
   await createNamedProject(page, landingProject);
   await page.locator('.project-search-trigger').click();
@@ -1474,7 +1468,7 @@ test('recovers a host-wide run in its canonical project scope', async ({ page })
 });
 
 test('traces an Agent run without implying progress and shifts to wait for approval', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?project=none');
   await startSession(page);
   await ensureRepository(page);
   await showCanvas(page);
@@ -1497,7 +1491,7 @@ test('traces an Agent run without implying progress and shifts to wait for appro
 });
 
 test('adds a role participant and performs an explicit quick handoff', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?project=none');
   await startSession(page);
   await ensureRepository(page);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
@@ -1560,7 +1554,7 @@ test('adds a role participant and performs an explicit quick handoff', async ({ 
 });
 
 test('sends each agent\'s own model and effort, keeps them across a reload, and fits a phone', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?project=none');
   await startSession(page);
   await ensureRepository(page);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
@@ -1682,12 +1676,12 @@ test('sends each agent\'s own model and effort, keeps them across a reload, and 
 
 test('starts new sessions and agents at this device\'s last mode, model, and effort', async ({ page, request }) => {
   // A project of its own with a repository, so the only open views are the ones this test starts and
-  // a turn can run. The newest project opens first.
+  // a turn can run.
   const projectName = `Remembered choices ${Date.now()}`;
   const { checkouts } = await (await request.get('/api/checkouts')).json() as { checkouts: { id: string }[] };
   const { project } = await (await request.post('/api/projects', { data: { name: projectName, checkoutIds: [checkouts[0].id] } }))
     .json() as { project: { id: string } };
-  await page.goto('/');
+  await page.goto(`/?project=${project.id}`);
   await expect(page.locator('.project-search-trigger')).toContainText(projectName);
   await startSession(page);
   await showCanvas(page);
@@ -1806,8 +1800,8 @@ test('starts new sessions and agents at this device\'s last mode, model, and eff
 test('offers Auto only where the provider advertises it and remembers it for new Local sessions', async ({ page, request }) => {
   const projectName = `Auto mode ${Date.now()}`;
   const { checkouts } = await (await request.get('/api/checkouts')).json() as { checkouts: { id: string }[] };
-  await request.post('/api/projects', { data: { name: projectName, checkoutIds: [checkouts[0].id] } });
-  await page.goto('/');
+  const { project } = await (await request.post('/api/projects', { data: { name: projectName, checkoutIds: [checkouts[0].id] } })).json();
+  await page.goto(`/?project=${project.id}`);
   await expect(page.locator('.project-search-trigger')).toContainText(projectName);
   await startSession(page);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
@@ -1872,8 +1866,8 @@ test('attaches from the composer, picks a mode from the keyboard, and names the 
   expect(disabled.ok()).toBe(true);
   const projectName = `E2E composer ${Date.now()}`;
   const { checkouts } = await (await request.get('/api/checkouts')).json() as { checkouts: { id: string; name: string }[] };
-  await request.post('/api/projects', { data: { name: projectName, checkoutIds: [checkouts.find((checkout) => checkout.name === 'alpha')!.id] } });
-  await page.goto('/');
+  const { project } = await (await request.post('/api/projects', { data: { name: projectName, checkoutIds: [checkouts.find((checkout) => checkout.name === 'alpha')!.id] } })).json();
+  await page.goto(`/?project=${project.id}`);
   await expect(page.locator('.project-search-trigger')).toContainText(projectName);
   await startSession(page);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
@@ -2012,7 +2006,7 @@ test('picks side-panel views from the activity bar, leaves focus, and reaches th
     { path: 'two.ts', status: 'untracked', staged: false, unstaged: true },
   ] } } }));
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto('/?project=none');
   await page.locator('.project-search-trigger').click();
   await page.getByRole('option', { name: new RegExp(name) }).click();
   await startSession(page);
@@ -2081,7 +2075,7 @@ test('opens and hides the canvas for a wide conversation, and never hides it wit
   const name = `Canvas toggle ${Date.now()}`;
   await request.post('/api/projects', { data: { name, checkoutIds: [checkouts.find((checkout) => checkout.name === 'alpha')!.id] } });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto('/?project=none');
   await page.locator('.project-search-trigger').click();
   await page.getByRole('option', { name: new RegExp(name) }).click();
   await startSession(page);
@@ -2331,7 +2325,7 @@ test('docks only the panels that fit the live shell width', async ({ page, reque
 test('switches themes, repaints Mermaid, and keeps attachment composites light', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.addInitScript(() => localStorage.setItem('code-ai:theme', 'dark'));
-  await page.goto('/');
+  await page.goto('/?project=none');
 
   const root = page.locator('html');
   await expect(root).toHaveAttribute('data-theme', 'dark');

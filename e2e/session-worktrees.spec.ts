@@ -62,7 +62,7 @@ test('gear launches an independent worktree while the source task waits for appr
     } });
     return route.fulfill({ status: response.status(), json: await response.json() });
   });
-  await page.goto(origin);
+  await page.goto(`${origin}/?session=${sourceSession.id}`);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
   await expect(sessionTab(page, sourceSession.id)).toHaveAttribute('aria-selected', 'true');
   await conversation.locator('.mode-menu > button').click();
@@ -117,8 +117,7 @@ test('execution and managed checkout choices remain independent in the desktop l
     for (const checkout of data.checkouts) if (!checkout.worktree) delete checkout.worktreeCreation?.dockerUnavailableReason;
     await route.fulfill({ response, json: data });
   });
-  await page.goto(origin); await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: 'No project' }).click();
+  await page.goto(`${origin}/?project=none`);
   await page.getByRole('button', { name: 'New session', exact: true }).click();
   const form = page.locator('.desktop-picker-paper:visible').getByRole('form', { name: 'Create project session' });
   await form.getByRole('combobox', { name: 'Repository', exact: true }).selectOption({ label: 'source' });
@@ -153,7 +152,7 @@ for (const theme of ['light', 'dark']) test(`creates and retains a managed workt
   const sourceId = checkouts.find((checkout) => !checkout.worktree)!.id;
   const name = `Worktree ${theme} ${Date.now()}`;
   const { project } = await (await page.request.post(`${origin}/api/projects`, { data: { name, checkoutIds: [sourceId] } })).json();
-  await page.goto(origin); await page.locator('.project-search-trigger').click(); await page.getByRole('option', { name: new RegExp(name) }).click();
+  await page.goto(`${origin}/?project=${project.id}`);
   const form = page.getByRole('form', { name: 'Create project session' });
   await expect(form.getByRole('combobox', { name: 'Session checkout' })).toHaveValue('current');
   await form.getByRole('combobox', { name: 'Session checkout' }).selectOption('worktree');
@@ -201,7 +200,7 @@ for (const theme of ['light', 'dark']) test(`creates and retains a managed workt
 });
 
 test('retries a lost creation response with the same identity and exposes managed binding restrictions', async ({ page }) => {
-  await page.goto(origin); await page.locator('.project-search-trigger').click(); await page.getByRole('option', { name: 'No project' }).click();
+  await page.goto(`${origin}/?project=none`);
   await page.getByRole('button', { name: 'New session', exact: true }).click();
   const form = page.locator('.desktop-picker-paper:visible').getByRole('form', { name: 'Create project session' });
   await form.getByRole('combobox', { name: 'Repository', exact: true }).selectOption({ label: 'source' });

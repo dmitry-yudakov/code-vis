@@ -10,9 +10,7 @@ async function openSession(page: Page, request: APIRequestContext, provider: Age
     name: `Context usage ${Date.now()}`, checkoutIds: [checkouts.find(item => item.name === 'alpha')!.id],
   } })).json() as { project: DurableProject };
   const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider } })).json() as { session: PublicSession };
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(project.name) }).click();
+  await page.goto(`/?session=${session.id}`);
   await expect(sessionTab(page, session.id)).toHaveAttribute('aria-selected', 'true');
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
   await expect(conversation).toBeVisible();

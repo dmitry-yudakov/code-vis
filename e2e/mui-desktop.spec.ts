@@ -151,8 +151,8 @@ for (const theme of ['light', 'dark'] as const) {
     await page.addInitScript((appearance) => { localStorage.clear(); localStorage.setItem('code-ai:theme', appearance); }, theme);
     const { checkouts } = await (await request.get('/api/checkouts')).json();
     const { project } = await (await request.post('/api/projects', { data: { name: 'MUI visual fixture', checkoutIds: [checkouts.find((item: { name: string }) => item.name === 'alpha').id] } })).json();
-    await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } });
-    await page.goto('/');
+    const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json();
+    await page.goto(`/?session=${session.id}`);
     const conversation = page.getByRole('complementary', { name: 'Conversation' });
     await expect(conversation.getByRole('textbox', { name: 'Instruction' })).toBeFocused();
     await expectScreenshot(conversation.locator('.drawer-composer'), `composer-${theme}-${width}.png`);
@@ -174,7 +174,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.addInitScript((appearance) => { localStorage.clear(); localStorage.setItem('code-ai:theme', appearance); }, theme);
     const { checkouts } = await (await request.get('/api/checkouts')).json();
     const { project } = await (await request.post('/api/projects', { data: { name: 'A long project name for the desktop visual fixture', checkoutIds: [checkouts.find((item: { name: string }) => item.name === 'alpha').id] } })).json();
-    await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } });
+    const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json();
     await page.route('**/api/sessions**', async (route) => {
       const response = await route.fetch();
       const body = await response.json();
@@ -195,7 +195,7 @@ for (const theme of ['light', 'dark'] as const) {
       }
       await fulfillArenaSnapshot(route, { response, json: body });
     });
-    await page.goto('/');
+    await page.goto(`/?session=${session.id}`);
     const activeSession = width === 360 ? page.getByRole('button', { name: 'Session', exact: true })
       : page.getByRole('tablist', { name: 'Open session views', exact: true }).getByRole('tab', { selected: true });
     await expect(activeSession).toHaveText('Review the parser and its long session title');
@@ -218,14 +218,14 @@ for (const theme of ['light', 'dark'] as const) {
     await page.addInitScript((appearance) => { localStorage.clear(); localStorage.setItem('code-ai:theme', appearance); }, theme);
     const { checkouts } = await (await request.get('/api/checkouts')).json();
     const { project } = await (await request.post('/api/projects', { data: { name: 'MUI panels fixture', checkoutIds: [checkouts.find((item: { name: string }) => item.name === 'alpha').id] } })).json();
-    await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } });
+    const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json();
     await page.route('**/api/repository/status?*', (route) => route.fulfill({ json: { tree: {
       isRepository: true, branch: 'feature/a-long-branch-name-for-review', files: [
         { path: 'src/features/a-long-directory/working-tree.ts', status: 'modified', staged: false, unstaged: true },
         { path: 'src/new-file.ts', status: 'untracked', staged: false, unstaged: true },
       ],
     } } }));
-    await page.goto('/');
+    await page.goto(`/?session=${session.id}`);
     if (width === 1440) await page.getByRole('button', { name: 'Canvas', exact: true }).click();
     if (width === 360) await page.getByRole('button', { name: /^(Conversation|Chat)/ }).click();
     await selectWorkspaceView(page, /^Repository/);
@@ -287,8 +287,8 @@ test('screenshots detect a deliberately changed control', async ({ page }) => {
 test('keyboard opening keeps exactly one composer picker visible', async ({ page, request }) => {
   const { checkouts } = await (await request.get('/api/checkouts')).json();
   const { project } = await (await request.post('/api/projects', { data: { name: 'Keyboard picker fixture', checkoutIds: [checkouts.find((item: { name: string }) => item.name === 'alpha').id] } })).json();
-  await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } });
-  await page.goto('/');
+  const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json();
+  await page.goto(`/?session=${session.id}`);
   const composer = page.locator('.instruction-composer');
   const attach = composer.getByRole('button', { name: 'Attach', exact: true });
   const mode = composer.getByRole('button', { name: /^Mode:/ });

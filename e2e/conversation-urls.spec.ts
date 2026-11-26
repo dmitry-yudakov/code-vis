@@ -33,6 +33,28 @@ async function expectSession(page: Page, session: PublicSession) {
   await expect(composer(page)).toBeVisible();
 }
 
+for (const width of [1440, 390]) test(`the app entry opens Arena after visiting a conversation at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  const { session } = await fixture(request);
+  await page.goto(href(session));
+  await composer(page).fill('Keep this draft when returning to Arena');
+
+  await page.goto('/');
+  await expect(page).toHaveURL('/arena');
+  const arena = page.getByRole('main', { name: 'Arena', exact: true });
+  const sessionLink = arena.locator(`a[href="${href(session)}"]`);
+  await expect(sessionLink).toBeVisible();
+  await expect(composer(page)).toHaveCount(0);
+  await page.reload();
+  await expect(page).toHaveURL('/arena');
+  await sessionLink.click();
+  await expect(page).toHaveURL(href(session));
+  await expect(composer(page)).toHaveValue('Keep this draft when returning to Arena');
+  await page.goBack();
+  await expect(page).toHaveURL('/arena');
+  await expect(arena).toBeVisible();
+});
+
 for (const device of [
   { name: 'desktop', width: 1440, hasTouch: false, autoFocus: true },
   { name: 'phone-width', width: 390, hasTouch: false, autoFocus: false },

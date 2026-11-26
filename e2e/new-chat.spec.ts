@@ -10,10 +10,7 @@ async function openSource(page: Page, request: APIRequestContext, loose = false)
   const data = { ...(loose ? {} : { projectId: project.id }), provider: 'codex', role: 'tester', instructions: 'global' };
   const { session } = await (await request.post('/api/sessions', { data })).json() as { session: PublicSession };
   const { session: sibling } = await (await request.post('/api/sessions', { data })).json() as { session: PublicSession };
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: loose ? 'No project' : new RegExp(project.name) }).click();
-  await sessionTab(page, sibling.id).click();
+  await page.goto(`/?session=${sibling.id}`);
   await sessionTab(page, session.id).click();
   return { session, sibling };
 }

@@ -226,8 +226,8 @@ for (const section of ['inbox', 'archived']) {
 
 test('the conversation project picker still creates and selects a project', async ({ page, request }) => {
   const source = (await (await request.post('/api/projects', { data: { name: `Picker source ${Date.now()}` } })).json()).project as DurableProject;
-  await request.post('/api/sessions', { data: { projectId: source.id, provider: 'claude' } });
-  await page.goto('/');
+  const { session } = await (await request.post('/api/sessions', { data: { projectId: source.id, provider: 'claude' } })).json();
+  await page.goto(`/?session=${session.id}`);
   const picker = page.locator('.project-search-trigger');
   await expect(picker).toContainText(source.name);
   await picker.click();

@@ -12,7 +12,7 @@ This follows the device/workspace navigation slice of [the vision](../docs/visio
 ## Implementation (where the code is)
 
 - [workspaceLocation.ts:1](../src/features/shell/workspaceLocation.ts#L1) validates URL identity
-  and builds host-default links, keeping explicit empty workspaces distinct from legacy `/`.
+  and builds host-default links, keeping explicit empty workspaces distinct from the app entry at `/`.
 - [AppShell.tsx:139](../src/features/shell/AppShell.tsx#L139) owns persistent navigation;
   `navigateWorkspace` at line 165 integrates query history, and the resolver at line 721 determines
   machine/project before initial scope reconciliation.
@@ -36,7 +36,7 @@ This follows the device/workspace navigation slice of [the vision](../docs/visio
 2. Preserve `/arena`, `/arena/inbox`, `/arena/archived`. A project-only workspace URL preserves
    the selected project when no conversation is open, including No project.
 3. URLs win over saved focus on direct entry, refresh, browser restoration and Back/Forward.
-   Canonicalize an unqualified initial `/` once its existing fallback has resolved. Keep one
+   Send `/` without a workspace destination to `/arena`. Keep one
    mounted shell across navigation; opening links in a new tab works through real anchors.
    Query-only changes use Next's integrated native browser history without fetching a server page.
 4. Keep drafts, canvas and panel layout outside URLs. Keep each browser tab's workspace in

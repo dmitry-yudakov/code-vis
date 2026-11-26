@@ -169,9 +169,8 @@ test.afterEach(async ({ request }) => {
 });
 
 test('pastes and drops images into the composer as chips and sends them with the message', async ({ page, request }) => {
-  const { project, session } = await projectWith(request, `Images ${Date.now()}`, 'alpha');
-  await page.goto('/');
-  await selectProject(page, project.name);
+  const { session } = await projectWith(request, `Images ${Date.now()}`, 'alpha');
+  await page.goto(`/?session=${session.id}`);
   const composer = page.locator('.instruction-composer textarea');
   const chips = page.locator('.attachment-chip.image');
   const send = page.getByRole('button', { name: 'Send', exact: true });
@@ -301,9 +300,8 @@ test('pastes and drops images into the composer as chips and sends them with the
 });
 
 test('sends a transparent image on white, and refuses one it cannot bring within the bounds', async ({ page, request }) => {
-  const { project } = await projectWith(request, `Image bounds ${Date.now()}`, 'alpha');
-  await page.goto('/');
-  await selectProject(page, project.name);
+  const { session } = await projectWith(request, `Image bounds ${Date.now()}`, 'alpha');
+  await page.goto(`/?session=${session.id}`);
   const chips = page.locator('.attachment-chip.image');
   const notices = page.getByRole('region', { name: 'Notifications' }).locator('.toast');
 
@@ -336,9 +334,8 @@ test('sends a transparent image on white, and refuses one it cannot bring within
 });
 
 test('an Execute plan turn leaves the composer\'s images for the next message', async ({ page, request }) => {
-  const { project, session } = await projectWith(request, `Image plan ${Date.now()}`, 'alpha');
-  await page.goto('/');
-  await selectProject(page, project.name);
+  const { session } = await projectWith(request, `Image plan ${Date.now()}`, 'alpha');
+  await page.goto(`/?session=${session.id}`);
   const composer = page.locator('.instruction-composer textarea');
   const chips = page.locator('.attachment-chip.image');
   const answers = page.locator('.chat-message.assistant.complete');
@@ -366,9 +363,8 @@ test('an Execute plan turn leaves the composer\'s images for the next message', 
 });
 
 test('takes a real file drag on the composer and refuses one anywhere else, with the conversation open or closed', async ({ page, request }, testInfo) => {
-  const { project } = await projectWith(request, `Image drags ${Date.now()}`, 'alpha');
-  await page.goto('/');
-  await selectProject(page, project.name);
+  const { session } = await projectWith(request, `Image drags ${Date.now()}`, 'alpha');
+  await page.goto(`/?session=${session.id}`);
   const chips = page.locator('.attachment-chip.image');
   const conversationToggle = page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: /^(Conversation|Chat)/ });
   const file = await pngFile(page, testInfo.outputPath('screenshot.png'), 120, 80);
@@ -428,8 +424,7 @@ test('opens screenshot chips on the canvas, keeps ink per image and session, and
   test.setTimeout(90_000);
   const { project, session } = await projectWith(request, `Image canvas ${Date.now()}`, 'alpha');
   const neighbour = await projectWith(request, `Image neighbour ${Date.now()}`, 'alpha');
-  await page.goto('/');
-  await selectProject(page, project.name);
+  await page.goto(`/?session=${session.id}`);
   await chooseMode(page, 'Ask');
   // Leave a durable sketch attached: the image frame must not replace its export viewport.
   await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Canvas', exact: true }).click();
@@ -510,9 +505,8 @@ test('opens screenshot chips on the canvas, keeps ink per image and session, and
 
 test('keeps screenshot ink before acceptance and preserves new image ink after cancellation', async ({ page, request }) => {
   test.setTimeout(90_000);
-  const { project } = await projectWith(request, `Image canvas failures ${Date.now()}`, 'alpha');
-  await page.goto('/');
-  await selectProject(page, project.name);
+  const { session } = await projectWith(request, `Image canvas failures ${Date.now()}`, 'alpha');
+  await page.goto(`/?session=${session.id}`);
   await chooseMode(page, 'Ask');
   await deliverImage(page, 'paste', 320, 200);
   const chip = page.locator('.attachment-chip.image');
@@ -574,10 +568,10 @@ test('keeps screenshot ink before acceptance and preserves new image ink after c
 
 
 test('opens screenshot drawing as the selected full-width module on a narrow screen', async ({ page, request }) => {
-  const { project } = await projectWith(request, `Narrow image canvas ${Date.now()}`, 'alpha');
+  const { session } = await projectWith(request, `Narrow image canvas ${Date.now()}`, 'alpha');
   await page.setViewportSize({ width: 600, height: 800 });
-  await page.goto('/');
-  await selectProject(page, project.name);
+  await page.goto(`/?session=${session.id}`);
+  await expect(page.locator('.instruction-composer textarea')).toBeVisible();
   await deliverImage(page, 'paste', 320, 200);
   await expect(page.locator('.attachment-chip.image')).toHaveCount(1);
   await page.getByRole('button', { name: 'Open image 1 on canvas' }).click();
@@ -598,8 +592,7 @@ test('keeps the sending session canvas frame when navigation occurs during image
     text: 'Draw a simple architecture', mode: 'ask', diagramAttachments: [],
   } });
   expect(answer.ok()).toBe(true);
-  await page.goto('/');
-  await selectProject(page, project.name);
+  await page.goto(`/?session=${session.id}`);
   await chooseMode(page, 'Ask');
   await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Canvas', exact: true }).click();
   await page.getByRole('button', { name: /Start a sketch/ }).click();

@@ -1,4 +1,3 @@
-import { sessionTab } from './session-tabs';
 import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 import type { CheckoutsResponse, PublicSession } from '../src/shared/types';
@@ -9,10 +8,7 @@ async function openConversation(page: Page, request: APIRequestContext) {
     name: `Conversation title ${Date.now()}`, checkoutIds: [checkouts.find(item => item.name === 'alpha')!.id],
   } })).json();
   const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json() as { session: PublicSession };
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(project.name) }).click();
-  await sessionTab(page, session.id).click();
+  await page.goto(`/?session=${session.id}`);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
   return { session, conversation };
 }

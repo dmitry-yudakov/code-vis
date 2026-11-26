@@ -60,8 +60,7 @@ test('workspace notifications archive old conversations, close their views, and 
     addressedParticipantId: original.primaryAgentId, text: retainedText,
     createdAt: original.updatedAt, status: 'sent', diagramAttachments: [], mode: 'ask' });
   await writeFile(sessionPath(session.id), JSON.stringify(original));
-  await page.goto(origin);
-  await sessionTab(page, session.id).click();
+  await page.goto(`${origin}/?session=${session.id}`);
   const openViews = page.getByRole('tablist', { name: 'Open session views' });
   await expect(openViews.getByRole('tab')).toHaveCount(1);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });

@@ -820,18 +820,20 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   // Resolve URL identity before the first project listing can reconcile stored views.
   useEffect(() => {
+    if (arenaOpen) {
+      if (catalogReady && workspace.ready) setNavigationReady(true);
+      return;
+    }
+    if (location.kind === 'default') {
+      router.replace(`${ARENA_SECTION_PATHS.sessions}${window.location.search}${window.location.hash}`, { scroll: false });
+      return;
+    }
     if (!catalogReady || !workspace.ready) return;
-    if (arenaOpen) { setNavigationReady(true); return; }
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && navigationKeyRef.current === navigationKey;
     setNavigationFailure(undefined);
     void (async () => {
       if (location.kind === 'invalid') throw new Error('This workspace link is invalid.');
-      if (location.kind === 'default') {
-        setResolvedNavigation(navigationKey);
-        setNavigationReady(true);
-        return;
-      }
       const targetMachineId = location.machineId || localMachineId;
       let catalog: ArenaMachineSnapshot | undefined;
       if (targetMachineId !== machineIdRef.current) {
@@ -905,7 +907,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       setLoading(false);
     });
     return () => controller.abort();
-  }, [applyServerSnapshot, arenaOpen, catalogReady, localMachineId, location, navigateWorkspace, navigationKey, navigationRetry, selectMachineCatalog, workspace.openInProject, workspace.ready]);
+  }, [applyServerSnapshot, arenaOpen, catalogReady, localMachineId, location, navigateWorkspace, navigationKey, navigationRetry, router, selectMachineCatalog, workspace.openInProject, workspace.ready]);
 
   useEffect(() => {
     if (!catalogReady || !workspace.ready || !navigationReady) return;
@@ -938,12 +940,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       });
     return () => { current = false; };
   }, [apiPath, catalogReady, machineId, navigationReady, panelLayout.reconcile, projectId, workspace.ready, workspace.reconcile]);
-
-  // Legacy `/` has no identity. Once its fallback is loaded, make future reloads deterministic.
-  useEffect(() => {
-    if (arenaOpen || location.kind !== 'default' || !navigationReady || loading || resolvedNavigation !== navigationKey) return;
-    navigateWorkspace({ sessionId: workspace.scope.focusedSessionId, projectId, machineId }, true);
-  }, [arenaOpen, loading, location.kind, machineId, navigateWorkspace, navigationKey, navigationReady, projectId, resolvedNavigation, workspace.scope.focusedSessionId]);
 
   useEffect(() => {
     if (!localMachineId || !workspace.ready) return;

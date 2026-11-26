@@ -1,4 +1,3 @@
-import { sessionTab } from './session-tabs';
 import { selectWorkspaceView } from './workspace-navigation';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import type { CheckoutsResponse, GitWorkingTree, PublicSession } from '../src/shared/types';
@@ -10,10 +9,7 @@ async function openChanges(page: Page, request: APIRequestContext) {
     name: `Push ${Date.now()}`, checkoutIds: [checkout.id],
   } })).json();
   const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json() as { session: PublicSession };
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(project.name) }).click();
-  await sessionTab(page, session.id).click();
+  await page.goto(`/?session=${session.id}`);
   await page.getByRole('navigation', { name: 'Views', exact: true }).getByRole('button', { name: /^Repository/ }).click();
   return checkout;
 }

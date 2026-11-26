@@ -45,7 +45,7 @@ test.describe('VR conversation input', () => {
         return stream;
       };
     });
-    await page.goto('/'); await enter(page);
+    await page.goto(`/?session=${SESSION}`); await enter(page);
     await conversationAction(page, 'compose');
     await expect.poll(async () => (await conversationState(page))?.conversationTab).toBe('compose');
     return voice;
@@ -871,7 +871,7 @@ test('mobile VR entry lives in settings and preserves the renderer through entry
   await installAdapter(page);
   await workspaceFixture(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await expect(page.locator('.app-header').getByRole('button', { name: 'Enter VR', exact: true })).toHaveCount(0);
   await page.locator('.more-menu > button').click();
   await page.getByRole('button', { name: 'Machine settings', exact: true }).click();
@@ -914,7 +914,7 @@ for (const failImport of [false, true]) {
     await installAdapter(page, { supported: failImport, failImport });
     await workspaceFixture(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/');
+    await page.goto(`/?session=${SESSION}`);
     await page.locator('.more-menu > button').click();
     await page.getByRole('button', { name: 'Machine settings', exact: true }).click();
     const settings = page.getByRole('dialog', { name: 'Machine settings', exact: true });
@@ -931,7 +931,7 @@ for (const location of ['Arena', 'Inbox', 'Flat', 'Spatial', 'Empty'] as const) 
   test(`enters once from ${location} without changing the desktop canvas selection`, async ({ page }) => {
     await installAdapter(page);
     await workspaceFixture(page);
-    await page.goto(location === 'Arena' ? '/arena' : location === 'Inbox' ? '/arena/inbox' : '/');
+    await page.goto(location === 'Arena' ? '/arena' : location === 'Inbox' ? '/arena/inbox' : `/?session=${SESSION}`);
     if (location === 'Spatial') await page.getByRole('button', { name: 'Spatial', exact: true }).click();
     if (location === 'Empty') {
       await page.getByRole('link', { name: 'Arena', exact: true }).click();
@@ -971,7 +971,7 @@ for (const [colorScheme, expected] of [['dark', '1a1a1a'], ['light', 'b0b0b0']] 
     await page.emulateMedia({ colorScheme });
     await installAdapter(page);
     await workspaceFixture(page);
-    await page.goto('/');
+    await page.goto(`/?session=${SESSION}`);
     await enter(page);
     await expect.poll(() => page.evaluate(() => {
       const background = window.xrScene?.scene.background;
@@ -995,7 +995,7 @@ test('continues into VR and records a diagnostic when immersive fonts fail to lo
   });
   await installAdapter(page);
   await workspaceFixture(page);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await enter(page);
   expect(await page.evaluate(() => window.__CODEAI_VR_DIAGNOSTICS__?.().events
     .some((entry) => entry.event === 'font-loading-failed'))).toBe(true);
@@ -1012,7 +1012,7 @@ test('continues to the VR entry when immersive font loading never settles', asyn
   });
   await installAdapter(page);
   await workspaceFixture(page);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await expect(page.getByRole('button', { name: 'Enter VR', exact: true })).toBeEnabled({ timeout: 5_000 });
   expect(await page.evaluate(() => window.__CODEAI_VR_DIAGNOSTICS__?.().events
     .some((entry) => entry.event === 'font-loading-failed'))).toBe(true);
@@ -1021,7 +1021,7 @@ test('continues to the VR entry when immersive font loading never settles', asyn
 test('keeps panel geometry in the thin depth stack and inside rounded panel bounds', async ({ page }) => {
   await installAdapter(page);
   await workspaceFixture(page, true);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await enter(page);
   await panelAction(page, 'evidence', 'open');
   await expect.poll(() => livePanelIds(page)).toEqual(['arena', 'canvas', 'conversation', 'evidence']);
@@ -1073,7 +1073,7 @@ test('keeps panel geometry in the thin depth stack and inside rounded panel boun
 test('retains one XR store across machine/project navigation, loading races, history, failure and Offline', async ({ page }) => {
   await installAdapter(page);
   const state = await workspaceFixture(page);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await page.getByRole('complementary', { name: 'Conversation' }).locator('textarea').fill('Keep this local draft');
   await enter(page);
   let resolveLoad!: () => void;
@@ -1135,7 +1135,7 @@ for (const theme of ['light', 'dark']) test(`selects immersive Arena summaries w
   const firstKey = `session:${LOCAL}:${SESSION}`;
   const targetKey = `session:${LOCAL}:${sessions.find((item) => item.title === 'Older conversation 4')!.id}`;
   const lastKey = `session:${LOCAL}:${sessions.find((item) => item.title === 'Older conversation 7')!.id}`;
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   const arenaState = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('VR Arena tools')?.userData);
   await expect.poll(arenaState).toMatchObject({ tab: 'sessions', rows: 9, page: 0, pageCount: 2, selectedKey: firstKey });
   await selectArenaRow(page, targetKey);
@@ -1175,7 +1175,7 @@ test('selects the exact Inbox summary with the immersive ray without deciding it
   });
   const decisions: string[] = [];
   page.on('request', (request) => { if (request.url().endsWith('/agent/permission')) decisions.push(request.url()); });
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   await controls(page).locator('[data-immersive-action="arena:inbox"]').click();
   const key = `attention:machine:${REMOTE}:permission:run-${REMOTE}:request`;
   await selectArenaRow(page, key);
@@ -1206,7 +1206,7 @@ test('pages the immersive Arena, inspects an exact background permission, and re
     decisions.push(route.request().postDataJSON()); pending.splice(0);
     return route.fulfill({ json: { ok: true } });
   });
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   await page.locator('[data-immersive-message-input]').fill('Keep this draft in the original session.');
   const arenaState = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('VR Arena tools')?.userData);
   await expect.poll(arenaState).toMatchObject({ tab: 'sessions', rows: 7, page: 0, pageCount: 2 });
@@ -1276,7 +1276,7 @@ test('archives, restores, and refuses to open Offline sessions from the immersiv
     archived = false;
     return route.fulfill({ json: { session: { ...older, revision: 2, archivedAt: undefined } } });
   });
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   const arenaState = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('VR Arena tools')?.userData);
   await expect.poll(arenaState).toMatchObject({ tab: 'sessions', rows: 3 });
   await controls(page).locator('[data-immersive-action="arena:confirm-archive"]').click();
@@ -1359,7 +1359,7 @@ test('archives the open session from Session tools after a confirmation and brin
     return found;
   });
 
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   await sessionAction(page, 'tools');
   await expect.poll(async () => (await sessionToolsState(page))?.tab).toBe('home');
   // A live turn keeps the slot on Cancel run; Archive session appears only once the turn has ended.
@@ -1435,7 +1435,7 @@ for (const surface of ['session', 'conversation'] as const) test(`disconnected t
     });
     return enabled;
   }, action);
-  await page.goto('/'); await enter(page); await sessionAction(page, 'tools');
+  await page.goto(`/?session=${SESSION}`); await enter(page); await sessionAction(page, 'tools');
   await expect.poll(() => enabled('session:cancel')).toBe(true);
   disconnect();
   await expect(page.getByRole('button', { name: 'Reconnect', exact: true })).toBeVisible();
@@ -1466,7 +1466,7 @@ for (const surface of ['session', 'conversation'] as const) test(`disconnected t
 test('keeps VR and panel state through controller removal, reconnection and visibility interruptions', async ({ page }) => {
   await installAdapter(page);
   await workspaceFixture(page);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await enter(page);
   await controls(page).locator('[data-immersive-action="panel:evidence:close"]').click();
   const layout = await page.evaluate(() => localStorage.getItem('code-ai:device:v1:immersive-layout'));
@@ -1498,7 +1498,7 @@ test('samples diagnostics and removes the timer and error listeners after sessio
   await page.clock.install();
   await installAdapter(page);
   await workspaceFixture(page);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await enter(page);
   await expect.poll(() => page.evaluate(() => window.__CODEAI_VR_DIAGNOSTICS__!().events.filter((event) => event.event === 'sample').length), { timeout: 15_000 }).toBeGreaterThan(0);
   const sample = await page.evaluate(() => window.__CODEAI_VR_DIAGNOSTICS__!().events.find((event) => event.event === 'sample'));
@@ -1537,7 +1537,7 @@ test('dismisses the VR end notice on a phone and shows the next one', async ({ p
   await page.setViewportSize({ width: 390, height: 844 });
   await installAdapter(page);
   await workspaceFixture(page);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   const notice = page.locator('.immersive-entry [role="alert"]');
   for (let cycle = 0; cycle < 2; cycle += 1) {
     await enter(page);
@@ -1556,7 +1556,7 @@ test('dismisses the VR end notice on a phone and shows the next one', async ({ p
 test('retains VR exit diagnostics across reload with a new document identity', async ({ page }) => {
   await installAdapter(page);
   await workspaceFixture(page);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await enter(page);
   await controls(page).getByRole('button', { name: 'Exit VR', exact: true }).click();
   await released(page);
@@ -1573,7 +1573,7 @@ test('retains VR exit diagnostics across reload with a new document identity', a
 test('contains broken canvas/transcript surfaces and cleans up rejection, system end, context loss and revocation', async ({ page }) => {
   await installAdapter(page);
   const state = await workspaceFixture(page);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await page.evaluate(() => {
     window.xrFixture.reject = true;
     window.__CODEAI_SPATIAL_TEST__ = { failTextureId: 'sketch-fixture' };
@@ -1610,7 +1610,7 @@ test('contains broken canvas/transcript surfaces and cleans up rejection, system
 test('ends a pending entry once when access is revoked and when the document leaves', async ({ page }) => {
   await installAdapter(page);
   const state = await workspaceFixture(page);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await page.evaluate(() => { window.xrFixture.pending = true; });
   await page.getByRole('button', { name: 'Enter VR', exact: true }).click();
   state.authenticated = false;
@@ -1633,7 +1633,7 @@ for (const failImport of [false, true]) {
   test(`keeps ordinary desktop use lazy and usable with ${failImport ? 'a failed XR import' : 'unsupported XR'}`, async ({ page }) => {
     await installAdapter(page, { supported: failImport, failImport });
     await workspaceFixture(page);
-    await page.goto('/');
+    await page.goto(`/?session=${SESSION}`);
     if (failImport) await expect(page.locator('.immersive-entry [role="alert"]')).toContainText('The immersive renderer could not load');
     else {
       await page.locator('.more-menu > button').click();
@@ -1772,7 +1772,7 @@ test('spikes the Horizon conversation panel without missing glyphs or growing re
   if (first?.role === 'assistant' && first.blocks[0]?.kind === 'markdown') {
     first.blocks[0].markdown += '\nCrème · café… ‹branch› → ┌─┐ Привет 世界 😀';
   }
-  await page.goto('/?vr-uikit-spike'); await enter(page);
+  await page.goto(`/?session=${SESSION}&vr-uikit-spike`); await enter(page);
   await panelAction(page, 'evidence', 'open');
   await expect.poll(() => page.evaluate(() => window.__CODEAI_UIKIT_SPIKE__?.())).toMatchObject({
     enabled: true,
@@ -1878,7 +1878,7 @@ test('spikes the Horizon conversation panel without missing glyphs or growing re
 test('identifies the conversation, scrolls a continuous thread, and returns from its list', async ({ page }) => {
   await installAdapter(page);
   await workspaceFixture(page, false, 24);
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   const history = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('VR chat messages')?.userData.immersiveHistory);
   const heading = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('Conversation panel')?.userData);
   await expect.poll(() => livePanelIds(page)).toEqual(['arena', 'canvas', 'conversation']);
@@ -1928,7 +1928,7 @@ test('identifies the conversation, scrolls a continuous thread, and returns from
 test('sorts conversation activity, scrolls without selecting, and loads older conversations at the end', async ({ page }) => {
   await installAdapter(page); await workspaceFixture(page, false, 0, 25);
   await page.clock.setFixedTime(new Date(Date.parse(NOW) + 2 * 3_600_000));
-  await page.goto('/'); await enter(page); await conversationAction(page, 'list');
+  await page.goto(`/?session=${SESSION}`); await enter(page); await conversationAction(page, 'list');
   const listState = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('Conversation list scroll')?.userData.immersiveConversationList);
   await expect.poll(async () => (await listState())?.loadedCount).toBe(20);
   expect((await listState()).visibleSessionIds.slice(0, 3)).toEqual([EMPTY, SESSION, '99999999-9999-4999-8999-000000000000']);
@@ -1969,7 +1969,7 @@ test('sorts conversation activity, scrolls without selecting, and loads older co
 
 test('delays tooltip appearance, fades it, and cancels a brief hover', async ({ page }) => {
   await installAdapter(page); await workspaceFixture(page);
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   const opacity = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('Conversation history tooltip')?.userData.tooltipOpacity || 0);
   await pointAtAction(page, 'conversation:list');
   await page.waitForTimeout(100);
@@ -2004,7 +2004,7 @@ test('delays tooltip appearance, fades it, and cancels a brief hover', async ({ 
 test('arranges every panel, isolates content actions, recovers tools and restores device layouts', async ({ page }) => {
   await installAdapter(page);
   const fixture = await workspaceFixture(page);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await expect(page.locator('.app-loading')).toHaveCount(0);
   await expect.poll(() => fixture.annotationWrites).toBe(1);
   const desktop = await page.evaluate(() => localStorage.getItem('code-ai:device:v1:workspace'));
@@ -2091,7 +2091,7 @@ test('selects real world controls by ray, ignores hover and recenters restored p
   await installAdapter(page);
   await page.addInitScript(() => localStorage.setItem('code-ai:device:v1:immersive-layout', '{corrupt'));
   await workspaceFixture(page);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await enter(page);
   await pointAtAction(page, 'panel:conversation:focus');
   await expect(panel(page, 'canvas')).toHaveAttribute('data-focused', 'true');
@@ -2121,7 +2121,7 @@ test('cancels captured drags safely and chooses every size preset through the wo
   test.setTimeout(90_000);
   await installAdapter(page);
   const fixture = await workspaceFixture(page, true);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await enter(page);
   await panelAction(page, 'canvas', 'focus');
   const saved = await storedLayout(page);
@@ -2191,7 +2191,7 @@ test('shares a paged diff with desktop and bounds resources across twenty open/c
   test.setTimeout(120_000);
   await installAdapter(page);
   const state = await workspaceFixture(page, true);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   // The desktop shows the shared diff in its side panel, which starts closed.
   await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: /^Repository/ }).click();
   await enter(page);
@@ -2252,7 +2252,7 @@ test('shares a paged diff with desktop and bounds resources across twenty open/c
 test('routes immersive repository review through the selected session checkout', async ({ page }) => {
   await installAdapter(page);
   const fixture = await workspaceFixture(page, true, 0, 0, true);
-  await page.goto('/'); await enter(page); await panelAction(page, 'evidence', 'open');
+  await page.goto(`/?session=${SESSION}`); await enter(page); await panelAction(page, 'evidence', 'open');
   const evidenceState = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('Repository evidence')?.userData);
   await expect.poll(async () => (await evidenceState())?.checkoutId).toBe('checkout');
   await expect.poll(async () => (await evidenceState())?.checkouts).toEqual([
@@ -2286,7 +2286,7 @@ test('compares canvases, writes canonical controller marks, and sends the marked
     providers: { claude: { available: true, authenticated: true, supportedModes: ['ask', 'plan'] },
       codex: { available: false, authenticated: 'unknown', supportedModes: [] } },
   } }));
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   const canvasAction = (action: string) => controls(page).locator(`[data-immersive-action="canvas:${action}"]`).click();
   const reviewState = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('Canvas review tools')?.userData);
   await expect.poll(async () => (await reviewState())?.activeId).toBe('sketch-fixture');
@@ -2430,7 +2430,7 @@ test('explores the parser-backed spatial flowchart, preserves selection in 2D, a
     { kind: 'diagram', artifact: { id: 'unsupported-diagram', sessionId: SESSION, messageId: 'unsupported-fixture', ordinal: 2,
       source: 'sequenceDiagram\n A->>B: Complete source stays visible', createdAt: NOW, status: 'ready', derivedFromDiagramIds: [], evidence: [] } },
   ] });
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   const canvasAction = (action: string) => controls(page).locator(`[data-immersive-action="canvas:${action}"]`).click();
   const reviewState = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('Canvas review tools')?.userData);
   await controls(page).getByRole('button', { name: 'Next canvas', exact: true }).click();
@@ -2505,7 +2505,7 @@ test('bounds the 30/45 and 100/150 spatial fixtures with reachable detail pages'
     { kind: 'diagram', artifact: { id: 'large-spatial-diagram', sessionId: SESSION, messageId: 'large-spatial-fixture', ordinal: 2,
       source: spatialFlowchartFixture(100, 150), createdAt: NOW, status: 'ready', derivedFromDiagramIds: [], evidence: [] } },
   ] });
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   const canvasAction = (action: string) => controls(page).locator(`[data-immersive-action="canvas:${action}"]`).click();
   const reviewState = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('Canvas review tools')?.userData);
   const spatialState = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('Spatial diagram')?.userData);
@@ -2536,7 +2536,7 @@ test('bounds the 30/45 and 100/150 spatial fixtures with reachable detail pages'
 test('ignores a delayed diff after navigating to another machine and keeps recovery controls available', async ({ page }) => {
   await installAdapter(page);
   const state = await workspaceFixture(page, true);
-  await page.goto('/');
+  await page.goto(`/?session=${SESSION}`);
   await enter(page);
   await expect.poll(() => state.statusReads).toBeGreaterThan(0);
   let resolveDiff!: () => void;
@@ -2586,7 +2586,7 @@ test('VR worktree launcher names its source, preserves retry identity, and targe
   await page.route(`**/api/machines/${REMOTE}/checkouts`, (route) => route.fulfill({ json: { hostId: REMOTE, checkouts: [source,
     { id: 'managed-remote', name: `Worktree · ${created.worktree!.branch}`, relativePath: `worktrees/${created.worktree!.id}`, branch: created.worktree!.branch, worktree: created.worktree }], recentCheckoutIds: [], discoveryDepth: 1 } }));
   await page.route(`**/api/machines/${REMOTE}/sessions?*`, (route) => route.fulfill({ json: { sessions: [created] } }));
-  await page.goto('/'); await enter(page); await sessionAction(page, 'tools'); await sessionAction(page, 'launcher');
+  await page.goto(`/?session=${SESSION}`); await enter(page); await sessionAction(page, 'tools'); await sessionAction(page, 'launcher');
   await setupAction(page, 'settings');
   await expect.poll(() => setupDetails(page)).toContain('Checkout: Current checkout');
   await expect.poll(async () => await setupDetails(page)).toContain('Docker Git helper lacks linked-worktree support.');
@@ -2624,7 +2624,7 @@ test('VR session tools create a repository-free session, attach a checkout, and 
     const material = mesh?.material as import('three').MeshBasicMaterial | undefined;
     return (material?.map?.image as HTMLCanvasElement | undefined)?.dataset.paintedText;
   });
-  await page.goto('/'); await page.locator('.project-search-trigger').click(); await page.getByRole('option', { name: /^No project/ }).click(); await enter(page);
+  await page.goto('/?project=none'); await enter(page);
   await sessionAction(page, 'tools'); await sessionAction(page, 'launcher');
   await setupAction(page, 'settings');
   await expect.poll(() => setupDetails(page)).toContain('Project: No project');
@@ -2706,7 +2706,7 @@ test('VR permission cards page complete details, retain outcomes, retry explicit
     await hold;
     await route.fulfill({ status: responseStatus, json: responseStatus === 200 ? { ok: true } : { error: 'Executor disconnected. Refresh and retry.' } });
   });
-  await page.goto('/'); await enter(page); await openSession(page, EMPTY);
+  await page.goto(`/?session=${SESSION}`); await enter(page); await openSession(page, EMPTY);
   await sessionAction(page, 'tools'); await sessionAction(page, 'permissions');
   await expect.poll(async () => (await sessionToolsState(page))?.text).toContain('START');
   const pages = (await sessionToolsState(page))!.pageCount;
@@ -2763,7 +2763,7 @@ for (const status of [404, 409, 401]) {
       pending.splice(0, 1, { requestId: 'replacement-request', participantId: AGENT, tool: 'Bash', detail: 'Must not be answered' });
       return route.fulfill({ status, json: { error: message } });
     });
-    await page.goto('/'); await enter(page);
+    await page.goto(`/?session=${SESSION}`); await enter(page);
     await page.locator('[data-immersive-message-input]').fill('Draft remains separate from approvals.');
     await sessionAction(page, 'tools'); await sessionAction(page, 'permissions');
     await expect.poll(async () => (await sessionToolsState(page))?.text).toContain('Original action');
@@ -2792,7 +2792,7 @@ test('VR launcher captures the selected remote project and mode and preserves ch
     requests.push(route.request().postDataJSON());
     return route.fulfill({ status: 503, json: { error: 'Selected executor disconnected.' } });
   });
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   await sessionAction(page, 'tools'); await sessionAction(page, 'launcher');
   await setupAction(page, 'settings'); await setupAction(page, 'machine'); await setupAction(page, 'project');
   await setupAction(page, 'agents'); await setupAction(page, 'mode');
@@ -2824,7 +2824,7 @@ test('VR setup restores Auto and offers it alongside Ask, Plan, and Agent', asyn
   } }));
   await page.route('**/api/arena', (route) => fulfillArenaSnapshot(route, { json: { machines: [home] } }));
   await page.addInitScript(() => localStorage.setItem('code-ai:device:v1:preferences', JSON.stringify({ version: 1, mode: 'auto' })));
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   await controls(page).locator('[data-immersive-action="arena:new"]').click();
   await setupAction(page, 'settings'); await setupAction(page, 'agents');
   await expect.poll(() => setupDetails(page)).toContain('Mode: auto');
@@ -2857,7 +2857,7 @@ test('VR setup restores Auto and offers it alongside Ask, Plan, and Agent', asyn
 test('VR launcher opens at this device\'s last mode', async ({ page }) => {
   await installAdapter(page); await workspaceFixture(page, true);
   await page.addInitScript(() => localStorage.setItem('code-ai:device:v1:preferences', JSON.stringify({ version: 1, mode: 'plan' })));
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   // Both ways in: the Arena's New session, and Session tools' own launcher after a change was left.
   await controls(page).locator('[data-immersive-action="arena:new"]').click();
   await setupAction(page, 'settings'); await setupAction(page, 'agents');
@@ -2884,7 +2884,7 @@ test('VR session tools forget the paired device only after an explicit second se
     revoked++; fixture.authenticated = false;
     return route.fulfill({ json: { signedOut: true } });
   });
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   await panelAction(page, 'evidence', 'open');
   await sessionAction(page, 'tools');
   await expect.poll(async () => (await sessionToolsState(page))?.tab).toBe('home');
@@ -2904,7 +2904,7 @@ test('reports the workspace view and forwarded errors to the home machine', asyn
   await page.clock.install();
   await installAdapter(page);
   await workspaceFixture(page, true);
-  await page.goto('/'); await enter(page);
+  await page.goto(`/?session=${SESSION}`); await enter(page);
   const stored = async (kind: 'capture' | 'error') => (await readdir(directory).catch(() => []))
     .filter((file) => file.endsWith(`-${kind}.json`)).sort();
   let uploads = 0;
@@ -2991,9 +2991,7 @@ test('captures a report into the selected CodeAI session and attaches a saved on
   const messages = async () => ((await (await request.get(`/api/sessions/${session.id}`)).json()).session as PublicSession).messages;
   const replies = async () => (await messages()).filter((message) => message.role === 'assistant').length;
   await installAdapter(page);
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(project.name) }).click();
+  await page.goto(`/?session=${session.id}`);
   await expect(page.locator('.project-search-trigger')).toContainText(project.name);
   await enter(page);
   await expect(controls(page).locator('strong').first()).toHaveText(session.title);
@@ -3067,7 +3065,7 @@ test('Session tools’ CodeAI section needs a second, different control to build
   const { checkouts } = await (await request.get('/api/checkouts')).json() as CheckoutsResponse;
   const installation = checkouts.find((item) => item.relativePath === 'installation')!;
   const project = (await (await request.post('/api/projects', { data: { name: `Headset restart ${stamp}`, checkoutIds: [installation.id] } })).json()).project as DurableProject;
-  await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } });
+  const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json() as { session: PublicSession };
   // This server is unmanaged; the route stands in for a managed one.
   const operationId = '5b0c9a1e-3f4d-4e2a-9b1c-2d3e4f5a6b7c';
   const building = { available: true, phase: 'building', releaseId: 'release-a', operationId, startedAt: new Date().toISOString() };
@@ -3084,9 +3082,7 @@ test('Session tools’ CodeAI section needs a second, different control to build
     } : posted.length ? building : { available: true, phase: 'idle', releaseId: 'release-a' } });
   });
   await installAdapter(page);
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(project.name) }).click();
+  await page.goto(`/?session=${session.id}`);
   await expect(page.locator('.project-search-trigger')).toContainText(project.name);
   await enter(page);
 
@@ -3123,8 +3119,7 @@ for (const theme of ['light', 'dark']) test(`session setup ${theme}: keyboard, r
   const project = (await (await request.post('/api/projects', { data: { name: `XR setup ${theme} ${Date.now()}`, checkoutIds: [checkout.id] } })).json()).project as DurableProject;
   const source = (await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json()).session as PublicSession;
   await page.route('**/api/voice', (route) => route.fulfill({ json: route.request().method() === 'GET' ? { configured: true, language: 'en' } : { text: 'Fix the setup issue' } }));
-  await page.goto('/'); await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(project.name) }).click();
+  await page.goto(`/?session=${source.id}`);
   await page.locator('.conversation-drawer textarea').fill('Preserve my source task');
   await enter(page);
   const before = await controls(page).locator('[data-immersive-panel]').evaluateAll((panels) => panels.map((panel) => panel.getAttribute('data-layout')));
@@ -3179,8 +3174,8 @@ test('session setup capture: completed upload from the prior draft stays saved w
   const catalog = await (await request.get('/api/checkouts')).json() as CheckoutsResponse;
   const checkout = catalog.checkouts.find((item) => item.relativePath === 'installation')!;
   const project = (await (await request.post('/api/projects', { data: { name: `XR capture ${Date.now()}`, checkoutIds: [checkout.id] } })).json()).project as DurableProject;
-  await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } });
-  await page.goto('/'); await page.locator('.project-search-trigger').click(); await page.getByRole('option', { name: new RegExp(project.name) }).click();
+  const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json() as { session: PublicSession };
+  await page.goto(`/?session=${session.id}`);
   await enter(page); await controls(page).locator('[data-immersive-action="arena:new"]').click();
   await controls(page).locator('[data-immersive-action="setup:attachments"]').click();
   let uploading = false; let release!: () => void; const pending = new Promise<void>((resolve) => { release = resolve; });
@@ -3207,7 +3202,7 @@ test('session setup managed: CodeAI entry from another project creates and opens
   const selfCheckout = catalog.checkouts.find((item) => item.relativePath === 'installation')!;
   const make = async (name: string, checkoutId: string) => (await (await request.post('/api/projects', { data: { name: `${name} ${Date.now()}`, checkoutIds: [checkoutId] } })).json()).project as DurableProject;
   const source = await make('XR managed source', sourceCheckout.id); const self = await make('XR managed self', selfCheckout.id);
-  await request.post('/api/sessions', { data: { projectId: source.id, provider: 'claude' } });
+  const { session } = await (await request.post('/api/sessions', { data: { projectId: source.id, provider: 'claude' } })).json() as { session: PublicSession };
   let createdId = ''; let turns = 0;
   await page.route('**/api/codeai-session', async (route) => {
     const body = route.request().method() === 'POST' ? route.request().postDataJSON() : undefined;
@@ -3217,7 +3212,7 @@ test('session setup managed: CodeAI entry from another project creates and opens
     const data = await response.json(); createdId = data.session.id; return route.fulfill({ status: response.status(), json: data });
   });
   page.on('request', (req) => { if (req.url().endsWith('/api/agent/message')) turns++; });
-  await page.goto('/'); await page.locator('.project-search-trigger').click(); await page.getByRole('option', { name: new RegExp(source.name) }).click();
+  await page.goto(`/?session=${session.id}`);
   await enter(page); await sessionAction(page, 'tools'); await sessionAction(page, 'codeai');
   await expect.poll(() => page.evaluate(() => window.xrScene?.scene.getObjectByName('New CodeAI session')?.userData.disabled)).toBe(false);
   await sessionAction(page, 'new-codeai'); await expect(page.locator('[data-immersive-setup-input]')).toHaveCount(1);

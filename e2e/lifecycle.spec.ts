@@ -48,7 +48,7 @@ test('an unmanaged server offers no Build & restart, even in CodeAI’s own proj
   const installation = checkouts.find((item) => item.relativePath === 'installation')!;
   const name = `Own project ${Date.now()}`;
   const project = (await (await request.post('/api/projects', { data: { name, checkoutIds: [installation.id] } })).json()).project as DurableProject;
-  await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } });
+  const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json();
 
   expect(await (await request.get(`/api/codeai-lifecycle?projectId=${project.id}`)).json())
     .toEqual({ available: false, reason: 'not-managed' });
@@ -60,9 +60,7 @@ test('an unmanaged server offers no Build & restart, even in CodeAI’s own proj
   expect((await refused.json()).error).toContain('npm run start:managed');
   expect((await (await request.get('/api/health')).json()).release).toEqual({ managed: false });
 
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(name) }).click();
+  await page.goto(`/?session=${session.id}`);
   await expect(page.locator('.project-search-trigger')).toContainText(name);
   await page.locator('.more-menu > button').click();
   await expect(page.locator('.desktop-picker-paper:visible').getByRole('button', { name: 'Export session' })).toBeVisible();
@@ -76,11 +74,10 @@ test('a managed server confirms and blocks the UI through build, failure, restar
   const create = async (name: string, relativePath: string) => {
     const checkout = checkouts.find((item) => item.relativePath === relativePath)!;
     const project = (await (await request.post('/api/projects', { data: { name, checkoutIds: [checkout.id] } })).json()).project as DurableProject;
-    await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } });
-    return project;
+    const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json();
+    return { project, session };
   };
-  const self = await create(`Ordinary chat ${stamp}`, 'alpha');
-  // Newer, so an ordinary page load would open it instead.
+  const { project: self, session } = await create(`Ordinary chat ${stamp}`, 'alpha');
   await create(`Opened first ${stamp}`, 'installation');
 
   // This server is unmanaged; the route stands in for a managed one through a whole operation.
@@ -115,9 +112,7 @@ test('a managed server confirms and blocks the UI through build, failure, restar
     return route.fulfill({ json: snapshots[phase] });
   });
 
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(self.name) }).click();
+  await page.goto(`/?session=${session.id}`);
   await expect(page.locator('.project-search-trigger')).toContainText(self.name);
   const menu = page.locator('.more-menu');
   const dialog = page.getByRole('dialog', { name: 'Build and restart CodeAI?' });

@@ -11,9 +11,7 @@ async function openSession(page: Page, request: APIRequestContext, theme: 'light
   const project = (await (await request.post('/api/projects', { data: { name: `Chronological UI ${Date.now()}`, checkoutIds: [checkout.id] } })).json()).project as DurableProject;
   const session = (await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json()).session as PublicSession;
   await page.addInitScript(theme => localStorage.setItem('code-ai:theme', theme), theme);
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(project.name) }).click();
+  await page.goto(`/?session=${session.id}`);
   await expect(sessionTab(page, session.id)).toHaveAttribute('aria-selected', 'true');
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
   await conversation.getByLabel(/^Mode: /).click();

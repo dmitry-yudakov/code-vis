@@ -1,4 +1,3 @@
-import { sessionTab } from './session-tabs';
 import { expect, test } from '@playwright/test';
 import type { CheckoutsResponse, DurableProject, PublicSession } from '../src/shared/types';
 
@@ -10,10 +9,7 @@ for (const theme of ['dark', 'light']) {
       name: `Model ${theme} ${Date.now()}`, checkoutIds: [checkouts.find((checkout) => checkout.name === 'alpha')!.id],
     } })).json() as { project: DurableProject };
     const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json() as { session: PublicSession };
-    await page.goto('/');
-    await page.locator('.project-search-trigger').click();
-    await page.getByRole('option', { name: new RegExp(project.name) }).click();
-    await sessionTab(page, session.id).click();
+    await page.goto(`/?session=${session.id}`);
     const conversation = page.getByRole('complementary', { name: 'Conversation' });
     await conversation.getByLabel(/^Mode: /).click();
     await page.getByRole('radio', { name: 'Ask', exact: true }).click();

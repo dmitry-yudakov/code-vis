@@ -1,4 +1,3 @@
-import { sessionTab } from './session-tabs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -52,10 +51,7 @@ async function openFixture(page: Page, provider: 'claude' | 'codex', isolated = 
   const { session } = await (await page.request.post(`${origin}/api/sessions`, { data: {
     projectId: project.id, provider, ...(isolated ? { instructions: 'isolated' } : {}),
   } })).json() as { session: PublicSession };
-  await page.goto(origin);
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(project.name) }).click();
-  await sessionTab(page, session.id).click();
+  await page.goto(`${origin}/?session=${session.id}`);
   return session;
 }
 
@@ -187,10 +183,12 @@ test('runs Native modes without repeated message badges, isolates Claude, and ke
   const snapshot = await (await page.request.get(`${origin}/api/arena`)).json();
   expect(snapshot.machines[0].securityLevel).toBe('native');
   const { checkouts } = await (await page.request.get(`${origin}/api/checkouts`)).json();
-  expect((await page.request.post(`${origin}/api/projects`, { data: {
+  const created = await page.request.post(`${origin}/api/projects`, { data: {
     name: 'Native fixture', checkoutIds: [checkouts.find((checkout: { name: string }) => checkout.name === 'alpha').id],
-  } })).ok()).toBe(true);
-  await page.goto(origin);
+  } });
+  expect(created.ok()).toBe(true);
+  const { project } = await created.json();
+  await page.goto(`${origin}/?project=${project.id}`);
   await page.locator('.new-session-menu > button').click();
   await page.getByRole('button', { name: 'Start session' }).click();
   const conversation = page.getByRole('complementary', { name: 'Conversation' });

@@ -1,4 +1,3 @@
-import { sessionTab } from './session-tabs';
 import { spawn, execFile as callbackExecFile, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -56,9 +55,7 @@ test('offers file restoration only for a recovery point, confirms its scope, and
   const { project } = await (await page.request.post(`${origin}/api/projects`, { data: { name: 'Checkpoint journey', checkoutIds: [checkouts[0].id] } })).json();
   const { session } = await (await page.request.post(`${origin}/api/sessions`, { data: { projectId: project.id, provider: 'claude' } })).json();
   await page.addInitScript(() => { if (!localStorage.getItem('code-ai:theme')) localStorage.setItem('code-ai:theme', 'dark'); });
-  await page.goto(origin);
-  await page.locator('.project-search-trigger').click(); await page.getByRole('option', { name: /Checkpoint journey/ }).click();
-  await sessionTab(page, session.id).click();
+  await page.goto(`${origin}/?session=${session.id}`);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
   const originalStatus = await git('status', '--porcelain');
   const index = await readFile(path.join(checkout, '.git/index'));

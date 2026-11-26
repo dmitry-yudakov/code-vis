@@ -22,9 +22,7 @@ async function openProject(page: Page, request: APIRequestContext, count = 3, vi
     await writeFile(filename, JSON.stringify(stored));
     sessions.push({ ...session, title: stored.title });
   }
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(project.name) }).click();
+  await page.goto(sessions.length ? `/?session=${sessions.at(-1)!.id}` : `/?project=${project.id}`);
   if ((page.viewportSize()?.width ?? 1440) < 740) {
     const selector = page.getByRole('button', { name: 'Session', exact: true });
     await selector.click();

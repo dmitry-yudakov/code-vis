@@ -127,10 +127,7 @@ async function openDraftFixture(page: Page, request: APIRequestContext, reply: '
       return original(input, init);
     };
   }, { session, reply, otherSessionId });
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(project.name) }).click();
-  if (otherSessionId) await sessionTab(page, session.id).click();
+  await page.goto(`/?session=${session.id}`);
   await expect(sessionTab(page, session.id)).toHaveAttribute('aria-selected', 'true');
   return page.getByRole('textbox', { name: 'Instruction', exact: true });
 }

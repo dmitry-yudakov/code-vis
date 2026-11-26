@@ -35,10 +35,7 @@ async function openConversation(page: Page, request: APIRequestContext, theme: '
   await writeFile(filename, JSON.stringify(durableSessionSchema.parse(stored)));
   const { session: other } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json() as { session: PublicSession };
   await page.addInitScript(theme => localStorage.setItem('code-ai:theme', theme), theme);
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(project.name) }).click();
-  await sessionTab(page, session.id).click();
+  await page.goto(`/?session=${session.id}`);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
   const target = (id: string) => conversation.locator(`[data-navigation-id="${id}"]`);
   const responses = [target(`message:${first.id}`), target(`activity:${users[1].turn!.runId}:${users[1].turn!.entries.at(-1)!.id}`), target(`message:${last.id}`)];

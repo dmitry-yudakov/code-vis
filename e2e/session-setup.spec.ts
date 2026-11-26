@@ -30,7 +30,7 @@ for (const [mode, label] of [['ask', 'Ask'], ['plan', 'Plan'], ['agent', 'Agent'
   test(`${label} is remembered by Arena and CodeAI setup across reloads`, async ({ page, request }) => {
     const { project: source } = await project(request);
     const { project: self, catalog, checkout } = await project(request, `Remembered mode ${Date.now()}`, 'installation');
-    await request.post('/api/sessions', { data: { projectId: source.id, provider: 'claude' } });
+    const { session: sourceSession } = await (await request.post('/api/sessions', { data: { projectId: source.id, provider: 'claude' } })).json() as { session: PublicSession };
     // Advertised readiness is a fixture; these empty sessions do not execute a provider turn.
     await page.route('**/api/health', async (route) => {
       const response = await route.fetch();
@@ -55,7 +55,7 @@ for (const [mode, label] of [['ask', 'Ask'], ['plan', 'Plan'], ['agent', 'Agent'
         creationRequestId: body.creationRequestId, execution: 'local' } });
       return route.fulfill({ status: response.status(), json: await response.json() });
     });
-    await page.goto('/'); await chooseProject(page, source);
+    await page.goto(`/?session=${sourceSession.id}`);
     const conversation = page.getByRole('complementary', { name: 'Conversation' });
     const picker = conversation.getByLabel(/^Mode: /);
     // Make Ask an explicit change too, rather than merely observing the initial fallback.
@@ -76,7 +76,6 @@ for (const [mode, label] of [['ask', 'Ask'], ['plan', 'Plan'], ['agent', 'Agent'
     await expect(general).not.toBeVisible();
     await expect(picker).toHaveText(label);
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await chooseProject(page, source);
     await expect(picker).toHaveText(label);
     await page.locator('.more-menu > button').click();
     await page.getByRole('button', { name: 'New CodeAI session', exact: true }).click();
@@ -105,7 +104,7 @@ for (const [mode, label] of [['ask', 'Ask'], ['plan', 'Plan'], ['agent', 'Agent'
 test('same-project Arena card opens a background turn that completed before acceptance returned', async ({ page, request }) => {
   const { project: target } = await project(request);
   const source = (await (await request.post('/api/sessions', { data: { projectId: target.id, provider: 'claude' } })).json()).session as PublicSession;
-  await page.goto('/'); await chooseProject(page, target);
+  await page.goto(`/?session=${source.id}`);
   await expect(sessionTab(page, source.id)).toHaveAttribute('aria-selected', 'true');
   await page.locator('.conversation-drawer textarea').fill('Keep the source draft');
   await page.getByRole('link', { name: 'Arena', exact: true }).click();
@@ -136,7 +135,7 @@ test('same-project Arena card opens a background turn that completed before acce
 test('same-project background approvals and replies stay connected while another launch queues', async ({ page, request }) => {
   const { project: target } = await project(request);
   const source = (await (await request.post('/api/sessions', { data: { projectId: target.id, provider: 'claude' } })).json()).session as PublicSession;
-  await page.goto('/'); await chooseProject(page, target);
+  await page.goto(`/?session=${source.id}`);
   await expect(sessionTab(page, source.id)).toHaveAttribute('aria-selected', 'true');
   const launches: PublicSession[] = [];
   const start = async (text: string, mode: 'ask' | 'agent') => {
@@ -181,7 +180,7 @@ for (const scope of ['same-project', 'other-project']) test(`${scope} background
   const { project: target } = await project(request);
   const sourceProject = scope === 'same-project' ? target : (await project(request, `Other ${Date.now()}`, 'beta')).project;
   const source = (await (await request.post('/api/sessions', { data: { projectId: sourceProject.id, provider: 'claude' } })).json()).session as PublicSession;
-  await page.goto('/'); await chooseProject(page, sourceProject);
+  await page.goto(`/?session=${source.id}`);
   await expect(sessionTab(page, source.id)).toHaveAttribute('aria-selected', 'true');
   const runId = crypto.randomUUID();
   const failure = 'The turn checkpoint could not be saved. The agent did not start.';
@@ -222,7 +221,7 @@ for (const scope of ['same-project', 'other-project']) test(`${scope} background
 test('same-project background stream reconnects after a failed attachment when its Arena card reopens', async ({ page, request }) => {
   const { project: target } = await project(request);
   const source = (await (await request.post('/api/sessions', { data: { projectId: target.id, provider: 'claude' } })).json()).session as PublicSession;
-  await page.goto('/'); await chooseProject(page, target);
+  await page.goto(`/?session=${source.id}`);
   await expect(sessionTab(page, source.id)).toHaveAttribute('aria-selected', 'true');
   let releaseFailure!: () => void;
   const failure = new Promise<void>((resolve) => { releaseFailure = resolve; });
@@ -272,7 +271,7 @@ test('same-project background stream reconnects after a failed attachment when i
 test('opening a completed Arena turn preserves the next agent and mode after a running mode change', async ({ page, request }) => {
   const { project: target } = await project(request);
   const session = (await (await request.post('/api/sessions', { data: { projectId: target.id, provider: 'claude' } })).json()).session as PublicSession;
-  await page.goto('/'); await chooseProject(page, target);
+  await page.goto(`/?session=${session.id}`);
   await expect(sessionTab(page, session.id)).toHaveAttribute('aria-selected', 'true');
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
   try {
@@ -363,8 +362,8 @@ test('a rejected first turn can change mode and model while retaining its create
 
 test('normal composer keeps valid text files from a selection containing an invalid binary', async ({ page, request }) => {
   const { project: target } = await project(request);
-  await request.post('/api/sessions', { data: { projectId: target.id, provider: 'claude' } });
-  await page.goto('/'); await chooseProject(page, target);
+  const { session } = await (await request.post('/api/sessions', { data: { projectId: target.id, provider: 'claude' } })).json() as { session: PublicSession };
+  await page.goto(`/?session=${session.id}`);
   await page.locator('.instruction-composer input[type=file]').setInputFiles([
     { name: 'valid.txt', mimeType: 'text/plain', buffer: Buffer.from('Keep valid evidence') },
     { name: 'binary.txt', mimeType: 'text/plain', buffer: Buffer.from([0, 1, 2]) },
@@ -456,7 +455,7 @@ test('managed gear setup targets CodeAI while preserving the source task and its
   await page.addInitScript(machineId => localStorage.setItem('code-ai:device:v1:preferences', JSON.stringify({ version: 1, machineId })), lastMachine);
   const { project: source, catalog } = await project(request);
   const { project: self, checkout } = await project(request, `Installation ${Date.now()}`, 'installation');
-  await request.post('/api/sessions', { data: { projectId: source.id, provider: 'claude' } });
+  const { session } = await (await request.post('/api/sessions', { data: { projectId: source.id, provider: 'claude' } })).json() as { session: PublicSession };
   const preparedContext = { projectId: self.id, checkoutId: checkout.id, bindingsFingerprint: 'a'.repeat(64) };
   const creations: unknown[] = [];
   await page.route('**/api/codeai-session', async (route) => {
@@ -468,8 +467,7 @@ test('managed gear setup targets CodeAI while preserving the source task and its
       instructions: body.instructions, creationRequestId: body.creationRequestId, execution: 'local' } });
     return route.fulfill({ status: response.status(), json: await response.json() });
   });
-  await page.goto('/'); await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(source.name) }).click();
+  await page.goto(`/?session=${session.id}`);
   const sourceInput = page.locator('.conversation-drawer textarea'); await sourceInput.fill('Keep my current task');
   await page.locator('.instruction-composer input[type=file]').setInputFiles({ name: 'source.txt', mimeType: 'text/plain', buffer: Buffer.from('keep source evidence') });
   await page.locator('.more-menu > button').click(); await page.getByRole('button', { name: 'New CodeAI session', exact: true }).click();
@@ -545,10 +543,6 @@ async function managedSetup(page: Page, request: APIRequestContext, self: Durabl
     await waitCreate; return route.fulfill({ status: response.status(), json: await response.json() });
   });
 }
-async function chooseProject(page: Page, target: DurableProject) {
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: new RegExp(target.name) }).click();
-}
 async function gear(page: Page) {
   await page.locator('.more-menu > button').click();
   await page.getByRole('button', { name: 'New CodeAI session', exact: true }).click();
@@ -559,7 +553,7 @@ test('same-project empty gear launch focuses once, and title-tab return keeps ke
   const { project: self, catalog, checkout } = await project(request, `Focus ${Date.now()}`, 'installation');
   const old = (await (await request.post('/api/sessions', { data: { projectId: self.id, provider: 'claude' } })).json()).session as PublicSession;
   await managedSetup(page, request, self, catalog, checkout.id);
-  await page.goto('/'); await chooseProject(page, self);
+  await page.goto(`/?session=${old.id}`);
   await sessionTab(page, old.id).click();
   const dialog = await gear(page);
   await expect(dialog.getByRole('textbox')).toBeFocused();
@@ -580,7 +574,7 @@ test('delayed background gear launch pins source choices through navigation and 
   for (let index = 0; index < 2; index++) sessions.push((await (await request.post('/api/sessions', { data: { projectId: source.id, provider: 'claude' } })).json()).session);
   let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; });
   await managedSetup(page, request, self, catalog, checkout.id, undefined, held);
-  await page.goto('/'); await chooseProject(page, source);
+  await page.goto(`/?session=${sessions[0].id}`);
   await sessionTab(page, sessions[0].id).click();
   const dialog = await gear(page); await dialog.getByLabel('Mode', { exact: true }).selectOption('plan');
   await dialog.getByRole('textbox').fill('Work in background'); await dialog.getByRole('textbox').press('Enter');
@@ -668,8 +662,8 @@ test('report-only setup labels evidence captured in another project and starts w
 
 test('regular composer Retry explicitly replaces newer evidence with the exact original file', async ({ page, request }) => {
   const { project: target } = await project(request);
-  await request.post('/api/sessions', { data: { projectId: target.id, provider: 'claude' } });
-  await page.goto('/'); await chooseProject(page, target);
+  const { session } = await (await request.post('/api/sessions', { data: { projectId: target.id, provider: 'claude' } })).json() as { session: PublicSession };
+  await page.goto(`/?session=${session.id}`);
   const composer = page.locator('.instruction-composer');
   await composer.locator('input[type=file]').setInputFiles({ name: 'original.txt', mimeType: 'text/plain', buffer: Buffer.from('Exact original 🌍\n') });
   await composer.locator('textarea').fill('Keep my evidence'); await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -693,7 +687,7 @@ test('delayed managed preparation focuses the first-message textarea after the d
   let release!: () => void;
   const prepared = new Promise<void>((resolve) => { release = resolve; });
   await managedSetup(page, request, self, catalog, checkout.id, prepared);
-  await page.goto('/');
+  await page.goto(`/?project=${self.id}`);
   await gear(page);
   await expect(page.getByRole('dialog', { name: 'New session', exact: true }).getByRole('status').filter({ hasText: /^Preparing CodeAI project/ })).toHaveText('Preparing CodeAI project…');
   const dialog = page.getByRole('dialog', { name: 'New CodeAI session', exact: true });

@@ -26,15 +26,15 @@ async function ask(page: Page, answer: string) {
 }
 
 async function startSession(page: Page, instructions?: 'Use' | 'Isolate') {
-  const tabs = page.getByRole('tablist', { name: 'Open session views', exact: true }).getByRole('tab');
-  const before = await tabs.count();
   await page.locator('.new-session-menu > button').click();
   if (instructions) {
     await page.locator('.desktop-picker-paper:visible').getByText('Advanced settings', { exact: true }).click();
     await page.locator('.desktop-picker-paper:visible').getByLabel('Global instructions').selectOption({ label: instructions });
   }
+  const created = page.waitForResponse(response => response.url().endsWith('/api/sessions') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Start session' }).click();
-  await expect(tabs).toHaveCount(before + 1);
+  const { session } = await (await created).json();
+  await expect(page).toHaveURL(`/?session=${session.id}`);
   await expect(page.locator('.new-session-menu > button[aria-expanded="true"]')).toHaveCount(0);
 }
 
@@ -45,7 +45,7 @@ test('shows the global instructions in Machine settings, switches them, and isol
   const { project } = await (await request.post('/api/projects', {
     data: { name: projectName, checkoutIds: [checkouts.find((checkout) => checkout.name === 'alpha')!.id] },
   })).json() as { project: { id: string } };
-  await page.goto('/');
+  await page.goto(`/?project=${project.id}`);
   await expect(page.locator('.project-search-trigger')).toContainText(projectName);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
   const line = conversation.locator('.execution-instructions');
@@ -54,6 +54,7 @@ test('shows the global instructions in Machine settings, switches them, and isol
   await startSession(page);
   await expect(line).toHaveText('global instructions');
   await ask(page, WITH);
+  const defaultSessionUrl = page.url();
 
   // Machine settings shows each provider's file, read-only, with the notes about when a switch applies.
   await page.getByRole('link', { name: 'Arena', exact: true }).click();
@@ -86,7 +87,7 @@ test('shows the global instructions in Machine settings, switches them, and isol
   await expect(claudeSwitch).not.toBeChecked();
 
   // The Default session now runs without them, and says so under its composer.
-  await page.goto('/');
+  await page.goto(defaultSessionUrl);
   await expect(line).toHaveText('isolated');
   await startSession(page);
   await expect(line).toHaveText('isolated');
@@ -96,13 +97,14 @@ test('shows the global instructions in Machine settings, switches them, and isol
   await startSession(page, 'Use');
   await expect(line).toHaveText('global instructions');
   await ask(page, WITH);
+  const useSessionUrl = page.url();
 
   // Isolate is the session's own too, and the device remembers the last choice for the next form.
   await page.getByRole('link', { name: 'Arena', exact: true }).click();
   await openMachineSettings(page);
   await claudeSwitch.click();
   await expect(claudeSwitch).toBeChecked();
-  await page.goto('/');
+  await page.goto(useSessionUrl);
   await expect(line).toHaveText('global instructions');
   await startSession(page, 'Isolate');
   await expect(line).toHaveText('isolated');
@@ -136,7 +138,7 @@ test('shows the global instructions in Machine settings, switches them, and isol
     for (const providers of [body.providers, body.executions.local.providers]) providers.codex = { ...providers.claude };
     await route.fulfill({ response, json: body });
   });
-  await page.goto('/');
+  await page.reload();
   await expect(line).toHaveText('global instructions');
   await startSession(page, 'Isolate');
   await page.getByRole('link', { name: 'Arena', exact: true }).click();
@@ -170,7 +172,7 @@ test('shows the global instructions in Machine settings, switches them, and isol
 test('keeps the line under the composer inside a narrow conversation panel', async ({ page, request }) => {
   const { checkouts } = await (await request.get('/api/checkouts')).json() as { checkouts: { id: string; name: string }[] };
   const projectName = `E2E instructions narrow ${Date.now()}`;
-  await request.post('/api/projects', { data: { name: projectName, checkoutIds: [checkouts.find((checkout) => checkout.name === 'alpha')!.id] } });
+  const { project } = await (await request.post('/api/projects', { data: { name: projectName, checkoutIds: [checkouts.find((checkout) => checkout.name === 'alpha')!.id] } })).json();
   // The longest state: the switch is on and this machine has nothing it can give.
   await page.route('**/api/health', async (route) => {
     const response = await route.fetch();
@@ -178,7 +180,7 @@ test('keeps the line under the composer inside a narrow conversation panel', asy
     body.instructions.claude = { enabled: true, passable: false, present: false };
     await route.fulfill({ response, json: body });
   });
-  await page.goto('/');
+  await page.goto(`/?project=${project.id}`);
   await expect(page.locator('.project-search-trigger')).toContainText(projectName);
   await startSession(page);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });

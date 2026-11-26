@@ -24,7 +24,7 @@ test('Local remains the creation default and Docker cannot be selected while dis
   await expect(page.getByRole('combobox', { name: 'Execution', exact: true })).toHaveCount(0);
   const response = await request.post('/api/sessions', { data: { provider: 'claude', execution: 'docker', checkoutId: 'unavailable' } });
   expect(response.ok()).toBe(false);
-  await page.goto('/');
+  await page.goto('/?project=none');
   await page.locator('.new-session-menu > button').click();
   await expect(page.locator('.desktop-picker-paper option[value="docker"]')).toHaveJSProperty('disabled', true);
   await page.locator('.desktop-picker-paper:visible').getByRole('button', { name: 'Enable Docker in Machine settings' }).click();
@@ -216,7 +216,7 @@ async function dockerUiFixture(page: import('@playwright/test').Page, request: i
 test('project creation offers Docker without a host provider and keeps the selected project', async ({ page, request }, testInfo) => {
   const readiness = { localAvailable: false, dockerReady: false };
   const { project, creations } = await dockerUiFixture(page, request, readiness);
-  await page.goto('/');
+  await page.goto(`/?project=${project.id}`);
   const welcome = page.locator('.welcome-screen');
   await expect(welcome.getByRole('heading', { level: 1 })).toContainText(project.name);
   await expect(welcome.getByRole('button', { name: 'Create and open' })).toBeDisabled();
@@ -248,8 +248,8 @@ test('project creation offers Docker without a host provider and keeps the selec
 });
 
 test('continuation opens fresh sessions in both directions with an editable recap and preserves source drafts', async ({ page, request }) => {
-  const { creations } = await dockerUiFixture(page, request);
-  await page.goto('/');
+  const { project, creations } = await dockerUiFixture(page, request);
+  await page.goto(`/?project=${project.id}`);
   await page.locator('.welcome-screen').getByRole('button', { name: 'Create and open' }).click();
   const conversation = page.getByRole('complementary', { name: 'Conversation', exact: true });
   await expect(execution(conversation)).toHaveText('Local');
@@ -284,8 +284,8 @@ test('continuation opens fresh sessions in both directions with an editable reca
 });
 
 test('a new Docker session never inherits Agent, and continuing carries the agent\'s own model', async ({ page, request }) => {
-  await dockerUiFixture(page, request);
-  await page.goto('/');
+  const { project } = await dockerUiFixture(page, request);
+  await page.goto(`/?project=${project.id}`);
   await page.locator('.welcome-screen').getByRole('button', { name: 'Create and open' }).click();
   const conversation = page.getByRole('complementary', { name: 'Conversation', exact: true });
   const executionLine = execution(conversation);
@@ -337,9 +337,7 @@ test('a new Docker session never inherits Agent, and continuing carries the agen
 
 test('loose Docker creation selects a checkout and failed creation keeps its options open', async ({ page, request }) => {
   const { checkouts, creations, failures } = await dockerUiFixture(page, request);
-  await page.goto('/');
-  await page.locator('.project-search-trigger').click();
-  await page.getByRole('option', { name: /^No project/ }).click();
+  await page.goto('/?project=none');
   const welcome = page.locator('.welcome-screen');
   await welcome.getByRole('combobox', { name: 'Execution', exact: true }).selectOption('docker');
   await welcome.getByRole('combobox', { name: 'Repository', exact: true }).selectOption('');
