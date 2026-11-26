@@ -225,6 +225,39 @@ focused conversation to be persisted on those routes. Both fail at the identical
 the preceding `.next-e2e/brand-logo` build with the same fixture correction. They are outside the
 passing set. Physical phone/headset acceptance is not claimed; the running app is not restarted.
 
+## November 26 follow-up — installed Chrome title bar
+
+**Status:** Shipped
+
+The installed Chrome app adds a separate title bar above CodeAI's project and session header.
+Use the space beside Chrome's window buttons for the existing CodeAI header when it fits.
+
+### Where the code is
+
+- [manifest.webmanifest:7](../src/app/manifest.webmanifest#L7) sets the installed display mode.
+- [AppShell.tsx:3091](../src/features/shell/AppShell.tsx#L3091) renders the project and session header.
+- [globals.css:22](../src/app/globals.css#L22) sizes the header and the workspace grid.
+- [DesktopThemeProvider.tsx:12](../src/features/shell/DesktopThemeProvider.tsx#L12) reads Chrome's
+  available title-bar width and applies the current theme to the native controls.
+
+### Acceptance criteria
+
+- [x] An installed Chrome window with room for the header shows the existing project, session,
+  and layout controls beside the system buttons. Empty header space moves the window.
+- [x] Narrow installed windows keep the controls usable below the system buttons. Resizing,
+  changing themes, and opening a menu keep tabs and header controls usable.
+- [x] The regular browser, phone, and standalone fallback keep their existing header. Paired
+  origins serve the overlay opt-in with the same manifest identity and fallback.
+- [x] Verify the production build in an installed Chrome window and run focused browser checks.
+
+An isolated production build passed TypeScript and 42 Chrome cases. The manifest and resize
+regressions failed against the unchanged build. In an installed Linux Chrome window, eight widths
+in light and dark verified native dragging, project search and tab clicks, and the narrow fallback.
+The queue review stayed below the window controls, and the wide and narrow screenshots were
+inspected in both themes. Independent review passed. macOS and Windows windows were outside this
+verification. The unchanged build reproduces the Classic palette test's `#fff` serialization
+failure. The unit suite passed 84 checks and reported the same 11 CSS color literals as `HEAD`.
+
 ## How to verify
 
 1. Run `npm run lint` and the focused workspace-tab, workspace-view, panel-layout, and token unit tests.

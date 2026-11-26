@@ -97,7 +97,7 @@ test.describe('paired HTTPS through multiple IPs', () => {
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
-  test('serves the CodeAI icons and standalone web app manifest before pairing on each origin', async () => {
+  test('serves the CodeAI icons and installed app display modes before pairing on each origin', async () => {
     for (const origin of origins) {
       const page = await send(origin, '/');
       expect(page.status).toBe(200);
@@ -117,6 +117,7 @@ test.describe('paired HTTPS through multiple IPs', () => {
       const manifest = JSON.parse(response.body);
       expect(manifest).toMatchObject({
         id: '/', name: 'CodeAI', start_url: '/', scope: '/', display: 'standalone',
+        display_override: ['window-controls-overlay'],
         icons: [
           { src: '/icons/codeai-192.png', sizes: '192x192', type: 'image/png' },
           { src: '/icons/codeai-512.png', sizes: '512x512', type: 'image/png' },

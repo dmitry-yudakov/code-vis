@@ -303,6 +303,10 @@ Updated 2026-11-23. When a story ships, change the line that names it; each stor
   All 93 focused unit checks, 27 production-browser cases, TypeScript, isolated build, both-theme
   desktop/phone screenshot inspection and independent review pass; two unchanged-head VR failures
   are recorded in the story.
+  The November 26 follow-up puts the installed Chrome app's header beside the native window controls
+  when there is room. TypeScript, isolated build, 42 Chrome cases, installed Linux window checks,
+  both-theme screenshot inspection, and independent review pass. Existing test limits are recorded
+  in the story.
   The running application has not been rebuilt or restarted.
 - **Next shell story:** Story 74, status-bar — planned in the workbench shell epic. The development
   queue's next implementation item is Q5, Story 7's persistent repository model.

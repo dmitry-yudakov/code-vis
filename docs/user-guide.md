@@ -82,6 +82,13 @@ CODEAI_E2E_VISUAL=1 CODEAI_E2E_PORT=3124 CODEAI_DIST_DIR=.next-e2e npx playwrigh
 CODEAI_E2E_VISUAL=1 CODEAI_E2E_PORT=3124 CODEAI_DIST_DIR=.next-e2e npx playwright test e2e/mui-desktop.spec.ts
 ```
 
+### Installed Chrome window
+
+Open CodeAI in Chrome and choose **Install page as app**. In the installed window, use Chrome's
+**Hide title bar** button to combine the window controls and CodeAI's header. In a narrow window,
+the header sits below the window controls so the project and session controls have room. If CodeAI
+is already installed, Chrome needs to pick up the updated app manifest before the button appears.
+
 ## Personal devices
 
 Normal development and production startup remain local and need no sign-in. To open the same

@@ -77,6 +77,29 @@ async function visibleControls(page: Page) {
   }).length);
 }
 
+test('installed title bar follows the available space reported by Chrome', async ({ page }) => {
+  await page.addInitScript(() => {
+    const area = new DOMRect(70, 0, 900, 28);
+    const overlay = Object.assign(new EventTarget(), { getTitlebarAreaRect: () => area });
+    Object.defineProperty(navigator, 'windowControlsOverlay', { value: overlay });
+  });
+  await page.goto('/arena');
+  const body = page.locator('body');
+  await expect(body).toHaveAttribute('data-wide-titlebar', '');
+
+  for (const width of [700, 900, 0]) {
+    await page.evaluate((width) => {
+      const overlay = (navigator as Navigator & {
+        windowControlsOverlay: EventTarget & { getTitlebarAreaRect(): DOMRect };
+      }).windowControlsOverlay;
+      overlay.getTitlebarAreaRect().width = width;
+      overlay.dispatchEvent(new Event('geometrychange'));
+    }, width);
+    if (width === 900) await expect(body).toHaveAttribute('data-wide-titlebar', '');
+    else await expect(body).not.toHaveAttribute('data-wide-titlebar');
+  }
+});
+
 test('mobile session selector shows active and archived sessions and retains drafts through restore', async ({ page, request }) => {
   const { sessions } = await openProject(page, request, 3);
   await page.getByRole('complementary', { name: 'Conversation' }).locator('textarea').fill('Keep this mobile draft');

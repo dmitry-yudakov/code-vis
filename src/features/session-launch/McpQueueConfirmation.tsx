@@ -38,7 +38,13 @@ export function McpQueueConfirmation({ endpoint }: { endpoint: string }) {
   };
 
   const request = review?.request;
-  return <Box component="main" sx={{ height: '100dvh', overflow: 'auto', p: { xs: 2, sm: 4 } }}>
+  return <Box component="main" sx={(theme) => ({
+    height: '100dvh', overflow: 'auto', p: { xs: 2, sm: 4 },
+    pt: {
+      xs: `calc(${theme.spacing(2)} + var(--titlebar-bottom, 0px))`,
+      sm: `calc(${theme.spacing(4)} + var(--titlebar-bottom, 0px))`,
+    },
+  })}>
     <Paper component="section" variant="outlined" sx={{ mx: 'auto', maxWidth: 680, p: { xs: 2, sm: 3 } }} aria-labelledby="queue-review-title">
       <Stack spacing={2}>
         <Typography id="queue-review-title" component="h1" variant="h5">Confirm queued session</Typography>
