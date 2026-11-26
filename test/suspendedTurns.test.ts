@@ -6,6 +6,29 @@ import { SuspendedTurns, type SuspendedTurn } from '@/server/lifecycle/suspended
 import { agentMessageRequestSchema } from '@/shared/protocol';
 
 describe('private suspended request journal', () => {
+  it('roundtrips resized text while retaining legacy mark shapes on disk', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'codeai-suspended-journal-'));
+    try {
+      const journal = new SuspendedTurns(root);
+      const now = new Date().toISOString();
+      const label = { id: crypto.randomUUID(), origin: 'user', color: '#000000', kind: 'text', createdAt: now,
+        x: 10, y: 40, text: 'Label' };
+      const request = agentMessageRequestSchema.parse({
+        sessionId: crypto.randomUUID(), messageId: crypto.randomUUID(), participantId: 'agent', text: 'Continue this drawing',
+        diagramAttachments: [{ diagramId: crypto.randomUUID(), kind: 'sketch', source: '', viewport: { viewBox: [0, 0, 100, 100] },
+          marks: [label, { ...label, id: crypto.randomUUID(), fontSize: 36 }] }],
+      });
+      const record: SuspendedTurn = { version: 1, runId: crypto.randomUUID(), hostId: crypto.randomUUID(),
+        checkoutPath: '/repository', execution: 'local', state: 'ready', acceptedAt: now, request,
+        progress: { attempt: 0, spentMs: 0, usedTurns: 0, continuation: false } };
+      await journal.save(record);
+      const stored = JSON.parse(await readFile(path.join(journal.directory, `${record.runId}.json`), 'utf8'));
+      const [attachment] = agentMessageRequestSchema.parse(stored.request).diagramAttachments;
+      expect(attachment.marks).toEqual([label, { ...label, id: request.diagramAttachments[0].marks[1].id }]);
+      expect(await journal.list()).toEqual([record]);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
   it('roundtrips a valid large marked/image request using the same write and read byte contract', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'codeai-suspended-journal-'));
     try {

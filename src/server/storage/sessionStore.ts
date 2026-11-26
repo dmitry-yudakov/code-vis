@@ -17,6 +17,7 @@ import {
   NATIVE_MODE_SESSION_VERSION, REPORT_EVIDENCE_SESSION_VERSION, SESSION_SETUP_VERSION, durableProjectSchema, durableSessionSchema,
   legacyDurableSessionSchema, previousDurableSessionSchema, publicSessionSchema, agentContextUsageSchema, CONTEXT_USAGE_SESSION_VERSION,
   projectLogoSchema, repositoryBindingSchema, AGENT_ARCHIVE_SESSION_VERSION, ACTIVE_FILE_SESSION_VERSION, SUSPENDED_TURN_SESSION_VERSION, MCP_SESSION_VERSION, STEERED_MESSAGE_SESSION_VERSION,
+  hasSizedText, RESIZED_TEXT_SESSION_VERSION,
 } from '@/shared/sessionSchema';
 import { LOCAL_CODEX_ISOLATION_MESSAGE, isolatesLocalCodex } from '@/shared/globalInstructions';
 import { isNativeMessage } from '@/shared/agentModes';
@@ -48,14 +49,19 @@ const MAX_PROJECTS = 1_000;
 const projectLogoRecordSchema = z.object({ logo: projectLogoSchema, repository: repositoryBindingSchema }).strict()
   .refine(record => record.logo.repositoryId === record.repository.id);
 
+function upgradeSession(session: DurableSession, needed: DurableSession['version']): void {
+  if (session.version >= needed) return;
+  if (session.version === 3) session.execution = 'local';
+  session.version = needed;
+}
+
 function upgradeForMessage(session: DurableSession, message: ChatMessage): void {
+  const resizedText = message.role === 'user' && message.diagramAttachments.some(attachment => hasSizedText(attachment.marksSnapshot));
   const needed = message.role === 'user' && message.mcpFingerprint ? MCP_SESSION_VERSION : message.role === 'user' && message.turn?.lifecycle === 'suspended' ? SUSPENDED_TURN_SESSION_VERSION : message.role === 'user' && message.activeFile ? ACTIVE_FILE_SESSION_VERSION : message.role === 'user' && message.turn ? 13 : message.role === 'user' && message.fileAttachments?.length ? SESSION_SETUP_VERSION : isNativeMessage(message) ? NATIVE_MODE_SESSION_VERSION
     : message.role === 'user' && message.imageAttachments?.length ? IMAGE_ATTACHMENT_SESSION_VERSION
     : message.mode === 'auto' ? AUTO_MODE_SESSION_VERSION
     : message.role === 'user' && message.reportAttachments?.length ? REPORT_EVIDENCE_SESSION_VERSION : session.version;
-  if (session.version >= needed) return;
-  if (session.version === 3) session.execution = 'local';
-  session.version = needed;
+  upgradeSession(session, resizedText ? RESIZED_TEXT_SESSION_VERSION : needed);
 }
 
 const manifestSchema = z.object({
@@ -1131,6 +1137,7 @@ export class SessionStore {
     return this.mutate(id, (session) => {
       this.expectRevision(session, expectedRevision);
       if (same(session.annotations[annotation.diagramId], annotation)) return { result: session, changed: false };
+      if (hasSizedText(annotation.marks)) upgradeSession(session, RESIZED_TEXT_SESSION_VERSION);
       session.annotations[annotation.diagramId] = structuredClone(annotation);
       return { result: session, changed: true };
     });

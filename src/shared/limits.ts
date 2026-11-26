@@ -32,6 +32,9 @@ export const MAX_TEXT_FILE_BYTES = 128 * 1024;
 export const MAX_MESSAGE_TEXT_FILE_BYTES = 256 * 1024;
 export const MAX_SESSION_TEXT_FILE_BYTES = 8 * 1024 * 1024;
 
+/** Font size for a canvas text mark, in viewBox units. Older marks omit the size. */
+export const TEXT_MARK_FONT_SIZE = { min: 8, default: 18, max: 160 } as const;
+
 export const DEFAULT_TRANSCRIPT_DELTA_MESSAGES = 40;
 export const DEFAULT_TRANSCRIPT_DELTA_BYTES = 24_000;
 

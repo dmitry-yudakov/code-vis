@@ -1422,6 +1422,83 @@ test('sketches a blank canvas and sends the drawing as the instruction', async (
   await expect(page.locator('.navigator-item')).toContainText('Sketch 1');
 });
 
+test('selects and resizes sketch text while letting drawing tools start over it', async ({ page }) => {
+  await page.goto('/?project=none');
+  await startSession(page);
+  await ensureRepository(page);
+  await closeConversation(page);
+  await page.getByRole('button', { name: 'Start a sketch' }).click();
+  const ink = page.locator('svg.ink-layer');
+  await expect(ink).toBeVisible();
+  const sheet = (await ink.boundingBox())!;
+  await page.getByRole('button', { name: 'Text (T)' }).click();
+  page.once('dialog', (dialog) => dialog.accept('Sketch label'));
+  await page.mouse.click(sheet.x + sheet.width * .35, sheet.y + sheet.height * .45);
+
+  const label = ink.locator('text[data-mark-id]');
+  const handle = ink.getByRole('button', { name: 'Resize text', exact: true });
+  const scene = page.locator('.diagram-scene');
+  await expect(label).toHaveAttribute('font-size', '18');
+  await page.getByRole('button', { name: 'Pointer (V)' }).click();
+  const camera = await scene.getAttribute('style');
+  const text = (await label.boundingBox())!;
+  await page.mouse.move(text.x + text.width / 2, text.y + text.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(text.x + text.width + 30, text.y + text.height + 20, { steps: 4 });
+  await page.mouse.up();
+  await expect(scene).toHaveAttribute('style', camera!);
+  await expect(handle).toBeVisible();
+
+  const corner = (await handle.boundingBox())!;
+  await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + corner.width / 2 + 80, corner.y + corner.height / 2 - 10, { steps: 6 });
+  await page.mouse.up();
+  const resized = (await label.getAttribute('font-size'))!;
+  expect(Number(resized)).toBeGreaterThan(18);
+  await expect(scene).toHaveAttribute('style', camera!);
+  await page.getByRole('button', { name: 'Undo drawing' }).click();
+  await expect(label).toHaveAttribute('font-size', '18');
+  await page.getByRole('button', { name: 'Redo drawing' }).click();
+  await expect(label).toHaveAttribute('font-size', resized);
+
+  const grownCorner = (await handle.boundingBox())!;
+  await page.mouse.move(grownCorner.x + grownCorner.width / 2, grownCorner.y + grownCorner.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grownCorner.x + grownCorner.width / 2 + 40, grownCorner.y + grownCorner.height / 2 - 5);
+  await expect(label).not.toHaveAttribute('font-size', resized);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(label).toHaveAttribute('font-size', resized);
+  await expect(handle).toHaveCount(0);
+  await label.press('Enter');
+  await expect(handle).toBeVisible();
+
+  await page.getByRole('button', { name: 'Pen (P)' }).click();
+  await expect(handle).toHaveCount(0);
+  const resizedBox = (await label.boundingBox())!;
+  await page.mouse.move(resizedBox.x + resizedBox.width / 2, resizedBox.y + resizedBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(resizedBox.x + resizedBox.width + 30, resizedBox.y + resizedBox.height + 35, { steps: 4 });
+  await page.mouse.up();
+  await expect(ink.locator('polyline[data-mark-id]')).toHaveAttribute('points', /\S+ \S+/);
+  await expect(scene).toHaveAttribute('style', camera!);
+
+  await openConversation(page);
+  const sent = page.waitForRequest((request) => request.url().endsWith('/api/agent/message'));
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const { diagramAttachments } = (await sent).postDataJSON();
+  expect(diagramAttachments[0].marks).toEqual([
+    expect.objectContaining({ kind: 'text', text: 'Sketch label', fontSize: Number(resized) }),
+    expect.objectContaining({ kind: 'pen' }),
+  ]);
+  expect(diagramAttachments[0].compositePngDataUrl).toMatch(/^data:image\/png;base64,/);
+  await expect(page.locator('.chat-message.user')).toContainText('1 sketch attached');
+  await page.reload();
+  await expect(label).toHaveAttribute('font-size', resized);
+  await expect(ink.locator('polyline[data-mark-id]')).toHaveCount(1);
+});
+
 test('discovers, reattaches, and cancels a turn that outlives a reload', async ({ page }) => {
   await page.goto('/?project=none');
   await startSession(page);

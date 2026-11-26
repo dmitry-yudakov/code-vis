@@ -8,7 +8,7 @@ import {
   arenaSessionSummary, SessionStore, sessionStoreStatus, getSessionStore, publicSession,
   readStoredMachineIdentity, serverAgent,
 } from '@/server/storage/sessionStore';
-import { durableSessionSchema } from '@/shared/sessionSchema';
+import { durableSessionSchema, MAX_READABLE_SESSION_VERSION } from '@/shared/sessionSchema';
 import {
   getArtifacts, hydrateSession, loadSelectedCheckoutId, saveSelectedCheckoutId, serializeSessionExport, mergeTurnActivity,
 } from '@/features/conversation/sessionStore';
@@ -292,7 +292,7 @@ describe('host-owned session store', () => {
       { ...versionThree, execution: null },
       { ...versionThree, version: 4 },
       { ...session, version: 4, execution: 'unknown' },
-      { ...session, version: 19, execution: 'local' },
+      { ...session, version: MAX_READABLE_SESSION_VERSION + 1, execution: 'local' },
       { ...versionThree, version: 5 },
       { ...versionThree, version: 6 },
       { ...session, version: 4, execution: 'docker', repositories: [] },

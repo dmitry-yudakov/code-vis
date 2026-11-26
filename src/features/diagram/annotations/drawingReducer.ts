@@ -1,4 +1,5 @@
 import type { DrawingMark } from '@/shared/types';
+import { TEXT_MARK_FONT_SIZE } from '@/shared/limits';
 
 export interface DrawingState {
   marks: DrawingMark[];
@@ -9,7 +10,7 @@ export interface DrawingState {
 export type DrawingAction =
   | { type: 'reset'; marks: DrawingMark[] }
   | { type: 'add'; mark: DrawingMark }
-  | { type: 'replace'; mark: DrawingMark }
+  | { type: 'replace'; mark: DrawingMark; undoable?: boolean }
   | { type: 'remove'; id: string }
   | { type: 'clear' }
   | { type: 'undo' }
@@ -19,6 +20,8 @@ const MAX_MARKS = 500;
 const MAX_HISTORY = 50;
 
 function finiteMark(mark: DrawingMark): boolean {
+  if (mark.kind === 'text' && mark.fontSize !== undefined &&
+    !(mark.fontSize >= TEXT_MARK_FONT_SIZE.min && mark.fontSize <= TEXT_MARK_FONT_SIZE.max)) return false;
   const numbers = mark.kind === 'pen'
     ? mark.points.flatMap((point) => [point.x, point.y, point.pressure ?? 0])
     : mark.kind === 'rectangle'
@@ -39,8 +42,12 @@ export function drawingReducer(state: DrawingState, action: DrawingAction): Draw
       return { marks: action.marks.filter(finiteMark).slice(0, MAX_MARKS), past: [], future: [] };
     case 'add':
       return !finiteMark(action.mark) || state.marks.length >= MAX_MARKS ? state : commit(state, [...state.marks, action.mark]);
-    case 'replace':
-      return !finiteMark(action.mark) ? state : { ...state, marks: state.marks.map((mark) => mark.id === action.mark.id ? action.mark : mark) };
+    case 'replace': {
+      const existing = state.marks.find((mark) => mark.id === action.mark.id);
+      if (!existing || existing === action.mark || !finiteMark(action.mark)) return state;
+      const marks = state.marks.map((mark) => mark === existing ? action.mark : mark);
+      return action.undoable ? commit(state, marks) : { ...state, marks };
+    }
     case 'remove':
       return commit(state, state.marks.filter((mark) => mark.id !== action.id));
     case 'clear':

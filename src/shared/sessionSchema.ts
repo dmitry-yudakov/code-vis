@@ -3,9 +3,10 @@ import { ACTIVITY_LIMITS, serializedBytes, type TurnRecord } from './turnActivit
 import { z } from 'zod';
 import { AGENT_MODES, isNativeMessage, LAUNCH_MODES } from './agentModes';
 import { IMMERSIVE_REPORT_ID } from './immersiveReport';
-import { MAX_REPORTS_PER_MESSAGE, MAX_TEXT_FILES_PER_MESSAGE } from './limits';
+import { MAX_REPORTS_PER_MESSAGE, MAX_TEXT_FILES_PER_MESSAGE, TEXT_MARK_FONT_SIZE } from './limits';
 import { textFileRecordSchema } from './textFiles';
 import { activeFileContextSchema } from './activeFileContext';
+import type { DrawingMark } from './types';
 
 const finite = z.number().finite().min(-1_000_000).max(1_000_000);
 const dateTime = z.string().datetime();
@@ -31,12 +32,21 @@ const markBase = {
   createdAt: dateTime,
 };
 
+export const textMarkFontSizeSchema = z.number().min(TEXT_MARK_FONT_SIZE.min).max(TEXT_MARK_FONT_SIZE.max);
+
 export const drawingMarkSchema = z.discriminatedUnion('kind', [
   z.object({ ...markBase, kind: z.literal('pen'), points: z.array(point).min(1).max(5_000) }).strict(),
   z.object({ ...markBase, kind: z.literal('rectangle'), x: finite, y: finite, width: finite, height: finite }).strict(),
   z.object({ ...markBase, kind: z.literal('arrow'), start: point, end: point }).strict(),
-  z.object({ ...markBase, kind: z.literal('text'), x: finite, y: finite, text: z.string().trim().min(1).max(500) }).strict(),
+  z.object({
+    ...markBase, kind: z.literal('text'), x: finite, y: finite, text: z.string().trim().min(1).max(500),
+    fontSize: textMarkFontSizeSchema.optional(),
+  }).strict(),
 ]);
+
+export function hasSizedText(marks: readonly DrawingMark[]): boolean {
+  return marks.some((mark) => mark.kind === 'text' && mark.fontSize !== undefined);
+}
 
 export const diagramAnnotationSchema = z.object({
   version: z.literal(1),
@@ -261,7 +271,8 @@ export const assistantMessageSchema = z.object({
 export const chatMessageSchema = z.discriminatedUnion('role', [userMessageSchema, assistantMessageSchema]);
 
 /** The newest session format this build reads. A higher version belongs to a newer CodeAI. */
-export const MAX_READABLE_SESSION_VERSION = 19;
+export const RESIZED_TEXT_SESSION_VERSION = 20;
+export const MAX_READABLE_SESSION_VERSION = RESIZED_TEXT_SESSION_VERSION;
 export const STEERED_MESSAGE_SESSION_VERSION = 19;
 export const MCP_SESSION_VERSION = 18;
 export const SUSPENDED_TURN_SESSION_VERSION = 17;
@@ -317,6 +328,7 @@ const sessionBase = {
     z.literal(CONTEXT_USAGE_SESSION_VERSION),
     z.literal(AGENT_ARCHIVE_SESSION_VERSION),
     z.literal(ACTIVE_FILE_SESSION_VERSION), z.literal(SUSPENDED_TURN_SESSION_VERSION), z.literal(MCP_SESSION_VERSION), z.literal(STEERED_MESSAGE_SESSION_VERSION),
+    z.literal(RESIZED_TEXT_SESSION_VERSION),
   ]),
   allowAgentArchive: z.boolean().optional(),
   agentArchiveCheck: agentArchiveCheckSchema.optional(),
@@ -341,7 +353,7 @@ const sessionBase = {
 
 function validateSession(
   value: {
-    version: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19;
+    version: z.infer<typeof sessionBase.version>;
     allowAgentArchive?: boolean;
     agentArchiveCheck?: { messageId: string };
     creationReceipt?: { mcpLaunchFingerprint?: string };
@@ -355,9 +367,10 @@ function validateSession(
     messages: Array<{
       id: string; role: string; authorId: string; addressedParticipantId?: string; mcpFingerprint?: string; steeredRunId?: string;
       turn?: TurnRecord; reportAttachments?: unknown; imageAttachments?: unknown; fileAttachments?: unknown; activeFile?: unknown; mode?: string; level?: string;
+      diagramAttachments?: Array<{ marksSnapshot: DrawingMark[] }>;
     }>;
     pinnedDiagramIds: string[];
-    annotations: Record<string, { diagramId: string }>;
+    annotations: Record<string, { diagramId: string; marks: DrawingMark[] }>;
     sketches: Array<{ id: string; sessionId: string }>;
   },
   ctx: z.RefinementCtx,
@@ -397,6 +410,9 @@ function validateSession(
     ctx.addIssue({ code: 'custom', message: 'Session activity exceeds byte limit.', path: ['messages'] });
   }
   value.messages.forEach((message, index) => {
+    if (value.version < RESIZED_TEXT_SESSION_VERSION && message.diagramAttachments?.some(attachment => hasSizedText(attachment.marksSnapshot))) {
+      ctx.addIssue({ code: 'custom', message: 'Resized text requires format 20.', path: ['messages', index, 'diagramAttachments'] });
+    }
     if (message.steeredRunId && value.version < STEERED_MESSAGE_SESSION_VERSION) {
       ctx.addIssue({ code: 'custom', message: 'Steered messages require format 19.', path: ['messages', index, 'steeredRunId'] });
     }
@@ -501,6 +517,9 @@ function validateSession(
   for (const [key, annotation] of Object.entries(value.annotations)) {
     if (key !== annotation.diagramId || !canvasIds.has(key)) {
       ctx.addIssue({ code: 'custom', message: 'Annotations must reference a canvas in this session.', path: ['annotations', key] });
+    }
+    if (value.version < RESIZED_TEXT_SESSION_VERSION && hasSizedText(annotation.marks)) {
+      ctx.addIssue({ code: 'custom', message: 'Resized text requires format 20.', path: ['annotations', key] });
     }
   }
   if (new Set(value.pinnedDiagramIds).size !== value.pinnedDiagramIds.length

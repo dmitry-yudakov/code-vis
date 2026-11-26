@@ -191,7 +191,7 @@ export interface DurableSession {
    * version 7 plus images on user messages, written by the first message that carries one.
    * Version 9 adds Native writing modes and levels, only when a message needs them.
    */
-  version: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19;
+  version: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20;
   allowAgentArchive?: boolean;
   agentArchiveCheck?: AgentArchiveCheck;
   /** Server-only receipt; never included in public sessions. */
@@ -388,7 +388,7 @@ export type DrawingMark =
   | (DrawingMarkBase & { kind: 'pen'; points: Point[] })
   | (DrawingMarkBase & { kind: 'rectangle'; x: number; y: number; width: number; height: number })
   | (DrawingMarkBase & { kind: 'arrow'; start: Point; end: Point })
-  | (DrawingMarkBase & { kind: 'text'; x: number; y: number; text: string });
+  | (DrawingMarkBase & { kind: 'text'; x: number; y: number; text: string; fontSize?: number });
 
 /** Diagrams come from the agent; sketches are blank surfaces the user opens and draws on. */
 export type CanvasKind = 'diagram' | 'sketch';
@@ -556,7 +556,7 @@ export interface DiagramAnnotation {
 
 /** Public server snapshot. Private provider sessions and cursors are removed. */
 export interface PublicSession {
-  version: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19;
+  version: DurableSession['version'];
   allowAgentArchive?: boolean;
   agentArchiveCheck?: AgentArchiveCheck;
   worktree?: SessionWorktree;

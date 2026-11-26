@@ -1,4 +1,5 @@
 import type { CanvasTarget, DrawingMark, DrawingTool, Point } from '@/shared/types';
+import { TEXT_MARK_FONT_SIZE } from '@/shared/limits';
 
 /**
  * Everything about a target that reaches its raster. Every session mutation rebuilds equal targets,
@@ -88,9 +89,10 @@ function markDistance(mark: DrawingMark, point: Point): number {
       segmentDistance(point, { x: left.x, y: right.y }, left),
     );
   }
-  const width = Math.max(24, [...mark.text].length * 11);
+  const scale = (mark.fontSize ?? TEXT_MARK_FONT_SIZE.default) / TEXT_MARK_FONT_SIZE.default;
+  const width = Math.max(24, [...mark.text].length * 11) * scale;
   const nearestX = Math.max(mark.x, Math.min(mark.x + width, point.x));
-  const nearestY = Math.max(mark.y - 22, Math.min(mark.y + 4, point.y));
+  const nearestY = Math.max(mark.y - 22 * scale, Math.min(mark.y + 4 * scale, point.y));
   return Math.hypot(point.x - nearestX, point.y - nearestY);
 }
 

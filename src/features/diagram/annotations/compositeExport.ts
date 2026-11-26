@@ -1,4 +1,5 @@
 import type { DrawingMark } from '@/shared/types';
+import { TEXT_MARK_FONT_SIZE } from '@/shared/limits';
 
 function escape(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -20,7 +21,7 @@ export function marksToSvg(marks: DrawingMark[]): string {
       const b = { x: mark.end.x - size * Math.cos(angle + Math.PI / 6), y: mark.end.y - size * Math.sin(angle + Math.PI / 6) };
       return `<path d="M ${mark.start.x} ${mark.start.y} L ${mark.end.x} ${mark.end.y} M ${a.x} ${a.y} L ${mark.end.x} ${mark.end.y} L ${b.x} ${b.y}" fill="none" stroke="${mark.color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
     }
-    return `<text x="${mark.x}" y="${mark.y}" fill="${mark.color}" font-family="sans-serif" font-size="18" font-weight="600">${escape(mark.text)}</text>`;
+    return `<text x="${mark.x}" y="${mark.y}" fill="${mark.color}" font-family="sans-serif" font-size="${mark.fontSize ?? TEXT_MARK_FONT_SIZE.default}" font-weight="600">${escape(mark.text)}</text>`;
   }).join('');
 }
 

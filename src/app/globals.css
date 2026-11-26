@@ -366,6 +366,8 @@ button:where(:not([class*="Mui"])):disabled { cursor: not-allowed; opacity: .45;
 .sketch-sheet { border: 1px solid var(--line); border-radius: 10px; background-color: var(--sheet); background-image: linear-gradient(var(--sketch-grid) 1px, transparent 1px), linear-gradient(90deg, var(--sketch-grid) 1px, transparent 1px); background-size: 40px 40px; box-shadow: var(--shadow); }
 .mermaid-layer > svg { max-width: none !important; }
 .ink-layer { z-index: 2; touch-action: none; overflow: visible; }
+.ink-layer text { user-select: none; }
+.ink-layer text[role="button"], .ink-layer [data-text-frame] > rect { cursor: pointer; }
 .canvas-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 9px; color: var(--muted); font-size: 12px; }
 .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--plot); }
 .drawing-toolbar { position: absolute; z-index: 6; left: 16px; top: 16px; display: flex; align-items: center; gap: 4px; padding: 5px; }

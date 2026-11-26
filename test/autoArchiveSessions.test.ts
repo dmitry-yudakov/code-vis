@@ -8,6 +8,7 @@ import { getSessionStore, type SessionStore } from '@/server/storage/sessionStor
 import { runRegistry } from '@/server/runs/runRegistry';
 import type { DurableSession } from '@/shared/types';
 import { createTurn } from '@/shared/turnActivity';
+import { MAX_READABLE_SESSION_VERSION } from '@/shared/sessionSchema';
 
 const recovery = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@/server/execution/dockerRecovery', () => ({ recoverDockerExecution: recovery }));
@@ -212,7 +213,7 @@ describe('48-hour conversation auto archive', () => {
   it('does not rewrite or move records from a newer session format', async () => {
     const session = await seed(AGE + 1);
     const file = path.join(store.sessionsDirectory, `${session.id}.json`);
-    const contents = JSON.stringify({ ...session, version: 19, future: 'opaque' });
+    const contents = JSON.stringify({ ...session, version: MAX_READABLE_SESSION_VERSION + 1, future: 'opaque' });
     await writeFile(file, contents);
     await autoArchiveSessions(config, NOW);
     expect(await readFile(file, 'utf8')).toBe(contents);

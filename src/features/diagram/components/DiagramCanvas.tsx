@@ -4,9 +4,10 @@ import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import IconButton from '@mui/material/IconButton';
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Ref } from 'react';
 import type { ThemeName } from '@/shared/design/tokens';
 import type { CanvasTarget, DrawingMark, DrawingTool, Point } from '@/shared/types';
+import { TEXT_MARK_FONT_SIZE } from '@/shared/limits';
 import { drawingReducer } from '@/features/diagram/annotations/drawingReducer';
 import { createUuid } from '@/shared/uuid';
 import { canvasTargetId } from '@/features/conversation/sessionStore';
@@ -21,6 +22,22 @@ export type DrawingCanvasTarget = CanvasTarget | { kind: 'image'; image: Pending
 interface Snapshot {
   svg: string;
   viewBox: [number, number, number, number];
+}
+
+type TextMark = Extract<DrawingMark, { kind: 'text' }>;
+type TextResize = { mode: 'resize-text'; pointerId: number; start: Point; mark: TextMark; extent: Point };
+type CanvasGesture = TextResize | { mode: DrawingTool; pointerId: number; start: Point; panStart: Point; markId?: string };
+
+function textAtSize(mark: TextMark, size: number): TextMark {
+  const fontSize = Math.max(TEXT_MARK_FONT_SIZE.min, Math.min(TEXT_MARK_FONT_SIZE.max, Math.round(size)));
+  return fontSize === (mark.fontSize ?? TEXT_MARK_FONT_SIZE.default) ? mark : { ...mark, fontSize };
+}
+
+function resizeText(gesture: TextResize, point: Point): TextMark {
+  // Project pointer travel onto the handle's diagonal, keeping the text baseline origin fixed.
+  const { start, mark, extent } = gesture;
+  const travel = (point.x - start.x) * extent.x + (point.y - start.y) * extent.y;
+  return textAtSize(mark, (mark.fontSize ?? TEXT_MARK_FONT_SIZE.default) * (1 + travel / (extent.x ** 2 + extent.y ** 2)));
 }
 
 export interface CanvasViewState {
@@ -52,7 +69,7 @@ function download(name: string, content: string, type: string) {
   URL.revokeObjectURL(url);
 }
 
-function markElement(mark: DrawingMark) {
+function markElement(mark: DrawingMark, canSelectText: boolean, selectedRef?: Ref<SVGTextElement>) {
   const common = { 'data-mark-id': mark.id, stroke: mark.color, strokeWidth: 3, vectorEffect: 'non-scaling-stroke' as const };
   if (mark.kind === 'pen') {
     return <polyline key={mark.id} {...common} points={mark.points.map((point) => `${point.x},${point.y}`).join(' ')} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
@@ -67,7 +84,10 @@ function markElement(mark: DrawingMark) {
     const b = { x: mark.end.x - size * Math.cos(angle + Math.PI / 6), y: mark.end.y - size * Math.sin(angle + Math.PI / 6) };
     return <path key={mark.id} {...common} d={`M ${mark.start.x} ${mark.start.y} L ${mark.end.x} ${mark.end.y} M ${a.x} ${a.y} L ${mark.end.x} ${mark.end.y} L ${b.x} ${b.y}`} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
   }
-  return <text key={mark.id} data-mark-id={mark.id} x={mark.x} y={mark.y} fill={mark.color} fontSize="18" fontWeight="600">{mark.text}</text>;
+  return <text key={mark.id} ref={selectedRef} data-mark-id={mark.id} x={mark.x} y={mark.y} fill={mark.color}
+    fontSize={mark.fontSize ?? TEXT_MARK_FONT_SIZE.default} fontWeight="600"
+    tabIndex={canSelectText ? 0 : undefined} role={canSelectText ? 'button' : undefined}
+    aria-pressed={canSelectText ? Boolean(selectedRef) : undefined}>{mark.text}</text>;
 }
 
 export function DiagramCanvas({
@@ -112,11 +132,36 @@ export function DiagramCanvas({
   const [state, dispatch] = useReducer(drawingReducer, { marks: initialMarks, past: [], future: [] });
   const stateRef = useRef(state);
   stateRef.current = state;
-  const gesture = useRef<{ mode: DrawingTool; start: Point; panStart: Point; markId?: string } | undefined>(undefined);
+  const gesture = useRef<CanvasGesture | undefined>(undefined);
+  const [selectedTextId, setSelectedTextId] = useState<string>();
+  const [resizePreview, setResizePreview] = useState<TextMark>();
+  const selectedTextRef = useRef<SVGTextElement>(null);
+  const [textBounds, setTextBounds] = useState<DOMRect>();
+  const canSelectText = tool === 'pointer' && !readOnly;
+  const selectedMark = canSelectText ? state.marks.find((mark): mark is TextMark => mark.kind === 'text' && mark.id === selectedTextId) : undefined;
+  const selectedText = resizePreview?.id === selectedMark?.id ? resizePreview : selectedMark;
   const color = '#c67139';
 
+  const cancelResize = useCallback(() => {
+    if (gesture.current?.mode !== 'resize-text') return;
+    gesture.current = undefined;
+    setResizePreview(undefined);
+  }, []);
+
+  const chooseTool = useCallback((nextTool: DrawingTool) => {
+    cancelResize();
+    setTool(nextTool);
+  }, [cancelResize]);
+
+  useLayoutEffect(() => {
+    if (selectedText && selectedTextRef.current) setTextBounds(selectedTextRef.current.getBBox());
+  }, [selectedText, snapshot]);
+
   useEffect(() => {
-    if (readOnly) gesture.current = undefined;
+    if (readOnly) {
+      gesture.current = undefined;
+      setResizePreview(undefined);
+    }
   }, [readOnly]);
 
   useEffect(() => {
@@ -136,9 +181,10 @@ export function DiagramCanvas({
     // parent before this prop changes, so equal marks keep its undo stack; an external VR update
     // replaces the Flat copy and starts a fresh local history from that shared snapshot.
     if (JSON.stringify(stateRef.current.marks) !== JSON.stringify(initialMarks)) {
+      cancelResize();
       dispatch({ type: 'reset', marks: initialMarks });
     }
-  }, [initialMarks]);
+  }, [cancelResize, initialMarks]);
 
   const reportedRef = useRef(false);
   useEffect(() => {
@@ -260,17 +306,22 @@ export function DiagramCanvas({
     const shortcuts: Record<string, DrawingTool> = { v: 'pointer', h: 'pan', p: 'pen', r: 'rectangle', a: 'arrow', t: 'text', e: 'eraser' };
     const keydown = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      if (event.key === 'Escape') {
+        cancelResize();
+        setSelectedTextId(undefined);
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault();
+        cancelResize();
         if (!readOnly) dispatch({ type: event.shiftKey ? 'redo' : 'undo' });
       } else {
         const nextTool = shortcuts[event.key.toLowerCase()];
-        if (nextTool && (!readOnly || nextTool === 'pointer' || nextTool === 'pan')) setTool(nextTool);
+        if (nextTool && (!readOnly || nextTool === 'pointer' || nextTool === 'pan')) chooseTool(nextTool);
       }
     };
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
-  }, [readOnly]);
+  }, [cancelResize, chooseTool, readOnly]);
 
   const pointFromEvent = (event: React.PointerEvent): Point => {
     const bounds = overlayRef.current!.getBoundingClientRect();
@@ -283,16 +334,30 @@ export function DiagramCanvas({
   };
 
   const pointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!snapshot || event.button !== 0 || readOnly && tool !== 'pointer' && tool !== 'pan') return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const start = pointFromEvent(event);
+    if (!snapshot || gesture.current || event.button !== 0 || readOnly && tool !== 'pointer' && tool !== 'pan') return;
+    const target = event.target as SVGElement;
     if (tool === 'eraser') {
-      const target = (event.target as SVGElement).closest<SVGElement>('[data-mark-id]');
-      const id = target?.dataset.markId;
+      const id = target.closest<SVGElement>('[data-mark-id]')?.dataset.markId;
       if (id) dispatch({ type: 'remove', id });
       return;
     }
-    gesture.current = { mode: tool, start, panStart: { x: event.clientX - pan.x, y: event.clientY - pan.y } };
+    const start = pointFromEvent(event);
+    if (canSelectText) {
+      if (selectedMark && textBounds && target.closest('[data-text-resize]')) {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        gesture.current = {
+          mode: 'resize-text', pointerId: event.pointerId, start, mark: selectedMark,
+          extent: { x: Math.max(1, textBounds.x + textBounds.width - selectedMark.x), y: Math.min(-1, textBounds.y - selectedMark.y) },
+        };
+        return;
+      }
+      if (target.closest('[data-text-frame]')) return;
+      const textId = target.closest<SVGElement>('text[data-mark-id]')?.dataset.markId;
+      setSelectedTextId(textId);
+      if (textId) return;
+    }
+    event.currentTarget.setPointerCapture(event.pointerId);
+    gesture.current = { mode: tool, pointerId: event.pointerId, start, panStart: { x: event.clientX - pan.x, y: event.clientY - pan.y } };
     if (tool === 'pen') {
       const mark: DrawingMark = { id: createUuid(), origin: 'user', color, createdAt: new Date().toISOString(), kind: 'pen', points: [start] };
       gesture.current.markId = mark.id;
@@ -312,7 +377,11 @@ export function DiagramCanvas({
 
   const pointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
     const current = gesture.current;
-    if (!current || !snapshot) return;
+    if (!current || current.pointerId !== event.pointerId || !snapshot) return;
+    if (current.mode === 'resize-text') {
+      setResizePreview(resizeText(current, pointFromEvent(event)));
+      return;
+    }
     if (current.mode === 'pointer' || current.mode === 'pan') {
       viewIsFittedRef.current = false;
       setFitted(false);
@@ -331,8 +400,15 @@ export function DiagramCanvas({
 
   const pointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
     const current = gesture.current;
+    if (!current || current.pointerId !== event.pointerId) return;
     gesture.current = undefined;
-    if (!readOnly && current?.mode === 'text' && snapshot) {
+    if (!readOnly && current.mode === 'resize-text' && snapshot) {
+      setResizePreview(undefined);
+      if (state.marks.includes(current.mark)) {
+        dispatch({ type: 'replace', mark: resizeText(current, pointFromEvent(event)), undoable: true });
+      }
+    }
+    if (!readOnly && current.mode === 'text' && snapshot) {
       const value = window.prompt('Label text');
       if (value?.trim()) dispatch({ type: 'add', mark: {
         id: createUuid(), origin: 'user', color, createdAt: new Date().toISOString(), kind: 'text',
@@ -340,6 +416,21 @@ export function DiagramCanvas({
       } });
     }
     try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* already released */ }
+  };
+
+  const cancelGesture = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (gesture.current?.pointerId !== event.pointerId) return;
+    gesture.current = undefined;
+    setResizePreview(undefined);
+  };
+
+  // The selection stays legible and the handle stays grabbable at any canvas zoom.
+  const framePadding = 4 / zoom;
+  const handleSize = 10 / zoom;
+  const handleHitSize = 24 / zoom;
+  const frame = selectedText && textBounds && {
+    x: textBounds.x - framePadding, y: textBounds.y - framePadding,
+    width: textBounds.width + 2 * framePadding, height: textBounds.height + 2 * framePadding,
   };
 
   const sceneStyle = snapshot ? {
@@ -365,7 +456,7 @@ export function DiagramCanvas({
         rootRef={toolbarRef}
         readOnly={readOnly}
         tool={tool}
-        onTool={setTool}
+        onTool={chooseTool}
         canUndo={state.past.length > 0}
         canRedo={state.future.length > 0}
         onUndo={() => dispatch({ type: 'undo' })}
@@ -397,9 +488,40 @@ export function DiagramCanvas({
               onPointerDown={pointerDown}
               onPointerMove={pointerMove}
               onPointerUp={pointerUp}
-              onPointerCancel={() => { gesture.current = undefined; }}
+              onPointerCancel={cancelGesture}
+              onLostPointerCapture={cancelGesture}
+              onKeyDown={(event) => {
+                if (!canSelectText || (event.key !== 'Enter' && event.key !== ' ')) return;
+                const id = (event.target as SVGElement).closest<SVGElement>('text[data-mark-id]')?.dataset.markId;
+                if (id) {
+                  event.preventDefault();
+                  setSelectedTextId(id);
+                }
+              }}
             >
-              {state.marks.map(markElement)}
+              {state.marks.map((mark) => markElement(mark.id === selectedText?.id ? selectedText : mark,
+                canSelectText, mark.id === selectedText?.id ? selectedTextRef : undefined))}
+              {frame && selectedMark && (
+                <g data-text-frame="" stroke="var(--plot-bright)">
+                  <rect {...frame} fill="none" pointerEvents="stroke" vectorEffect="non-scaling-stroke" strokeWidth={1.5} />
+                  <g transform={`translate(${frame.x + frame.width}, ${frame.y})`} data-text-resize=""
+                    role="button" tabIndex={0} aria-label="Resize text" aria-description="Use the arrow keys to change text size"
+                    style={{ cursor: 'nesw-resize' }}
+                    onKeyDown={(event) => {
+                      const changes: Record<string, number | undefined> = { ArrowUp: 2, ArrowRight: 2, ArrowDown: -2, ArrowLeft: -2 };
+                      const change = changes[event.key];
+                      if (!change || gesture.current) return;
+                      event.preventDefault();
+                      dispatch({ type: 'replace', mark: textAtSize(selectedMark, (selectedMark.fontSize ?? TEXT_MARK_FONT_SIZE.default) + change), undoable: true });
+                    }}
+                  >
+                    <title>Drag to resize text</title>
+                    <rect x={-handleHitSize / 2} y={-handleHitSize / 2} width={handleHitSize} height={handleHitSize} fill="transparent" stroke="none" />
+                    <rect x={-handleSize / 2} y={-handleSize / 2} width={handleSize} height={handleSize} fill="var(--sheet)"
+                      vectorEffect="non-scaling-stroke" strokeWidth={1.5} />
+                  </g>
+                </g>
+              )}
             </svg>
           </div>
         )}

@@ -49,6 +49,15 @@ describe('immersive canvas review', () => {
     expect(findCanvasMarkAt(marks, { x: 700, y: 500 }, viewBox)).toBeUndefined();
   });
 
+  it('uses the saved size when erasing a resized text mark', () => {
+    const text = { id: 'text', origin: 'user' as const, color: '#c67139', createdAt: 'now',
+      kind: 'text' as const, x: 200, y: 360, text: 'Resize' };
+    const point = { x: 305, y: 310 };
+    expect(findCanvasMarkAt([text], point, viewBox)).toBeUndefined();
+    const grown = { ...text, fontSize: 36 };
+    expect(findCanvasMarkAt([grown], point, viewBox)).toBe(grown);
+  });
+
   it('keys a canvas by what reaches its raster, not by the session snapshot that carries it', () => {
     const source = 'flowchart TD\n A-->B';
     // A new message or an applied server snapshot rebuilds the session, so the target is a new object.

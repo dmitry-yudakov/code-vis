@@ -3,8 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { diagramAttachmentSchema } from '@/shared/protocol';
+import { durableSessionSchema, RESIZED_TEXT_SESSION_VERSION } from '@/shared/sessionSchema';
 import { writeDiagramAttachments } from '@/server/storage/tempAttachments';
 import { buildConversationPrompt } from '@/server/conversation/prompt';
+import { marksToSvg } from '@/features/diagram/annotations/compositeExport';
 import {
   canvasTargetId, findCanvasTarget, getSketches,
 } from '@/features/conversation/sessionStore';
@@ -36,6 +38,17 @@ function session(overrides: Partial<SessionSnapshot> = {}): SessionSnapshot {
 }
 
 describe('sketch attachments', () => {
+  it('keeps legacy text size and renders saved text size in the composite markup', () => {
+    const text = { id: mark.id, origin: mark.origin, color: mark.color, createdAt: now,
+      kind: 'text' as const, x: 10, y: 40, text: '<label>' };
+    const attachment = { diagramId: crypto.randomUUID(), kind: 'sketch', source: '', viewport: { viewBox: [0, 0, 100, 100] } };
+    const marks = diagramAttachmentSchema.parse({ ...attachment, marks: [text, { ...text, id: crypto.randomUUID(), fontSize: 36 }] }).marks;
+
+    expect(marksToSvg(marks)).toContain('font-size="18" font-weight="600">&lt;label&gt;</text>');
+    expect(marksToSvg(marks)).toContain('font-size="36" font-weight="600">&lt;label&gt;</text>');
+    expect(diagramAttachmentSchema.safeParse({ ...attachment, marks: [{ ...text, fontSize: 0 }] }).success).toBe(false);
+  });
+
   it('requires source for a diagram and forbids it for a sketch', () => {
     const base = {
       diagramId: crypto.randomUUID(),
@@ -90,6 +103,39 @@ describe('sketch attachments', () => {
 });
 
 describe('sketch storage', () => {
+  it.each(['drawing', 'attachment'])('upgrades a session only after saving a sized label in a %s', async (source) => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), 'codeai-sketch-store-'));
+    const store = new SessionStore(dataDir);
+    try {
+      const created = await store.createSession({ provider: 'claude' });
+      const drawing = sketch({ sessionId: created.id });
+      const text = { id: mark.id, origin: mark.origin, color: mark.color, createdAt: now,
+        kind: 'text' as const, x: 10, y: 40, text: 'Label' };
+      const withSketch = await store.createSketch(created.id, drawing);
+      const annotation = { version: 1 as const, diagramId: drawing.id, marks: [text], updatedAt: now };
+      const legacy = await store.putAnnotation(created.id, annotation, withSketch.revision);
+      expect(legacy.version).toBe(created.version);
+
+      const marks = [{ ...text, fontSize: 36 }];
+      if (source === 'drawing') {
+        await store.putAnnotation(created.id, { ...annotation, marks }, legacy.revision);
+      } else {
+        await store.appendUserMessage(created.id, {
+          role: 'user', id: crypto.randomUUID(), authorId: created.participants.find((p) => p.kind === 'human')!.id,
+          addressedParticipantId: created.primaryAgentId, text: 'Explain this', createdAt: now, status: 'sent',
+          diagramAttachments: [{ diagramId: drawing.id, kind: 'sketch', marksSnapshot: marks,
+            viewport: { viewBox: drawing.viewBox }, compositeIncluded: false }],
+        });
+      }
+      const saved = await store.getSession(created.id);
+      expect(saved.version).toBe(RESIZED_TEXT_SESSION_VERSION);
+      expect(durableSessionSchema.safeParse({ ...saved, version: legacy.version }).success).toBe(false);
+      const [message] = saved.messages;
+      expect(source === 'drawing' ? saved.annotations[drawing.id].marks
+        : message?.role === 'user' && message.diagramAttachments[0].marksSnapshot).toEqual(marks);
+    } finally { await store.close(); }
+  });
+
   it('resolves diagrams and sketches through one canvas id space', () => {
     const drawing = sketch();
     const value = session({ sketches: [drawing] });
