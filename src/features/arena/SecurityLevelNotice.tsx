@@ -16,16 +16,18 @@ export function SecurityLevelDetails({ level }: { level: SecurityLevel }) {
 /** Optional device state, scoped to the home machine and its current policy. */
 export function SecurityLevelNotice({ machineId, level }: { machineId: string; level: SecurityLevel }) {
   const storageKey = `code-ai:device:v1:security-notice:${machineId}`;
-  const [dismissed, setDismissed] = useState(false);
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
-    try { setDismissed(localStorage.getItem(storageKey) === level); } catch { /* optional device storage */ }
+    let dismissed = false;
+    try { dismissed = localStorage.getItem(storageKey) === level; } catch { /* optional device storage */ }
+    setVisible(!dismissed);
   }, [level, storageKey]);
-  if (dismissed) return null;
+  if (!visible) return null;
   return <Paper component="section" sx={{ p: 2 }} className="arena-docker-settings arena-security-notice" aria-label="Security level">
     <div className="arena-docker-setting">
       <strong>Security level</strong>
       <Button type="button" aria-label="Dismiss security notice" onClick={() => {
-        setDismissed(true);
+        setVisible(false);
         try { localStorage.setItem(storageKey, level); } catch { /* dismissal still holds in memory */ }
       }}>Dismiss</Button>
     </div>

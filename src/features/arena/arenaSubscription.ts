@@ -14,8 +14,10 @@ export function subscribeArena(input: {
   let retry: ReturnType<typeof setTimeout> | undefined;
   let refreshPromise: Promise<void> | undefined;
   let delay = 1_000;
+  let receivedSnapshot = false;
   const apply = (value: ArenaSnapshot) => {
     if (!value || !Array.isArray(value.machines)) throw new Error('Invalid workspace snapshot.');
+    receivedSnapshot = true;
     input.snapshot(value);
   };
   const connect = async (refreshed = false) => {
@@ -23,9 +25,9 @@ export function subscribeArena(input: {
     const current = ++generation;
     const abort = controller = new AbortController();
     let observed = false;
-    // A just-read JSON snapshot remains fresh while its replacement stream starts, preserving
-    // command focus/availability. Heartbeats alone cannot extend that temporary freshness.
-    const freshness = refreshed ? setTimeout(() => {
+    // Bound the startup spinner and the freshness of a manual JSON refresh. A live stream
+    // can still deliver a snapshot after this deadline even if it has only sent heartbeats.
+    const freshness = refreshed || !receivedSnapshot ? setTimeout(() => {
       if (!stopped && current === generation && !observed) {
         input.connected(false); input.error('Waiting for the current workspace snapshot.');
       }

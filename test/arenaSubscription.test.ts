@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { subscribeArena } from '@/features/arena/arenaSubscription';
-import { WORKSPACE_HEARTBEAT_MS } from '@/shared/workspaceStream';
+import { WORKSPACE_HEARTBEAT_MS, WORKSPACE_STALE_MS } from '@/shared/workspaceStream';
 import type { ArenaSnapshot } from '@/shared/types';
 
 const stops: Array<() => void> = [];
@@ -52,6 +52,24 @@ describe('browser workspace subscription', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(setup.snapshot).toHaveBeenLastCalledWith({ machines: [{ changed: true }] });
     expect(setup.connected).toHaveBeenLastCalledWith(true);
+  });
+
+  it('reports a stalled first snapshot despite heartbeats and still accepts its late arrival', async () => {
+    vi.useFakeTimers();
+    const setup = fixture();
+    await vi.advanceTimersByTimeAsync(0);
+    for (let elapsed = 0; elapsed < WORKSPACE_STALE_MS; elapsed += WORKSPACE_HEARTBEAT_MS) {
+      setup.send({ type: 'heartbeat' });
+      await vi.advanceTimersByTimeAsync(WORKSPACE_HEARTBEAT_MS);
+    }
+    expect(setup.fetcher).toHaveBeenCalledOnce();
+    expect(setup.snapshot).not.toHaveBeenCalled();
+    expect(setup.error).toHaveBeenLastCalledWith('Waiting for the current workspace snapshot.');
+    setup.send({ type: 'snapshot', snapshot: { machines: [] } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setup.snapshot).toHaveBeenCalledWith({ machines: [] });
+    expect(setup.connected).toHaveBeenLastCalledWith(true);
+    expect(setup.error).toHaveBeenLastCalledWith(undefined);
   });
 
   it('coalesces explicit refresh, abandons its old stream and resumes one subscription', async () => {

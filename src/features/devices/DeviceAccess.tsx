@@ -8,6 +8,7 @@ import TextField from '@mui/material/TextField';
 import {
   createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode,
 } from 'react';
+import { WorkspaceLoading } from '@/features/shell/WorkspaceLoading';
 import type { DeviceAuthStatus } from '@/shared/types';
 
 interface DeviceAccessValue {
@@ -80,13 +81,9 @@ export function DeviceAccessGate({ children }: { children: ReactNode }) {
   if (!status) {
     return (
       <main className="device-access-screen">
-        <Paper className="device-access-card" sx={{ p: { xs: 3, sm: 5 } }} role="status">
-          <div className="brand-mark" aria-hidden="true" />
-          <span className="eyebrow">Personal workspace</span>
-          <h1>{statusError ? 'CodeAI is unavailable' : 'Opening CodeAI…'}</h1>
-          {statusError && <p className="device-access-error">{statusError}</p>}
-          {statusError && <Button type="button" onClick={() => void refresh()}>Try again</Button>}
-        </Paper>
+        {statusError ? <Alert severity="error" action={
+          <Button color="inherit" onClick={() => { setStatusError(undefined); void refresh(); }}>Try again</Button>
+        }>{statusError}</Alert> : <WorkspaceLoading />}
       </main>
     );
   }

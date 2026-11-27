@@ -11,6 +11,7 @@ import {
 } from './arenaModel';
 
 const projectOrderKey = (machineId: string) => `code-ai:device:v1:arena-project-order:${machineId}`;
+const NO_MACHINES: ArenaMachineSnapshot[] = [];
 
 function loadProjectOrder(machineId: string): ArenaActiveOrder {
   try { return parseArenaProjectOrder(localStorage.getItem(projectOrderKey(machineId))); } catch { return new Map(); }
@@ -18,7 +19,8 @@ function loadProjectOrder(machineId: string): ArenaActiveOrder {
 
 export function useArena() {
   const [connected, setConnected] = useState(false);
-  const [machines, setMachines] = useState<ArenaMachineSnapshot[]>([]);
+  const [snapshot, setSnapshot] = useState<ArenaSnapshot>();
+  const machines = snapshot?.machines ?? NO_MACHINES;
   const [refreshError, setRefreshError] = useState<string>();
   const [deviceState, setDeviceState] = useState<DeviceArenaState>(EMPTY_DEVICE_ARENA_STATE);
   const [deviceReady, setDeviceReady] = useState(false);
@@ -67,7 +69,7 @@ export function useArena() {
           ));
           activeOrder.current.set(machine.machine.id, order);
         }
-        setMachines(snapshot.machines);
+        setSnapshot(snapshot);
       },
       connected: setConnected, error: setRefreshError, unauthorized: () => void refreshAccess(),
     });
@@ -118,6 +120,7 @@ export function useArena() {
   };
 
   return {
+    hasSnapshot: snapshot !== undefined,
     machines: machines.map((entry) => ({ ...entry, snapshotFresh: connected && !refreshError })),
     activeOrder: activeOrder.current,
     moveProject,

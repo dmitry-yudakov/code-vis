@@ -9,9 +9,20 @@ test('security can be dismissed across reloads and remains available from settin
   await expect(notice.getByRole('button', { name: 'Dismiss security notice' })).toBeVisible({ timeout: 2_000 });
   await notice.getByRole('button', { name: 'Dismiss security notice' }).click();
   await expect(notice).toHaveCount(0);
+  await page.addInitScript(() => {
+    const getItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key.startsWith('code-ai:device:v1:security-notice:')) {
+        const notice = document.querySelector('button[aria-label="Dismiss security notice"]');
+        document.documentElement.dataset.securityNoticeRendered = String(Boolean(notice));
+      }
+      return getItem.call(this, key);
+    };
+  });
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Arena', exact: true })).toBeVisible();
+  await expect(arena.getByRole('tab', { name: /^Active/ })).toBeVisible();
   await expect(notice).toHaveCount(0);
+  await expect(page.locator('html')).toHaveAttribute('data-security-notice-rendered', 'false');
   await expect(arena.getByRole('region', { name: 'Docker execution' })).toHaveCount(0);
   await expect(arena.getByRole('region', { name: 'Global instructions' })).toHaveCount(0);
   const settings = await openMachineSettings(page);

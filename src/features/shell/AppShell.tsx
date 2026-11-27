@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 
+import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import Divider from '@mui/material/Divider';
@@ -84,6 +85,7 @@ import { RepositoryPanel } from '@/features/repository/RepositoryPanel';
 import { RepositoryFilePane } from '@/features/repository/RepositoryFilePane';
 import { RepositoryFilesProvider, useRepositoryFileWorkspace } from '@/features/repository/RepositoryFilesProvider';
 import { WorkspaceShortcuts } from './WorkspaceShortcuts';
+import { WorkspaceLoading } from './WorkspaceLoading';
 import { RepositoryManager } from '@/features/repository/RepositoryManager';
 import { DeviceMenu } from '@/features/devices/DeviceMenu';
 import { useDeviceAccess } from '@/features/devices/DeviceAccess';
@@ -196,6 +198,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [projectId, setProjectId] = useState<string>();
   const [savedCheckoutId, setSavedCheckoutId] = useState<string>();
   const [catalogReady, setCatalogReady] = useState(false);
+  const [startupError, setStartupError] = useState<string>();
+  const [startupRetry, setStartupRetry] = useState(0);
   const shellRef = useRef<HTMLDivElement>(null);
   const arenaLink = useRef<HTMLAnchorElement>(null);
   const moreMenuRef = useRef<DesktopPopoverHandle>(null);
@@ -781,21 +785,25 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 
   useEffect(() => {
-    let current = true;
+    const controller = new AbortController();
+    const options = { cache: 'no-store', signal: controller.signal } as const;
     void Promise.all([
-      fetch('/api/health', { cache: 'no-store' }).then((response) => response.json() as Promise<Health>),
-      fetch('/api/projects', { cache: 'no-store' }).then(async (response) => {
+      fetch('/api/health', options).then((response) => {
+        if (!response.ok) throw new Error('Could not check machine readiness.');
+        return response.json() as Promise<Health>;
+      }),
+      fetch('/api/projects', options).then(async (response) => {
         const data = await response.json() as { projects?: DurableProject[]; error?: string };
         if (!response.ok) throw new Error(data.error || 'Could not load projects.');
         return data.projects || [];
       }),
-      fetch('/api/checkouts', { cache: 'no-store' }).then(async (response) => {
+      fetch('/api/checkouts', options).then(async (response) => {
         const data = await response.json() as Partial<CheckoutsResponse> & { error?: string };
         if (!response.ok) throw new Error(data.error || 'Could not discover repositories.');
         return data;
       }),
     ]).then(([healthResult, projectResult, checkoutResult]) => {
-      if (!current) return;
+      if (controller.signal.aborted) return;
       setHealth(healthResult);
       setLocalExecutionHealth(healthResult.executions);
       setLocalInstructions(healthResult.instructions);
@@ -810,13 +818,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       setProjectId(projectResult.find((project) => project.id === restartProject)?.id ?? projectResult[0]?.id);
       setCatalogReady(true);
     }).catch((error: unknown) => {
-      if (current) {
-        notifyError(error, 'Could not start CodeAI.');
-        setLoading(false);
-      }
+      if (controller.signal.aborted) return;
+      controller.abort();
+      setStartupError(error instanceof Error ? error.message : 'Could not start CodeAI.');
     });
-    return () => { current = false; };
-  }, []);
+    return () => controller.abort();
+  }, [startupRetry]);
 
   // Resolve URL identity before the first project listing can reconcile stored views.
   useEffect(() => {
@@ -3053,6 +3060,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const openingSummary = location.kind === 'session' ? arena.machines
     .find(item => item.machine.id === (location.machineId || localMachineId))?.sessions.find(item => item.id === location.sessionId) : undefined;
   const openingWorkspace = loading || (!arenaOpen && resolvedNavigation !== navigationKey && !selectedDestinationLoaded);
+  const waitingForArena = arenaOpen && !arena.hasSnapshot;
+  const openingError = startupError || (waitingForArena ? arena.refreshError : undefined);
   const navigationError = !arenaOpen && (navigationFailure?.key === navigationKey ? navigationFailure.message
     : !openingWorkspace && location.kind === 'session' && !sessions.some(item => item.id === location.sessionId)
       ? 'Could not load this conversation.' : undefined);
@@ -3537,11 +3546,19 @@ export function AppShell({ children }: { children: ReactNode }) {
         onSave={logo => saveProjectLogo(projectLogoTarget.machineId, projectLogoTarget.project, logo)}
         onClose={() => setProjectLogoTarget(undefined)} />}
 
-      {openingWorkspace ? (
-        <div className="app-loading" role="status"><div className="brand-mark" aria-hidden="true" />
-          {openingSummary && <strong>{openingSummary.title}</strong>}
-          <p>{openingSummary ? 'Loading recent messages…' : 'Opening your code canvas…'}</p>
+      {openingError ? (
+        <div className="app-loading">
+          <Alert severity="error" action={<Button color="inherit" disabled={refreshingArena} onClick={() => {
+            if (startupError) {
+              setStartupError(undefined);
+              setStartupRetry(attempt => attempt + 1);
+            } else {
+              void refreshArena();
+            }
+          }}>Try again</Button>}>{openingError}</Alert>
         </div>
+      ) : openingWorkspace || waitingForArena ? (
+        <div className="app-loading"><WorkspaceLoading title={openingSummary?.title} /></div>
       ) : arenaOpen && health ? (
         <Arena
           machines={arena.machines}

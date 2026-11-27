@@ -17,7 +17,17 @@ button:where(:not([class*="Mui"])):disabled { cursor: not-allowed; opacity: .45;
 .device-access-card code, .device-menu code { padding: 2px 4px; border-radius: 4px; color: var(--ink-2); background: var(--neutral-wash-strong); font: 10px/1.4 var(--mono); }
 .device-access-card form { display: grid; gap: 13px; }
 .device-access-card label { display: grid; gap: 6px; color: var(--muted); font: 600 9px/1 var(--mono); letter-spacing: .07em; text-transform: uppercase; }
-.device-access-error { margin: 0; color: var(--stop-ink); font-size: 11px; line-height: 1.45; }
+
+.workspace-loading { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; color: var(--muted); font-size: 13px; }
+.workspace-loading p { margin: 0; }
+.workspace-loading-dots { display: flex; gap: 7px; align-items: center; height: 16px; color: var(--plot); }
+.workspace-loading-dots > span { width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: .68; animation: workspace-loading-pulse 1.2s ease-in-out infinite; }
+.workspace-loading-dots > span:nth-child(2) { animation-delay: .15s; }
+.workspace-loading-dots > span:nth-child(3) { animation-delay: .3s; }
+@keyframes workspace-loading-pulse {
+  0%, 60%, 100% { transform: scale(.8); opacity: .45; }
+  30% { transform: scale(1.2); opacity: 1; }
+}
 
 .app-shell { --app-header-height: 48px; height: 100dvh; display: grid; grid-template-rows: calc(var(--app-header-height) + var(--titlebar-offset, 0px)) minmax(0, 1fr); grid-template-columns: [activity] 48px [rail] var(--repository-column-width, 0) [files] var(--files-column-width, 0) [canvas] minmax(min(360px, calc(100vw - 48px)), 1fr) [dock] var(--conversation-column-width, 0); grid-template-areas: "header header header header header" "activity rail files canvas dock"; background: var(--shell); }
 .app-header { grid-area: header; display: flex; align-items: center; gap: 14px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--line); background: var(--raised); z-index: 20; }
@@ -656,6 +666,7 @@ button:where(:not([class*="Mui"])):disabled { cursor: not-allowed; opacity: .45;
 .toast-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
 
 .welcome-screen, .fatal-empty, .app-loading { grid-area: canvas; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 35px; background-color: var(--sheet); background-image: radial-gradient(circle at 1px 1px, var(--canvas-grid-soft) 1px, transparent 0); background-size: 24px 24px; }
+.arena-mode .app-loading { grid-column: rail / -1; }
 .welcome-screen { grid-column: rail / -1; overflow-y: auto; flex-direction: row; justify-content: safe center; gap: clamp(32px, 6vw, 96px); text-align: left; background: var(--shell); }
 .project-workspace .welcome-screen { grid-column: canvas / -1; }
 .project-workspace .welcome-screen[hidden] { display: none; }
@@ -666,8 +677,6 @@ button:where(:not([class*="Mui"])):disabled { cursor: not-allowed; opacity: .45;
 .welcome-screen > * { flex-shrink: 0; }
 .welcome-screen > p { max-width: 590px; margin: 0; color: var(--muted); line-height: 1.65; }
 .fatal-empty p { max-width: 600px; color: var(--muted); }
-.app-loading { gap: 15px; color: var(--muted); }
-.app-loading .brand-mark { width: 48px; height: 48px; }
 
 .repository-region { grid-area: rail; position: relative; min-width: 0; min-height: 0; margin: var(--pane-gutter, 0px) var(--pane-gutter, 0px) var(--pane-gutter, 0px) 0; z-index: 15; }
 .repository-sidebar { position: absolute; inset: 0; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; border-right: 1px solid var(--line); background: var(--shell); box-shadow: var(--sidebar-shadow); }
