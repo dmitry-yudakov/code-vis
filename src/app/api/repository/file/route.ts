@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { getConfig } from '@/server/config';
 import { getCheckoutRegistry } from '@/server/repository/checkoutRegistry';
-import { readRepositoryFile, RepositoryFileError } from '@/server/repository/repositoryFiles';
+import { readRepositoryDownload, readRepositoryFile, RepositoryFileError } from '@/server/repository/repositoryFiles';
 import { publicError, safeJsonResponse } from '@/shared/protocol';
 import { authorizeDeviceRequest } from '@/server/devices/deviceAuthorization';
 
@@ -20,6 +20,19 @@ export async function GET(request: Request): Promise<Response> {
     }
     const config = getConfig();
     const registry = getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth);
+    if (query.get('format') === 'download') {
+      const checkout = await registry.resolve(checkoutId);
+      const { bytes, contentType } = await readRepositoryDownload(checkout.realPath, requested);
+      const filename = encodeURIComponent(requested.split('/').pop()!)
+        .replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16).toUpperCase());
+      return new Response(bytes, { headers: {
+        'Content-Type': contentType,
+        'Content-Disposition': `attachment; filename*=UTF-8''${filename}`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "sandbox; default-src 'none'",
+      } });
+    }
     const validator = request.headers.get('If-None-Match');
     const checkout = validator ? await registry.resolveForFileRecheck(checkoutId) : await registry.resolve(checkoutId);
     const file = await readRepositoryFile(checkout.realPath, requested);

@@ -1498,10 +1498,13 @@ lists the latest 100 commits reachable from HEAD, with author, date and hash; it
 and offers Retry or Refresh after a failure. Changes can stage or unstage files individually or
 in bulk and commit the reviewed index. History can open commit details and committed patches.
 
-Files opened from **Files**, conversation links, or **Changes** appear as closable tabs in
+Text files opened from **Files**, conversation links, or **Changes** appear as closable tabs in
 **File view**, between the repository browser and canvas. Source and diff tabs are separate;
 reopening a file selects its tab, and line links jump to the referenced lines. Tabs retain their
 view choices and reading positions. Arrow keys move between tabs, Enter selects, and Delete closes.
+Click a linked image or its caption in a conversation to preview it. **Download** saves the
+original image. A linked archive downloads directly. Reply downloads use the files in
+the session’s repositories and support images up to 32 MiB and archives up to 64 MiB.
 The open conversation's composer shows the active file as removable context. Only its repository,
 path and file/diff view are sent; the agent can read it when relevant. Use × to exclude that tab,
 or **Add active file to context** to include it again. Hiding the pane keeps its reference.

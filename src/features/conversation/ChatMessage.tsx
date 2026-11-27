@@ -20,7 +20,7 @@ import { reportAttachmentSummary } from '@/features/reports/reportModel';
 import { imageAttachmentSummary } from './imageAttachments';
 import { CodeBlock } from './CodeBlock';
 import { QueuedMessageEditor } from './QueuedMessages';
-import { RepositoryLink, repositoryUrlTransform } from '@/features/repository/RepositoryFilesProvider';
+import { RepositoryImageLink, RepositoryLink, repositoryUrlTransform } from '@/features/repository/RepositoryFilesProvider';
 
 function attachmentSummary(records: DiagramAttachmentRecord[]): string {
   const sketches = records.filter((record) => record.kind === 'sketch').length;
@@ -134,6 +134,7 @@ export function ChatMessage({ message, theme, participants, activeDiagramId, det
               urlTransform={repositoryUrlTransform}
               components={{
                 a: RepositoryLink,
+                img: RepositoryImageLink,
                 pre: CodeBlock,
                 code: ({ children }) => <code>{children}</code>,
                 table: MarkdownTable,

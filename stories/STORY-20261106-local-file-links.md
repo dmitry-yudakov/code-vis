@@ -123,9 +123,31 @@ Of 49 distinct browser cases across local file links, chronological chat and inc
 42 pass. Seven failures also reproduce on `c8b836d`: two idle control-count checks, two activity
 history checks after reload, and three phone session-tab checks. The running app still needs a rebuild.
 
+## November 27 follow-up — Reply links to images and archives
+
+- [x] A linked repository image opens a preview with a **Download** action for its original bytes.
+      Inline image syntax in a saved reply or session commentary opens the same preview from the
+      image label. The conversation loads the image only when the user selects it.
+- [x] The first click on a reply's archive downloads it with its original filename. The text
+      pane, conversation draft and active file remain available. An image used as a link label
+      keeps the download URL of the enclosing link.
+- [x] Downloads use the existing session machine, repository binding, checkout read lease and
+      repository path checks. Deleted or unavailable files can be retried. A sandbox-prefixed
+      reference can only use a path already available to the session.
+
+The component in `src/features/repository/RepositoryDownloadPanel.tsx:16` handles message previews,
+downloads and recovery. `src/server/repository/repositoryFiles.ts:91` verifies each download and
+bounds the read. The conversation journey in
+`e2e/local-file-links.spec.ts:48` checks phone and desktop downloads with the production component.
+
+All 132 focused unit checks and 40 repository-file and project-logo browser tests pass, along
+with TypeScript, the isolated production build and independent review. The
+browser checks verify both the preview and the downloaded file's bytes on repository-backed
+session links in the web interface.
+
 ## Limits
 
-This is a text-file viewer on desktop and phone layouts. File editing, image/PDF previews,
+The download limit is 64 MiB for archives and 32 MiB for a previewed image. File editing, PDF previews,
 directory-link navigation from chat, arbitrary host-file access, OS/editor integration and VR
 file presentation are outside this change. Linux is currently required. Real attached-executor
 TLS transport, signed-in Docker/provider turns and physical phones/headsets are not exercised

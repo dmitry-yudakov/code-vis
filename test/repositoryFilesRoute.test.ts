@@ -1,12 +1,12 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ denied: undefined as Response | undefined, resolve: vi.fn(), file: vi.fn(), directory: vi.fn(), search: vi.fn() }));
+const state = vi.hoisted(() => ({ denied: undefined as Response | undefined, resolve: vi.fn(), file: vi.fn(), download: vi.fn(), directory: vi.fn(), search: vi.fn() }));
 vi.mock('@/server/config', () => ({ getConfig: () => ({ repositoriesRoot: '/repositories', repositoryDiscoveryDepth: 1 }) }));
 vi.mock('@/server/devices/deviceAuthorization', () => ({ authorizeDeviceRequest: async () => state.denied }));
 vi.mock('@/server/repository/checkoutRegistry', () => ({ getCheckoutRegistry: () => ({ resolve: state.resolve, resolveForFileRecheck: state.resolve }) }));
 vi.mock('@/server/repository/repositoryFiles', async importOriginal => ({
   ...await importOriginal<typeof import('@/server/repository/repositoryFiles')>(),
-  readRepositoryFile: state.file, listRepositoryDirectory: state.directory, listRepositoryFiles: state.search,
+  readRepositoryFile: state.file, readRepositoryDownload: state.download, listRepositoryDirectory: state.directory, listRepositoryFiles: state.search,
 }));
 import { GET as file } from '@/app/api/repository/file/route';
 import { GET as files } from '@/app/api/repository/files/route';
@@ -18,6 +18,7 @@ beforeEach(() => {
   state.denied = undefined;
   state.resolve.mockReset().mockResolvedValue({ realPath: '/repositories/alpha' });
   state.file.mockReset().mockResolvedValue({ path: 'README.md', text: '# Read me' });
+  state.download.mockReset();
   state.directory.mockReset().mockResolvedValue({ path: '', entries: [] });
   state.search.mockReset().mockResolvedValue({ paths: ['README.md'] });
 });
@@ -84,6 +85,28 @@ it('validates file contents after authorization before returning an unchanged re
   state.denied = new Response(null, { status: 401 });
   expect((await request(etag!)).status).toBe(401);
   expect(state.file).toHaveBeenCalledTimes(4);
+});
+
+it('authorizes downloads, binds the checkout and serves the exact bytes and filename', async () => {
+  const path = "sessions/Smith's notes (1).zip";
+  const query = new URLSearchParams({ checkoutId: 'alpha', path, format: 'download' });
+  const request = () => file(new Request('http://localhost/api/repository/file?' + query));
+  state.denied = new Response(null, { status: 401 });
+  expect((await request()).status).toBe(401);
+  expect(state.resolve).not.toHaveBeenCalled();
+  expect(state.download).not.toHaveBeenCalled();
+  state.denied = undefined;
+  const bytes = new Uint8Array([0, 251, 3]);
+  state.download.mockResolvedValue({ bytes, contentType: 'application/octet-stream' });
+  const result = await request();
+  expect(result.status).toBe(200);
+  expect(result.headers.get('Content-Disposition')).toBe("attachment; filename*=UTF-8''Smith%27s%20notes%20%281%29.zip");
+  expect(result.headers.get('Content-Security-Policy')).toContain('sandbox');
+  expect(result.headers.get('X-Content-Type-Options')).toBe('nosniff');
+  expect(new Uint8Array(await result.arrayBuffer())).toEqual(bytes);
+  expect(state.resolve).toHaveBeenCalledWith('alpha');
+  expect(state.download).toHaveBeenCalledWith('/repositories/alpha', path);
+  expect(state.file).not.toHaveBeenCalled();
 });
 
 it('search authorizes before resolving and listing, and serves only the resolved checkout', async () => {

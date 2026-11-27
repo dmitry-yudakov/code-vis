@@ -4,6 +4,8 @@ export interface LocalFileLink { path: string; line?: number; endLine?: number; 
 export function localFileLink(href: string, documentPath?: string): LocalFileLink | undefined {
   if (!href || href.length > 4096 || href.startsWith('//')) return;
   let source = href;
+  // Some model outputs prefix repository download paths this way. Keep the path exactly as supplied.
+  if (/^sandbox:\/(?!\/)/i.test(source)) source = source.slice('sandbox:'.length);
   if (/^file:/i.test(source)) {
     try {
       const url = new URL(source);

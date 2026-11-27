@@ -16,15 +16,18 @@ import { ShellIcon } from '@/features/shell/ShellIcon';
 import type { CheckoutSummary, GitChangedFile } from '@/shared/types';
 import { openTab, closeTab, resolveTab, tabFileContext, type FileTabs } from './repositoryFileTabs';
 import type { ActiveFileContext } from '@/shared/activeFileContext';
-import type { RepositoryFile } from '@/shared/repositoryFiles';
+import { repositoryDownloadKind, type RepositoryFile } from '@/shared/repositoryFiles';
 import { localFileLink, type LocalFileLink } from './localFileLinks';
 import { MarkdownPreviewCodeBlock } from './MarkdownPreviewCodeBlock';
 import { RepositoryFileSource } from './RepositoryFileSource';
 import { useRepositoryAutoRefresh } from './useRepositoryAutoRefresh';
+import { RepositoryDownloadPanel, type RepositoryAsset } from './RepositoryDownloadPanel';
 
 type OpenFile = (link: LocalFileLink, checkoutId?: string) => void;
 type FileRepository = Pick<CheckoutSummary, 'id' | 'name' | 'worktree'>;
 interface FilesContextValue extends FileTabs {
+  download?: RepositoryAsset;
+  closeDownload(): void;
   repositories: FileRepository[];
   apiBase: string;
   openFile: OpenFile;
@@ -38,6 +41,7 @@ interface FilesContextValue extends FileTabs {
   restoreContext(context?: ActiveFileContext): void;
 }
 const FilesContext = createContext<FilesContextValue | undefined>(undefined);
+const InsideRepositoryLink = createContext(false);
 const EMPTY_TABS: FileTabs = { tabs: [] };
 export const useRepositoryFiles = () => useContext(FilesContext);
 export const useOpenRepositoryFile = () => {
@@ -56,6 +60,9 @@ export function useRepositoryFileWorkspace({ scope, parentScope, repositories, a
 }): FilesContextValue {
   const workspaceKey = (key: string, container: boolean) => JSON.stringify([key, apiBase, container, repositories.map(item => item.id)]);
   const identity = workspaceKey(scope, docker);
+  const [download, setDownload] = useState<{ scope: string; asset: RepositoryAsset }>();
+  const closeDownload = useCallback(() => setDownload(undefined), []);
+  useEffect(() => { setDownload(undefined); }, [identity]);
   const [workspaces, setWorkspaces] = useState<Record<string, FileTabs>>({});
   const sequence = useRef(0);
   const parent = parentScope ? workspaces[workspaceKey(parentScope, false)] : undefined;
@@ -86,10 +93,16 @@ export function useRepositoryFileWorkspace({ scope, parentScope, repositories, a
     const target = docker && !checkoutId && link.path.startsWith('/workspace/')
       ? { ...link, path: link.path.slice('/workspace/'.length) } : link;
     const bound = checkoutId || (!target.path.startsWith('/') ? repositories[0]?.id : undefined);
+    const kind = repositoryDownloadKind(target.path, target.line);
+    if (kind) {
+      const checkoutIds = repositories.filter(repo => !bound || repo.id === bound).map(repo => repo.id);
+      setDownload({ scope: identity, asset: { path: target.path, kind, checkoutIds } });
+      return;
+    }
     const navigation = ++sequence.current;
     updateTabs(value => openTab(value, { kind: 'file', link: target, checkoutId: bound }, navigation));
     onOpen(current.tabs.length === 0);
-  }, [updateTabs, docker, repositories, onOpen, current.tabs.length]);
+  }, [updateTabs, docker, repositories, onOpen, current.tabs.length, identity]);
   const resolved = useCallback((id: number, checkoutId: string, path: string) => {
     updateTabs(value => resolveTab(value, id, checkoutId, path));
   }, [updateTabs]);
@@ -98,6 +111,7 @@ export function useRepositoryFileWorkspace({ scope, parentScope, repositories, a
   const contextCandidate = candidate && repositories.some(repository => repository.id === candidate.checkoutId)
     && (!docker || candidate.checkoutId === repositories[0]?.id) ? candidate : undefined;
   return { ...current, repositories, apiBase, openFile, resolved, contextCandidate,
+    download: download?.scope === identity ? download.asset : undefined, closeDownload,
     activeFile: activeTab?.contextExcluded ? undefined : contextCandidate,
     setContextIncluded: included => updateTabs(value => ({ ...value,
       tabs: value.tabs.map(tab => tab.id === value.activeId ? { ...tab, contextExcluded: !included } : tab),
@@ -124,12 +138,22 @@ export function useRepositoryFileWorkspace({ scope, parentScope, repositories, a
 }
 
 export function RepositoryFilesProvider({ value, children }: { value: FilesContextValue; children: ReactNode }) {
-  return <FilesContext.Provider value={value}>{children}</FilesContext.Provider>;
+  return <FilesContext.Provider value={value}>{children}
+    {value.download && <RepositoryDownloadPanel asset={value.download} apiBase={value.apiBase} onClose={value.closeDownload} />}
+  </FilesContext.Provider>;
 }
 
 /** The default Markdown URL filter drops file: URLs; preserve only parsed local references. */
 export function repositoryUrlTransform(url: string): string {
   return localFileLink(url) ? url : defaultUrlTransform(url);
+}
+
+/** An image in a linked download supplies the enclosing link label; a reply never fetches a repository download until requested. */
+export function RepositoryImageLink({ src, alt }: { src?: string | Blob; alt?: string }) {
+  const insideLink = useContext(InsideRepositoryLink);
+  const label = alt || 'Image';
+  if (insideLink || typeof src !== 'string') return <span>{label}</span>;
+  return <RepositoryLink href={src}>{label}</RepositoryLink>;
 }
 
 export function RepositoryLink({ href, children, documentPath, checkoutId }: {
@@ -138,10 +162,11 @@ export function RepositoryLink({ href, children, documentPath, checkoutId }: {
   const openFile = useOpenRepositoryFile();
   const [copyMenu, setCopyMenu] = useState<{ anchor: HTMLButtonElement; failed?: boolean }>();
   const local = href ? localFileLink(href, documentPath) : undefined;
+  const label = <InsideRepositoryLink.Provider value>{children}</InsideRepositoryLink.Provider>;
   if (href && local && openFile) return <>
     <Link component="button" type="button" underline="always"
       sx={{ font: 'inherit', textAlign: 'left', verticalAlign: 'baseline', userSelect: 'text' }}
-      title={`Open ${local.path}${local.line ? ` at line ${local.line}` : ''} · Right-click to copy link target`}
+      title={`${repositoryDownloadKind(local.path, local.line) === 'archive' ? 'Download' : 'Open'} ${local.path}${local.line ? ` at line ${local.line}` : ''} · Right-click to copy link target`}
       aria-keyshortcuts="Shift+F10"
       onClick={event => {
         const selection = window.getSelection();
@@ -157,7 +182,7 @@ export function RepositoryLink({ href, children, documentPath, checkoutId }: {
         if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
         event.preventDefault();
         setCopyMenu({ anchor: event.currentTarget });
-      }}>{children}</Link>
+      }}>{label}</Link>
     {copyMenu && <Menu open anchorEl={copyMenu.anchor} onClose={() => setCopyMenu(undefined)}
       slotProps={{ list: { 'aria-label': 'File link actions' } }}>
       <MenuItem aria-label="Copy link target" sx={{ display: 'block' }} onClick={async () => {
@@ -173,8 +198,8 @@ export function RepositoryLink({ href, children, documentPath, checkoutId }: {
       </MenuItem>
     </Menu>}
   </>;
-  if (href && /^(https?:|mailto:)/i.test(href)) return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
-  return <span title={local ? 'Attach a repository to open this file.' : href}>{children}</span>;
+  if (href && /^(https?:|mailto:)/i.test(href)) return <a href={href} target="_blank" rel="noreferrer noopener">{label}</a>;
+  return <span title={local ? 'Attach a repository to open this file.' : href}>{label}</span>;
 }
 
 const FILE_REFRESH_INTERVAL_MS = 3_000;

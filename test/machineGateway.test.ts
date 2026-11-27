@@ -89,6 +89,21 @@ describe('machine API gateway', () => {
     expect(response.body).toBeNull();
   });
 
+  it('returns a reply file from the session machine with its download and isolation headers', async () => {
+    const disposition = "attachment; filename*=UTF-8''archive.zip";
+    const bytes = new Uint8Array([255, 0, 13]);
+    fetchMock.mockResolvedValue(new Response(bytes, { headers: {
+      'Content-Type': 'application/octet-stream', 'Content-Disposition': disposition,
+      'Content-Security-Policy': "sandbox; default-src 'none'", 'X-Content-Type-Options': 'nosniff',
+    } }));
+    const request = new Request(`https://home.test/api/machines/${REMOTE_ID}/repository/file?format=download&checkoutId=photos&path=archive.zip`);
+    const reply = await proxyMachineRequest(REMOTE_ID, ['repository', 'file'], request);
+    expect(fetchMock.mock.calls[0][0].href).toBe('https://laptop.test:3023/api/repository/file?format=download&checkoutId=photos&path=archive.zip');
+    expect(reply.headers.get('content-disposition')).toBe(disposition);
+    expect(reply.headers.get('content-security-policy')).toContain('sandbox');
+    expect(new Uint8Array(await reply.arrayBuffer())).toEqual(bytes);
+  });
+
   it('round-trips executing-machine turn identities, Unicode tool results and full approval reviews', async () => {
     const runId = crypto.randomUUID();
     const turn = updateActivity(createTurn(runId, crypto.randomUUID(), 'remote-agent', new Date().toISOString()), 2,

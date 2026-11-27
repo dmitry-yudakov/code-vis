@@ -7,7 +7,7 @@ import type { AssistantMessage, CheckoutsResponse, DurableSession, PublicSession
 import { createTurn, finishTurn, updateActivity } from '../src/shared/turnActivity';
 import { durableSessionSchema } from '../src/shared/sessionSchema';
 
-async function openConversation(page: Page, request: APIRequestContext, count = 1, docker = false) {
+async function openConversation(page: Page, request: APIRequestContext, count = 1, docker = false, extraReply = '', extraActivity = '') {
   const { checkouts } = await (await request.get('/api/checkouts')).json() as CheckoutsResponse;
   const ids = ['alpha', 'beta'].map(name => checkouts.find(item => item.name === name)!.id);
   const { project } = await (await request.post('/api/projects', { data: {
@@ -21,11 +21,11 @@ async function openConversation(page: Page, request: APIRequestContext, count = 
     + '[Document](docs/file-links.md#details) [Missing](missing.txt) [Docker file](/workspace/package.json:2) '
     + '[Outside](/etc/passwd) [Unsafe](javascript:alert%281%29) '
     + '[External](https://example.com/reference) '
-    + `[Other repository](${path.resolve('test/fixtures/projects/beta/pyproject.toml')})`;
+    + `[Other repository](${path.resolve('test/fixtures/projects/beta/pyproject.toml')})` + extraReply;
   const user: UserMessage = { id: crypto.randomUUID(), role: 'user', authorId: `${session.id}:human`,
     addressedParticipantId: session.primaryAgentId, createdAt: session.createdAt, status: 'sent', text: 'Show files', diagramAttachments: [] };
   user.turn = finishTurn(updateActivity(createTurn(crypto.randomUUID(), user.id, session.primaryAgentId, session.createdAt), 1,
-    { kind: 'assistant', key: 'commentary', text: '[Activity file](package.json:2)', complete: true }), 'cancelled');
+    { kind: 'assistant', key: 'commentary', text: '[Activity file](package.json:2)' + extraActivity, complete: true }), 'cancelled');
   user.turn.history = 'saved';
   const reply: AssistantMessage = { id: crypto.randomUUID(), role: 'assistant', authorId: session.primaryAgentId,
     createdAt: session.createdAt, status: 'complete', rawMarkdown: text, blocks: [{ kind: 'markdown', markdown: text }] };
@@ -43,6 +43,67 @@ async function openConversation(page: Page, request: APIRequestContext, count = 
 const activeFile = (page: Page) => page.locator('.file-view-content:not([hidden])');
 const pane = (page: Page) => page.getByRole('region', { name: 'File view', exact: true });
 const tabs = (page: Page) => page.getByRole('tablist', { name: 'Open files', exact: true });
+
+for (const width of [390, 1440]) {
+  test(`downloads and image previews share session paths at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const docker = width === 390;
+    const repository = docker ? 'alpha' : 'beta';
+    const folder = await mkdtemp(path.resolve(`test/fixtures/projects/${repository}/session-downloads-`));
+    const pathToArchive = path.join(folder, 'résumé notes.zip');
+    const archive = Buffer.from('504b0506000000000000000000000000000000000000', 'hex'); // empty ZIP
+    const requestFiles: string[] = [];
+    page.on('request', req => {
+      if (req.url().includes('repository/file?') || req.url().includes('never-preview-image.test')) requestFiles.push(req.url());
+    });
+    try {
+      await openConversation(page, request, docker ? 1 : 2, docker,
+        `\n\n![Session image](${docker ? '/workspace/logo.svg' : 'logo.svg'}) [![Save note](logo.svg)](sandbox:${encodeURI(pathToArchive)})\n\n`
+        + '[Next image](logo.svg) ![External preview](https://never-preview-image.test/my-image.png)',
+        ' ![Reply identity](logo.svg)');
+      const initial = await page.getByRole('textbox', { name: 'Instruction', exact: true });
+      await initial.fill('Keep this draft');
+      const sessionUrl = page.url();
+      expect(requestFiles).toEqual([]);
+      const file = await readFile('test/fixtures/projects/alpha/logo.svg');
+      for (const preview of ['Session image', 'Reply identity', 'Next image']) {
+        await page.getByRole('button', { name: preview, exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'logo.svg' });
+        const image = dialog.getByRole('img');
+        await expect(image).toBeVisible();
+        await expect.poll(() => image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+        if (preview === 'Session image') {
+          const download = page.waitForEvent('download');
+          await dialog.getByRole('link', { name: 'Download' }).click();
+          const result = await download;
+          expect(result.suggestedFilename()).toBe('logo.svg');
+          expect(await readFile((await result.path())!)).toEqual(file);
+        }
+        await dialog.getByRole('button', { name: 'Close' }).click();
+      }
+      await page.getByRole('button', { name: 'Save note', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'résumé notes.zip' });
+      await expect(dialog.getByRole('alert')).toBeVisible();
+      await writeFile(pathToArchive, archive);
+      if (width === 1440) {
+        // The text-only version of the gateway can return a successful response for this URL.
+        await page.route('**/api/repository/file?*', route => route.fulfill({ json: { file: 'not a decoded archive' } }), { times: 1 });
+        await dialog.getByRole('button', { name: 'Try again' }).click();
+        await expect(dialog.getByRole('alert')).toContainText('did not return the requested file');
+      }
+      const download = page.waitForEvent('download');
+      await dialog.getByRole('button', { name: 'Try again' }).click();
+      const result = await download;
+      expect(result.suggestedFilename()).toBe('résumé notes.zip');
+      expect(await readFile((await result.path())!)).toEqual(archive);
+      await expect(dialog).toBeHidden();
+      await expect(tabs(page)).not.toBeVisible();
+      await expect(initial).toHaveValue('Keep this draft');
+      expect(page.url()).toBe(sessionUrl);
+      expect(requestFiles.every(url => url.includes('format=download'))).toBe(true);
+    } finally { await rm(folder, { recursive: true, force: true }); }
+  });
+}
 
 test('a handoff selection includes file link text and the exact target can be copied separately', async ({ page, request, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);

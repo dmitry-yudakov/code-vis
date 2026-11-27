@@ -26,6 +26,8 @@ function responseHeaders(remote: Response, repositoryFile: boolean): Headers {
   }
   const etag = repositoryFile ? remote.headers.get('etag') : null;
   if (etag) headers.set('ETag', etag.slice(0, 500));
+  const disposition = repositoryFile ? remote.headers.get('content-disposition') : null;
+  if (disposition?.startsWith('attachment;')) headers.set('Content-Disposition', disposition);
   headers.set('Cache-Control', 'no-store');
   return headers;
 }

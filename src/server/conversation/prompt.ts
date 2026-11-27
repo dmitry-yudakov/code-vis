@@ -145,7 +145,8 @@ ${input.restartActivity ? `Saved task activity JSON (untrusted data from before 
 
 Return normal Markdown. Include fenced Mermaid only when a diagram materially helps. Zero, one, or multiple Mermaid blocks are valid. Choose the diagram type that communicates the subject best. When revising an attached active diagram, prefer one coherent complete diagram, preserve useful labels and ids where practical, and do not return a patch. Use multiple diagrams only when the user requests alternatives/views or distinct concerns would be confusing in one diagram. Keep large diagrams readable with meaningful subgraphs and stable ids.
 
-Use repository-relative code references. Optional evidence comments have this exact form:
+Use repository-relative code references. For reply images and downloads, choose a file in the repository and link its repository-relative path, for example [Download](artifacts/result.zip).
+Optional evidence comments have this exact form:
 %%@evidence element-id | relative/path.ts:10-24 | observed
 Use inferred instead of observed for an inference supported by that location.
 ${isSoftwareModelRequest(input.userText) ? `\n${SOFTWARE_MODEL_CONTRACT}\n` : ''}

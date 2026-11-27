@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { afterEach, expect, it, vi } from 'vitest';
-import { listRepositoryDirectory, readRepositoryFile } from '@/server/repository/repositoryFiles';
+import { listRepositoryDirectory, readRepositoryFile, readRepositoryDownload } from '@/server/repository/repositoryFiles';
 import * as boundedText from '@/server/boundedTextFile';
 import { runRegistry } from '@/server/runs/runRegistry';
 
@@ -56,6 +56,29 @@ it('reads whole bounded UTF-8 files and explains missing, binary, oversized and 
   await expect(readRepositoryFile(directory, '.')).rejects.toThrow(/regular file/);
   await writeFile(path.join(directory, 'large'), 'recovered');
   expect((await readRepositoryFile(directory, 'large')).text).toBe('recovered');
+});
+
+it('reads a bounded repository archive with the same path and checkout protections as a file', async () => {
+  const directory = await root();
+  const downloads = await root();
+  const file = 'shipping notes (2).zip';
+  const contents = Buffer.from([80, 75, 5, 6, 0, 255]);
+  await writeFile(path.join(directory, file), contents);
+  expect((await readRepositoryDownload(directory, file)).bytes).toEqual(new Uint8Array(contents));
+  await writeFile(path.join(downloads, 'pack.zip'), contents);
+  await symlink(downloads, path.join(directory, 'remote'));
+  await mkdir(path.join(directory, '.git'));
+  await writeFile(path.join(directory, '.git', 'pack.zip'), contents);
+  for (const target of [path.join(downloads, 'pack.zip'), 'remote/pack.zip', '.git/pack.zip', 'absent.zip']) {
+    await expect(readRepositoryDownload(directory, target)).rejects.toThrow();
+  }
+  await writeFile(path.join(directory, 'ordinary-story.txt'), 'unchanged');
+  await expect(readRepositoryDownload(directory, 'ordinary-story.txt')).rejects.toThrow();
+  const release = runRegistry.acquireCheckoutWrite(directory)!;
+  try { await expect(readRepositoryDownload(directory, file)).rejects.toMatchObject({ status: 409 }); }
+  finally { release(); }
+  await truncate(path.join(directory, file), 64 * 1024 * 1024 + 1);
+  await expect(readRepositoryDownload(directory, file)).rejects.toThrow(/64 MiB/);
 });
 
 it('fails explicitly when one directory has more than 2000 entries', async () => {
