@@ -66,11 +66,20 @@ for (const [theme, width] of [['light', 1280], ['dark', 320]] as const) {
     await expect(conversation.getByText('Waiting for steering input.')).toBeVisible();
     const activeRunId = (await runs()).active[0].runId;
 
-    await input.fill('Do this afterwards.');
+    const longFollowUp = 'Do this afterwards. '
+      + 'Keep the original context available while working through the follow-up. '.repeat(12).trimEnd();
+    await input.fill(longFollowUp);
     await expect(queue).toBeInViewport();
     await input.press('Enter');
     await expect(queued('Do this afterwards.')).toBeVisible();
     await expect(message('Do this afterwards.')).toHaveCount(0);
+    const preview = queued('Do this afterwards.').locator('.queued-message-text');
+    await expect(preview).toHaveAttribute('title', longFollowUp);
+    expect(await queuedList.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
+    expect(await preview.evaluate(node => node.scrollWidth - node.clientWidth)).toBeGreaterThan(0);
+    for (const name of ['Steer', 'Edit message', 'Remove queued message']) {
+      await expect(queued('Do this afterwards.').getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+    }
     expect((await queuedList.boundingBox())!.y + (await queuedList.boundingBox())!.height)
       .toBeLessThanOrEqual((await conversation.locator('.instruction-composer').boundingBox())!.y);
     await expect(input).toHaveValue('');
@@ -95,7 +104,9 @@ for (const [theme, width] of [['light', 1280], ['dark', 320]] as const) {
     await page.reload();
     await expect(input).toHaveValue('Keep this unsent draft.');
     await queued('Do this afterwards.').getByRole('button', { name: 'Edit message', exact: true }).click();
-    await conversation.getByRole('textbox', { name: 'Queued message', exact: true }).fill('Do the revised follow-up afterwards.');
+    const editor = conversation.getByRole('textbox', { name: 'Queued message', exact: true });
+    await expect(editor).toHaveValue(longFollowUp);
+    await editor.fill('Do the revised follow-up afterwards.');
     await conversation.getByRole('button', { name: 'Save message', exact: true }).click();
     await expect(queued('Do the revised follow-up afterwards.')).toBeVisible();
     expect((await runs()).active[0].runId).toBe(activeRunId);
