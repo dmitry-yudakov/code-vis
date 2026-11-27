@@ -11,8 +11,19 @@ import { ShellIcon } from '@/features/shell/ShellIcon';
 import { useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { fuzzySearch } from '@/shared/fuzzySearch';
 import type { ArenaMachineSnapshot, CheckoutSummary, DurableProject } from '@/shared/types';
-import { ProjectLogo, ProjectLogoButton } from './ProjectLogo';
+import { ProjectLogo, ProjectLogoButton, projectLogoSource } from './ProjectLogo';
 import type { ProjectAction } from './ProjectActions';
+
+// A 360px results pane shows up to nine 40px rows, including a partially visible row.
+const PICKER_LOGO_WARMUP_ROWS = 9;
+
+function ProjectLogoWarmup({ sources }: { sources: (string | undefined)[] }) {
+  // Native image elements share the document's image cache with the picker and Arena.
+  return <div hidden>{sources.map(source => source && (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img key={source} src={source} alt="" width={24} height={24} fetchPriority="low" />
+  ))}</div>;
+}
 
 interface ProjectOption {
   key: string;
@@ -112,12 +123,17 @@ export function ProjectPicker({ projects, checkouts, machineId, value, disabled,
 }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
-  const selected = projects.find((project) => project.id === value);
+  const selectedIndex = projects.findIndex(project => project.id === value);
+  const selected = projects[selectedIndex];
+  const firstWarmupRow = Math.max(0, selectedIndex + 1 - PICKER_LOGO_WARMUP_ROWS);
+  const warmupSources = projects.slice(firstWarmupRow, firstWarmupRow + PICKER_LOGO_WARMUP_ROWS)
+    .filter(project => project !== selected).map(project => projectLogoSource(project, apiBase));
   const checkoutById = useMemo(() => new Map(checkouts.map(checkout => [checkout.id, checkout])), [checkouts]);
 
   return (
     <div className="project-picker-with-logo">
     {selected && <ProjectLogoButton project={selected} apiBase={apiBase} disabled={disabled} onClick={() => onLogo(selected)} />}
+    {!disabled && <ProjectLogoWarmup sources={warmupSources} />}
     <DesktopPopover className="project-search-picker" triggerClassName="project-search-trigger" disabled={disabled}
       label={`Project: ${selected?.name || 'No project'}`} width={390} placement="bottom-start" shortcutKey={shortcut ? 'k' : undefined}
       focusOnKeyboardOpen
@@ -157,26 +173,34 @@ export function ProjectPicker({ projects, checkouts, machineId, value, disabled,
   );
 }
 
-export function ArenaProjectPicker({ machines, shortcut, onOpen }: {
+export function ArenaProjectPicker({ machines, shortcut, preloadLogos, onOpen }: {
   machines: ArenaMachineSnapshot[];
   shortcut: boolean;
+  preloadLogos: boolean;
   onOpen(projectId: string, machineId: string): void;
 }) {
   const localMachineId = machines.find(({ machine }) => machine.kind === 'local')?.machine.id;
-  return <DesktopPopover className="project-search-picker" triggerClassName="project-search-trigger" label="Projects"
-    width={390} placement="bottom-start" shortcutKey={shortcut ? 'k' : undefined} focusOnKeyboardOpen
-    summary={<><span>Projects</span><ShellIcon name="chevronDown" /></>}>
-    {close => <ProjectSearch options={machines.flatMap(({ machine, projects, checkouts }) => {
-      if (machine.state !== 'online') return [];
-      const apiBase = machineApiBase(machine.id, localMachineId);
-      const checkoutById = new Map(checkouts.map(checkout => [checkout.id, checkout]));
-      return projects.map(project => ({
-        key: `${machine.id}:${project.id}`, name: project.name,
-        detail: machines.length > 1 ? machine.label : undefined,
-        checkout: projectCheckout(project, machine.id, checkoutById),
-        logo: <ProjectLogo project={project} apiBase={apiBase} loading="lazy" placeholder />,
-        open: () => { close(); onOpen(project.id, machine.id); },
-      }));
-    })} />}
-  </DesktopPopover>;
+  const onlineMachines = machines.filter(({ machine }) => machine.state === 'online');
+  const warmupSources = preloadLogos ? onlineMachines.flatMap(({ machine, projects }) => {
+    const apiBase = machineApiBase(machine.id, localMachineId);
+    return projects.slice(0, PICKER_LOGO_WARMUP_ROWS).map(project => projectLogoSource(project, apiBase));
+  }).slice(0, PICKER_LOGO_WARMUP_ROWS) : [];
+  return <>
+    {preloadLogos && <ProjectLogoWarmup sources={warmupSources} />}
+    <DesktopPopover className="project-search-picker" triggerClassName="project-search-trigger" label="Projects"
+      width={390} placement="bottom-start" shortcutKey={shortcut ? 'k' : undefined} focusOnKeyboardOpen
+      summary={<><span>Projects</span><ShellIcon name="chevronDown" /></>}>
+      {close => <ProjectSearch options={onlineMachines.flatMap(({ machine, projects, checkouts }) => {
+        const apiBase = machineApiBase(machine.id, localMachineId);
+        const checkoutById = new Map(checkouts.map(checkout => [checkout.id, checkout]));
+        return projects.map(project => ({
+          key: `${machine.id}:${project.id}`, name: project.name,
+          detail: machines.length > 1 ? machine.label : undefined,
+          checkout: projectCheckout(project, machine.id, checkoutById),
+          logo: <ProjectLogo project={project} apiBase={apiBase} loading="lazy" placeholder />,
+          open: () => { close(); onOpen(project.id, machine.id); },
+        }));
+      })} />}
+    </DesktopPopover>
+  </>;
 }

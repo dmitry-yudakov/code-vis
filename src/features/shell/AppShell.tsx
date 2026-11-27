@@ -3106,7 +3106,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {!loading && <>
             {arenaOpen ? <>
               <h1 className="arena-breadcrumb">Arena</h1>
-              <ArenaProjectPicker machines={arena.machines} shortcut={!immersiveActive}
+              <ArenaProjectPicker machines={arena.machines} shortcut={!immersiveActive} preloadLogos={arenaSection !== 'sessions'}
                 onOpen={(projectId, machineId) => navigateWorkspace({ projectId, machineId })} />
             </> : (
               <>

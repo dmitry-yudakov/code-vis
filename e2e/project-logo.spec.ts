@@ -14,6 +14,35 @@ async function loaded(image: Locator) {
   await expect.poll(() => image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 }
 
+for (const [entry, path] of [['workspace', '/'], ['Arena Inbox', '/arena/inbox'], ['active Arena', '/arena']] as const) {
+  test(`loads project picker logos before Cmd+K in ${entry}`, async ({ page, request }) => {
+    const workspace = entry === 'workspace' ? await createProject(request, `Picker workspace ${Date.now()}`, false) : undefined;
+    const project = await createProject(request, `Warm picker logo ${Date.now()}`);
+    const saved = await request.patch(`/api/projects/${project.id}`, {
+      data: { expectedRevision: project.revision, expectedLogo: null, logo: { repositoryId: project.repositories[0].id, path: 'logo.svg' } },
+    });
+    expect(saved.ok()).toBe(true);
+    const logoPath = `/api/projects/${project.id}/logo`;
+    let logoRequests = 0;
+    page.on('request', request => { if (new URL(request.url()).pathname === logoPath) logoRequests++; });
+    let loadedBeforeOpening = false;
+    page.on('requestfinished', request => {
+      if (new URL(request.url()).pathname === logoPath) loadedBeforeOpening = true;
+    });
+    await page.goto(workspace ? `/?project=${workspace.id}` : path);
+    const search = page.getByRole('combobox', { name: 'Search projects', exact: true });
+    await expect(search).toBeHidden();
+    await expect.poll(() => loadedBeforeOpening).toBe(true);
+
+    await page.keyboard.press('Meta+k');
+    await expect(search).toBeFocused();
+    await search.fill(project.name);
+    const results = page.getByRole('listbox', { name: 'Projects', exact: true });
+    await loaded(results.locator(`img[src^="${logoPath}?"]`));
+    expect(logoRequests).toBe(1);
+  });
+}
+
 for (const [appearance, width] of [['light', 1440], ['dark', 1440], ['light', 390], ['dark', 390]] as const) {
   test(`choose, retain and remove a logo in Arena and an open session: ${appearance} ${width}`, async ({ page, request }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
