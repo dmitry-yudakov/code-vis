@@ -2,7 +2,7 @@ import type { ObserverAction } from '@/shared/observer';
 import type { ArenaMachineSnapshot, PublicSession, RunDiscovery, RunPermissionSummary } from '@/shared/types';
 import { machineApiPath } from '@/features/machines/routes';
 
-type SessionAction = Exclude<ObserverAction, { kind: 'build-and-restart' }>;
+type SessionAction = Extract<ObserverAction, { sessionId: string }>;
 export interface ObserverActionPreview {
   action: SessionAction;
   title: string;

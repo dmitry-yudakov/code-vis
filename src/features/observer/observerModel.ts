@@ -1,6 +1,30 @@
 import { arenaSessionState } from '@/features/arena/arenaModel';
 import type { ArenaMachineSnapshot } from '@/shared/types';
 
+const normalized = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+
+/** A separate, bounded list includes projects with empty session histories. */
+export function observerProjects(machines: ArenaMachineSnapshot[], question: string) {
+  const query = normalized(question);
+  const candidates = machines.filter(entry => entry.machine.state === 'online' && entry.snapshotFresh !== false)
+    .flatMap(entry => entry.projects.map(project => ({
+      row: { machineId: entry.machine.id, projectId: project.id, machine: entry.machine.label.slice(0, 100),
+        project: project.name.slice(0, 200) },
+      named: question.includes(project.id) || query.includes(normalized(project.name)),
+    })));
+  candidates.sort((a, b) => Number(b.named) - Number(a.named) || a.row.projectId.localeCompare(b.row.projectId)
+    || a.row.machineId.localeCompare(b.row.machineId));
+  const projects: Array<(typeof candidates)[number]['row']> = [];
+  const encoder = new TextEncoder();
+  let bytes = 2;
+  for (const { row } of candidates) {
+    bytes += encoder.encode(JSON.stringify(row)).length + 1;
+    if (bytes > 8 * 1024) break;
+    projects.push(row);
+  }
+  return projects;
+}
+
 export function observerContext(machines: ArenaMachineSnapshot[], offset = 0, question = '', now = Date.now()) {
   const counts: Record<string, number> = {};
   const priority = ['needs-you', 'failed', 'ready', 'running', 'queued', 'offline', 'idle'];
@@ -15,7 +39,6 @@ export function observerContext(machines: ArenaMachineSnapshot[], offset = 0, qu
       pendingCount: run?.pendingPermissionCount ?? 0,
       pending: run?.pendingPermissions.slice(0, 3).map(p => ({ requestId: p.requestId, tool: p.tool.slice(0, 120), detail: p.detail?.slice(0, 240) })) };
   }));
-  const normalized = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
   const query = normalized(question);
   const matches = (row: typeof all[number]) => question.includes(row.sessionId)
     || [row.title, row.project].some(name => name.length >= 3 && query.includes(normalized(name)));

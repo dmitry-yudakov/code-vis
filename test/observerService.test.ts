@@ -16,6 +16,7 @@ vi.mock('@/server/workspace/workspaceFeed', () => ({ workspaceFeeds: () => ({ ar
 vi.mock('@/server/storage/sessionStore', () => ({ getSessionStore: () => ({ getSession: mocks.getSession }) }));
 const machineId = '10000000-0000-4000-8000-000000000001';
 const sessionId = '20000000-0000-4000-8000-000000000001';
+const projectId = '30000000-0000-4000-8000-000000000001';
 const roots: string[] = [];
 afterEach(async () => { vi.clearAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function setup() {
@@ -30,6 +31,25 @@ async function setup() {
 }
 
 describe('Observer inference', () => {
+  it('offers projects without sessions and validates the machine and project of a new session', async () => {
+    const { config, input, arena } = await setup();
+    const machine = arena.machines[0];
+    machine.projects.push({ id: projectId, name: 'Greenfield' } as ArenaSnapshot['machines'][number]['projects'][number]);
+    const action = { kind: 'new-session', machineId, projectId, launch: 'queue', text: 'Run the focused tests.' };
+    const ask = async (candidate: object) => {
+      mocks.run.mockResolvedValueOnce({ finalText: JSON.stringify({ answer: 'Review this setup.', action: candidate }) });
+      return askObserver({ ...input, text: 'Queue a session in Greenfield to run the focused tests.' }, new AbortController().signal, config);
+    };
+    await expect(ask(action)).resolves.toMatchObject({ action });
+    const request = mocks.run.mock.calls[0][0] as AgentProcessRun;
+    const data = JSON.parse(request.prompt.slice(request.prompt.indexOf('\n') + 1));
+    expect(data.context.projects).toContainEqual(expect.objectContaining({ machineId, projectId, project: 'Greenfield' }));
+    await expect(ask({ ...action, projectId: sessionId })).rejects.toThrow('invalid answer');
+    await expect(ask({ ...action, machineId: sessionId })).rejects.toThrow('invalid answer');
+    machine.machine.state = 'offline';
+    await expect(ask(action)).rejects.toThrow('invalid answer');
+  });
+
   it('returns validated actions and treats pending previews as bounded data for corrections', async () => {
     const { config, input, arena } = await setup();
     const runId = crypto.randomUUID(), requestId = crypto.randomUUID();

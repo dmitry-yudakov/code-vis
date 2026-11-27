@@ -143,6 +143,21 @@ describe('Observer Live route and App Server', () => {
     expect((await events.next()).value).toEqual({ type: 'closed' });
   });
 
+  it('hands new-session requests to Observer and emits the setup action for review', async () => {
+    const fake = codex();
+    const events = readNdjson<ObserverLiveEvent>(await POST(request()));
+    expect((await events.next()).value).toEqual({ type: 'ready', sdp });
+    const question = 'Queue a new session in Test project.';
+    const action = { kind: 'new-session', machineId, projectId: crypto.randomUUID(), launch: 'queue', text: 'Run tests.' };
+    mocks.ask.mockResolvedValueOnce({ answer: 'Review the setup.', action });
+    fake.handoff('new-session-1', question);
+    expect((await events.next()).value).toEqual({ type: 'message', role: 'user', text: question });
+    expect((await events.next()).value).toEqual({ type: 'preview', preview: { action } });
+    expect(mocks.ask).toHaveBeenCalledWith(expect.objectContaining({ text: question }), expect.any(AbortSignal), expect.anything(), true);
+    fake.send({ method: 'thread/realtime/closed', params: { threadId } });
+    expect((await events.next()).value).toEqual({ type: 'closed' });
+  });
+
   it('lets a later handoff supersede a pending proposal before it reaches the browser', async () => {
     const fake = codex();
     const events = readNdjson<ObserverLiveEvent>(await POST(request()));

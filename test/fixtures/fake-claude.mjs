@@ -76,7 +76,11 @@ if (args.includes('--no-session-persistence')) {
     const row = data.context.rows.find(row => data.currentQuestion.includes(row.sessionId)) ?? data.context.rows[0];
     const target = row && { machineId: row.machineId, sessionId: row.sessionId };
     const question = data.currentQuestion.toLowerCase();
-    const management = question.includes('build and restart') ? { kind: 'build-and-restart' }
+    const launch = /^(start|queue) a new session in (.+?) to (.+)$/is.exec(data.currentQuestion);
+    const project = launch && data.context.projects?.find(project => project.project === launch[2]);
+    const management = project ? { kind: 'new-session', machineId: project.machineId, projectId: project.projectId,
+      launch: launch[1].toLowerCase(), text: launch[3] }
+      : question.includes('build and restart') ? { kind: 'build-and-restart' }
       : target && row.runId && (question.includes('approve session') || question.includes('deny session')) && row.pending?.[0]
         ? { kind: 'permission', ...target, runId: row.runId, requestId: row.pending[0].requestId,
           decision: question.includes('deny session') ? 'deny' : 'allow' }

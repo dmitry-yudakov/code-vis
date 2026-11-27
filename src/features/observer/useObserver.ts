@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { AgentProvider, ArenaMachineSnapshot, ModelSelection } from '@/shared/types';
-import type { ObserverAnswer, ObserverLivePreview, ObserverResult } from '@/shared/observer';
+import type { ObserverAnswer, ObserverLivePreview, ObserverNewSessionAction, ObserverResult } from '@/shared/observer';
 import { observerAnswerSchema } from '@/shared/observer';
 import { createUuid } from '@/shared/uuid';
 import { executeObserverAction, observerActionSpeech, observerActionVoiceAllowed, previewObserverAction,
@@ -15,7 +15,8 @@ import { checkObserverDelivery, observerDeliverySchema, previewObserverDelivery,
 const STORAGE_KEY = 'code-ai:device:v1:observer';
 export interface ObserverMessage { role: 'user' | 'assistant'; text: string; result?: ObserverResult }
 
-export function useObserver(input: { open: boolean; machines: ArenaMachineSnapshot[]; localMachineId?: string; options: ReplyOptions; blockedReason?: string; onBuildRestart(): void }) {
+export function useObserver(input: { open: boolean; machines: ArenaMachineSnapshot[]; localMachineId?: string; options: ReplyOptions;
+  blockedReason?: string; onBuildRestart(): void; onNewSession(action: ObserverNewSessionAction): void }) {
   const [draft, setDraft] = useState('');
   const [messages, setMessages] = useState<ObserverMessage[]>([]);
   const [delivery, setDelivery] = useState<ObserverDelivery>();
@@ -124,6 +125,12 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
   };
   const stage = async ({ proposal, action }: Pick<ObserverAnswer, 'proposal' | 'action'>, signal: AbortSignal) => {
     const latest = current.current.input;
+    if (action?.kind === 'new-session') {
+      signal.throwIfAborted();
+      if (latest.blockedReason) throw new Error(latest.blockedReason);
+      latest.onNewSession(action);
+      return;
+    }
     if (current.current.delivery?.attempted) throw new Error('Check delivery or open the previous session before sending another instruction. Briefings remain available.');
     if (action?.kind === 'build-and-restart') {
       latest.onBuildRestart();
@@ -193,7 +200,7 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
         if (controller.signal.aborted || owner !== generation.current) return '';
         if (preview?.delivery) speech += ` ${preview.delivery.title}. ${preview.delivery.mode} mode. ${preview.delivery.text} Say Send it to confirm, or Cancel.`;
         if (preview?.action) speech += ` ${observerActionSpeech(preview.action)}`;
-        if (result.action?.kind === 'build-and-restart') speech = '';
+        if (result.action?.kind === 'build-and-restart' || result.action?.kind === 'new-session') speech = '';
       }
       append({ role: 'user', text }); append({ role: 'assistant', text: result.answer, result });
       setNextOffset(result.nextOffset); current.current.nextOffset = result.nextOffset; edit('');

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseObserverAnswer, observerRequestSchema } from '@/shared/observer';
-import { observerContext } from '@/features/observer/observerModel';
+import { observerContext, observerProjects } from '@/features/observer/observerModel';
 import type { ArenaMachineSnapshot } from '@/shared/types';
 
 const machineId = '10000000-0000-4000-8000-000000000001';
@@ -43,6 +43,17 @@ describe('Observer context and contract', () => {
     const focused = observerContext([home], 0, 'Tell Payment migration to run its tests');
     expect(focused.rows[0].sessionId).toBe(home.sessions[999].id);
     expect(focused.matchedTotal).toBe(1);
+  });
+
+  it('prioritizes matching empty projects and bounds their UTF-8 context', () => {
+    const home = machine(0);
+    home.projects = Array.from({ length: 100 }, (_, index) => ({
+      id: `project-${String(index).padStart(3, '0')}`, name: index === 99 ? 'New work' : '界'.repeat(200),
+    })) as ArenaMachineSnapshot['projects'];
+    const result = observerProjects([home], 'Start a new session in New work');
+    expect(result[0]).toMatchObject({ machineId, projectId: 'project-099', project: 'New work' });
+    expect(result.length).toBeLessThan(100);
+    expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(8 * 1024);
   });
 
   it('keeps pages progressing when a session has many large pending permissions', () => {

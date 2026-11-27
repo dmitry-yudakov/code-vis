@@ -14,6 +14,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import type { AgentProvider, ArenaMachineSnapshot, ModelSelection, ProviderHealth } from '@/shared/types';
+import type { ObserverNewSessionAction } from '@/shared/observer';
 import { PROVIDER_LABELS } from '@/shared/participants';
 import { ProviderLogo } from '@/features/agents/ProviderLogo';
 import { workspaceHref } from '@/features/shell/workspaceLocation';
@@ -29,10 +30,11 @@ export function ObserverDialog(props: {
   open: boolean; compact: boolean; location: string; machines: ArenaMachineSnapshot[]; localMachineId?: string;
   provider: AgentProvider; providers?: Record<AgentProvider, ProviderHealth>; selection: ModelSelection;
   onProvider(provider: AgentProvider): void; options: ReplyOptions; blockedReason?: string; onClose(): void;
-  canBuildRestart: boolean; onBuildRestart(): void;
+  canBuildRestart: boolean; onBuildRestart(): void; onNewSession(action: ObserverNewSessionAction): void;
 }) {
   const observer = useObserver({ open: props.open, machines: props.machines, localMachineId: props.localMachineId,
-    options: props.options, blockedReason: props.blockedReason, onBuildRestart: () => { props.onBuildRestart(); stopVoice(); } });
+    options: props.options, blockedReason: props.blockedReason, onBuildRestart: () => { props.onBuildRestart(); stopVoice(); },
+    onNewSession: action => { props.onNewSession(action); stopVoice(); } });
   const [voiceMode, setVoiceMode] = useState<'local' | 'live'>();
   const voiceActive = Boolean(voiceMode);
   const [voiceStatus, setVoiceStatus] = useState('');

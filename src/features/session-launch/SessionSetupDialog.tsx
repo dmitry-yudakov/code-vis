@@ -70,8 +70,9 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
     settings?.checkoutMode === 'worktree' && 'New worktree',
   ].filter(Boolean).join(' · ');
   const canDiscard = launcher.hasDraftChanges || launcher.error || launcher.targetNotice || launcher.createdSession;
-  const queueOffered = settings?.checkoutMode === 'current' && !launcher.error && !launcher.frozen;
+  const queueOffered = settings?.checkoutMode === 'current' && !launcher.submitFailed && !launcher.frozen;
   const canQueue = queueOffered && launcher.canSubmit && launcher.hasContent;
+  const queueRequested = draft?.launch === 'queue' && !launcher.submitFailed && !launcher.frozen;
   const activeProjectSessions = launcher.selectedProject && launcher.machine?.machine.state === 'online' && launcher.machine.snapshotFresh !== false
     ? launcher.machine.sessions.filter((session) => session.projectId === launcher.selectedProject?.id
       && !session.archivedAt && session.id !== launcher.createdSession?.id).length : 0;
@@ -110,7 +111,7 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
             if (commandInput.onKeyDown(event)) return;
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !event.repeat) {
               event.preventDefault();
-              if (event.ctrlKey || event.metaKey) { if (canQueue) void launcher.submit({ waitForCheckout: true }); }
+              if (event.ctrlKey || event.metaKey || queueRequested) { if (canQueue) void launcher.submit({ waitForCheckout: true }); }
               else if (launcher.canSubmit) void launcher.submit();
             }
           }} />
@@ -150,7 +151,10 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
         <ModelMenu choices={launcher.health} selection={settings.modelSelection} disabled={launcher.turnSettingsLocked} onChange={(modelSelection) => launcher.setSettings({ modelSelection })} />
         <Button sx={{ ml: 'auto' }} aria-expanded={settingsOpen} aria-controls={settingsId} onClick={() => setSettingsOpen(!settingsOpen)}><span aria-hidden="true">⚙</span>&nbsp;Settings</Button>
       </Box>
-      {settings.waitForCheckout && (launcher.error || launcher.frozen) && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+      {queueRequested && !queueOffered && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+        Queue requires the current checkout.
+      </Typography>}
+      {settings.waitForCheckout && (launcher.submitFailed || launcher.frozen) && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
         Starts after earlier sessions on this repository are archived.
       </Typography>}
       <Collapse in={settingsOpen} id={settingsId}>
@@ -214,15 +218,17 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
           </Typography>
         </Tooltip>}
         {queueOffered && <Tooltip describeChild
-          title="Ctrl/Cmd+Enter. Starts after earlier sessions on this repository are archived.">
-          <span><Button variant="outlined" disabled={!canQueue} aria-keyshortcuts="Control+Enter Meta+Enter"
+          title={queueRequested ? 'Enter. Starts after earlier sessions on this repository are archived.'
+            : 'Ctrl/Cmd+Enter. Starts after earlier sessions on this repository are archived.'}>
+          <span><Button variant={queueRequested ? 'contained' : 'outlined'} disabled={!canQueue}
+            aria-keyshortcuts={queueRequested ? 'Enter Control+Enter Meta+Enter' : 'Control+Enter Meta+Enter'}
             onClick={() => void launcher.submit({ waitForCheckout: true })}>Queue session</Button></span>
         </Tooltip>}
-        <Button ref={submitButton} variant="contained" disabled={!launcher.canSubmit} onClick={() => {
+        <Button ref={submitButton} variant={queueRequested && queueOffered ? 'outlined' : 'contained'} disabled={!launcher.canSubmit} onClick={() => {
           void launcher.submit();
           if (launcher.autocloseOnly) input.current?.focus();
         }}>
-          {launcher.error ? 'Retry' : launcher.autocloseOnly ? 'Apply auto-close' : launcher.hasContent ? inline ? 'Start session' : 'Start in background' : 'Create and open'}
+          {launcher.submitFailed ? 'Retry' : launcher.autocloseOnly ? 'Apply auto-close' : launcher.hasContent ? inline ? 'Start session' : 'Start in background' : 'Create and open'}
         </Button>
       </>}
     </DialogActions>

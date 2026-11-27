@@ -1,5 +1,6 @@
 import { test, expect, fulfillArenaSnapshot, type APIRequestContext, type Page } from './arena-stream';
-import type { ArenaSnapshot, CheckoutsResponse, PublicSession } from '../src/shared/types';
+import type { ArenaSnapshot, CheckoutsResponse, DurableProject, PublicSession } from '../src/shared/types';
+import type { ObserverNewSessionAction } from '../src/shared/observer';
 
 async function fixture(request: APIRequestContext) {
   const { checkouts } = await (await request.get('/api/checkouts')).json() as CheckoutsResponse;
@@ -16,7 +17,7 @@ async function open(page: Page) {
 }
 
 async function voiceMocks(page: Page, sessionId: string, commands?: string[],
-  live?: { machineId: string; whisper?: boolean; stall?: boolean; correction?: string }) {
+  live?: { machineId: string; whisper?: boolean; stall?: boolean; correction?: string; newSession?: ObserverNewSessionAction }) {
   await page.addInitScript(({ sessionId, commands, live }) => {
     const track = Object.assign(new EventTarget(), { enabled: false, onended: null, stop() {} });
     const stats = { starts: 0, spoken: [] as string[], sendingLiveAudio: false, closed: false };
@@ -78,7 +79,8 @@ async function voiceMocks(page: Page, sessionId: string, commands?: string[],
           start(controller) {
             const send = (event: object) => controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'));
             send({ type: 'ready', sdp: 'v=0\r\n' });
-            if (!live.stall) send({ type: 'preview', preview: { proposal: { machineId: live.machineId, sessionId, text: 'Continue from the saved checkpoint.' } } });
+            if (!live.stall) send({ type: 'preview', preview: live.newSession ? { action: live.newSession }
+              : { proposal: { machineId: live.machineId, sessionId, text: 'Continue from the saved checkpoint.' } } });
             const correction = setTimeout(() => {
               if (live.correction) send({ type: 'preview', preview: { proposal: { machineId: live.machineId, sessionId, text: live.correction } } });
             }, 100);
@@ -98,6 +100,80 @@ async function voiceMocks(page: Page, sessionId: string, commands?: string[],
     };
   }, { sessionId, commands, live });
 }
+
+async function launchProject(request: APIRequestContext): Promise<DurableProject> {
+  const { checkouts } = await (await request.get('/api/checkouts')).json() as CheckoutsResponse;
+  const response = await request.post('/api/projects', { data: { name: `Observer Launch ${Date.now()}`,
+    checkoutIds: [checkouts.find(item => item.relativePath === 'beta')!.id] } });
+  expect(response.ok()).toBe(true);
+  return (await response.json()).project;
+}
+
+for (const mode of ['text', 'Voice', 'Live voice'] as const) {
+  test(`Observer prepares new-session setup from ${mode} and only launches on confirmation`, async ({ page, request }, testInfo) => {
+    const project = await launchProject(request);
+    const { machines } = await (await request.get('/api/arena')).json() as ArenaSnapshot;
+    const machineId = machines.find(entry => entry.machine.kind === 'local')!.machine.id;
+    const launch = mode === 'text' ? 'start' : 'queue';
+    const text = 'Run the focused tests.';
+    const question = `${launch} a new session in ${project.name} to ${text}`;
+    if (mode === 'Voice') await voiceMocks(page, '', [question]);
+    if (mode === 'Live voice') await voiceMocks(page, '', [], { machineId,
+      newSession: { kind: 'new-session', machineId, projectId: project.id, launch, text } });
+    await page.setViewportSize({ width: mode === 'text' ? 1280 : 390, height: 844 });
+    await page.goto('/arena');
+    const observer = await open(page);
+    if (mode === 'text') {
+      await observer.getByRole('textbox', { name: 'Ask Observer' }).fill(question);
+      await observer.getByRole('button', { name: 'Ask', exact: true }).click();
+    } else await observer.getByRole('button', { name: mode, exact: true }).click();
+    const setup = page.getByRole('dialog', { name: 'New session', exact: true });
+    const first = setup.getByRole('textbox', { name: 'First message (optional)' });
+    await expect(first).toHaveValue(text);
+    await expect(setup.getByLabel('Project', { exact: true })).toHaveValue(project.id);
+    await expect(observer).toBeHidden();
+    expect((await (await request.get(`/api/sessions?projectId=${project.id}`)).json()).sessions).toHaveLength(0);
+    if (mode === 'Live voice') await expect.poll(() => page.evaluate(() => (window as any).observerVoiceStats.closed)).toBe(true);
+    if (mode === 'Voice') {
+      await setup.locator('input[type=file]').setInputFiles({ name: 'invalid.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([255]) });
+      await expect(setup.getByRole('alert')).toContainText('Attach a UTF-8 text file or an image.');
+      await expect(setup.getByRole('button', { name: 'Queue session', exact: true })).toBeEnabled();
+    }
+    await setup.screenshot({ path: testInfo.outputPath('observer-new-session.png'), animations: 'disabled' });
+    const sent = page.waitForRequest(req => req.url().endsWith('/api/agent/message') && req.method() === 'POST');
+    if (launch === 'queue') await first.press('Enter');
+    else await setup.getByRole('button', { name: 'Start in background', exact: true }).click();
+    const message = (await sent).postDataJSON();
+    expect(message.text).toBe(text);
+    expect(Boolean(message.waitForCheckout)).toBe(launch === 'queue');
+    await expect.poll(async () => {
+      const response = await request.get(`/api/sessions/${message.sessionId}`);
+      return (await response.json()).session?.messages[0]?.text;
+    }).toBe(text);
+  });
+}
+
+test('Observer preserves an edited setup draft when another new session is requested', async ({ page, request }) => {
+  const project = await launchProject(request);
+  await page.goto('/arena');
+  const newSession = page.getByRole('button', { name: `New session in ${project.name}`, exact: true });
+  await newSession.click();
+  const setup = page.getByRole('dialog', { name: 'New session', exact: true });
+  const first = setup.getByRole('textbox', { name: 'First message (optional)' });
+  await first.fill('Keep the existing setup draft.');
+  await setup.getByRole('button', { name: 'Close setup', exact: true }).click();
+  const observer = await open(page);
+  const ask = observer.getByRole('textbox', { name: 'Ask Observer' });
+  const requestText = `queue a new session in ${project.name} to Try the new task.`;
+  await ask.fill(requestText);
+  await observer.getByRole('button', { name: 'Ask', exact: true }).click();
+  await expect(observer.getByRole('alert')).toContainText('Review the pending draft');
+  await expect(ask).toHaveValue(requestText);
+  await expect(setup).toBeHidden();
+  await observer.getByRole('button', { name: 'Close', exact: true }).click();
+  await newSession.click();
+  await expect(first).toHaveValue('Keep the existing setup draft.');
+});
 
 for (const phone of [false, true]) {
   test(`observer Live voice confirms locally and cleans up on ${phone ? 'phone' : 'desktop'}`, async ({ page, request }, testInfo) => {
@@ -250,7 +326,7 @@ test('Observer shows both provider logos and switches provider by keyboard', asy
   await expect(codex).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(provider.locator('[data-provider-logo="codex"]')).toBeVisible();
-  await expect(dialog).toContainText('Session excerpts are shared with Codex');
+  await expect(dialog).toContainText('Text and Voice share session excerpts with Codex.');
 });
 
 test('Observer revises an unsent message conversationally and preserves direct edits on failure', async ({ page, request }) => {

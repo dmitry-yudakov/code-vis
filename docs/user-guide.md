@@ -714,6 +714,9 @@ follow-up**; in voice mode say **“Send it”** or **“Cancel”**. Session ex
 home provider using your existing login. Observer can also prepare permission, queued-message
 and run-cancellation previews for you to confirm.
 
+Ask Observer to start or queue a new session by giving it a project and a first instruction.
+Review the editable **New session** setup and confirm **Start in background** or **Queue session**.
+
 **Live voice** starts an interruptible GPT-Live call on any supported desktop, tablet or phone
 browser. The CodeAI machine serving the page needs a recent Codex CLI signed in with ChatGPT
 through `codex login`. Live voice shares microphone audio and requested session details with

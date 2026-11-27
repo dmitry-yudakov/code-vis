@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { observerContext } from '@/features/observer/observerModel';
+import { observerContext, observerProjects } from '@/features/observer/observerModel';
 import { parseObserverAnswer, type ObserverRequest, type ObserverResult, type ObserverTarget } from '@/shared/observer';
 import type { ArenaSnapshot } from '@/shared/types';
 import { offeredModelSelection } from '@/shared/modelChoices';
@@ -87,7 +87,9 @@ export async function askObserver(input: ObserverRequest, requestSignal: AbortSi
     const effort = input.effort ?? (chatGptOnly && health.efforts?.includes('low') ? 'low' : undefined);
     const selection = { ...(input.model ? { model: input.model } : {}), ...(effort ? { effort } : {}) };
     if (JSON.stringify(offeredModelSelection(selection, health)) !== JSON.stringify(selection)) throw new ObserverError('Refresh the provider model choices and retry.', 400);
-    const context = observerContext(arena.machines, input.offset, `${input.focus ?? input.text} ${input.pending?.sessionId ?? ''}`);
+    const question = `${input.focus ?? input.text} ${input.pending?.sessionId ?? ''}`;
+    const context = { ...observerContext(arena.machines, input.offset, question),
+      projects: observerProjects(arena.machines, question) };
     const observedAt = new Date().toISOString();
     const history = input.history.map(item => ({ ...item, text: clip(item.text, 1800) }));
     while (new TextEncoder().encode(JSON.stringify(history)).length > 12 * 1024) history.shift();

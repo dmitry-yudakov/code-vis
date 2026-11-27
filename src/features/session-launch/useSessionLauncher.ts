@@ -18,13 +18,16 @@ import type { ImmersiveReportSummary } from '@/shared/immersiveReport';
 import { launchChoice, launchModes, type DevicePreferences } from '@/features/shell/devicePreferences';
 import { LaunchFailure, launchSession, launchText, type LaunchAttempt, type LaunchResult, type LaunchSettings } from './sessionLaunch';
 
-interface Draft { settings: LaunchSettings; text: string; images: PendingImage[]; files: TextFile[]; reportIds: string[] }
+interface Draft { settings: LaunchSettings; text: string; images: PendingImage[]; files: TextFile[]; reportIds: string[]; launch?: 'start' | 'queue' }
+function draftChanged(draft: Draft, initial?: LaunchSettings) {
+  return Boolean(draft.text || launchText(draft) || JSON.stringify(draft.settings) !== JSON.stringify(initial));
+}
 function firstMessage(draft: Draft) {
   const command = autocloseCommand(draft.text);
   return { command, text: command ? command.remainingText ?? '' : draft.text };
 }
 
-interface SetupState { open: boolean; inline?: boolean; inlineOrigin?: string; draft?: Draft; busy: boolean; preparing: boolean; voicePending: boolean; error?: string; targetNotice?: string; frozen: boolean; outcome?: LaunchResult & { settings: LaunchSettings } }
+interface SetupState { open: boolean; inline?: boolean; inlineOrigin?: string; draft?: Draft; busy: boolean; preparing: boolean; voicePending: boolean; error?: string; submitFailed?: boolean; targetNotice?: string; frozen: boolean; outcome?: LaunchResult & { settings: LaunchSettings } }
 export interface LauncherOptions {
   authorized: boolean; localMachineId?: string; machines: ArenaMachineSnapshot[]; executions?: ExecutionHealth;
   preferences: DevicePreferences; currentMachineId?: string; currentProjectId?: string; origin: string;
@@ -74,7 +77,7 @@ export function useSessionLauncher(options: LauncherOptions) {
     void refreshAvailability();
     if (!options.authorized) {
       generation.current++; captureGeneration.current++; attempt.current = undefined; setSelfProject(undefined);
-      patch({ open: false, draft: undefined, outcome: undefined, frozen: false, busy: false, preparing: false, voicePending: false, error: undefined, targetNotice: undefined });
+      patch({ open: false, draft: undefined, outcome: undefined, frozen: false, busy: false, preparing: false, voicePending: false, error: undefined, submitFailed: false, targetNotice: undefined });
     }
     // Availability belongs to the paired home, independently of the selected project or executor.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -94,12 +97,19 @@ export function useSessionLauncher(options: LauncherOptions) {
       instructions: props.current.preferences.instructions,
       modelSelection: offeredModelSelection(props.current.preferences.models?.[choice.provider], providers?.[choice.provider]) };
   };
-  const openSetup = (requested?: { machineId: string; projectId?: string; inline?: boolean }) => {
+  const openSetup = (requested?: { machineId: string; projectId?: string; inline?: boolean },
+    seed?: { text: string; launch: 'start' | 'queue' }) => {
+    const setup = current.current;
+    if (seed && (!props.current.authorized || !props.current.localMachineId)) throw new Error('Connect to the home machine before opening setup.');
+    if (seed && (setup.busy || setup.preparing || setup.frozen || attempt.current?.session
+      || (setup.draft && draftChanged(setup.draft, initialSettings.current)))) {
+      throw new Error('Review the pending draft in New session before opening this setup.');
+    }
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!props.current.authorized) return;
     const presentation = { inline: requested?.inline, inlineOrigin: requested?.inline ? props.current.origin : undefined };
-    if (current.current.draft) {
-      const settings = current.current.draft.settings;
+    if (setup.draft && !seed) {
+      const settings = setup.draft.settings;
       const differentTarget = requested && (settings.machineId !== requested.machineId || settings.projectId !== requested.projectId || settings.codeai);
       patch({ open: true, ...presentation, targetNotice: differentTarget
         ? current.current.frozen || current.current.busy
@@ -113,17 +123,23 @@ export function useSessionLauncher(options: LauncherOptions) {
     const target = props.current.machines.find((entry) => entry.machine.id === machineId)
       ?? (!machineId ? props.current.machines.find((entry) => entry.machine.state === 'online') : undefined);
     const projectId = requested ? requested.projectId : target?.machine.id === props.current.currentMachineId ? props.current.currentProjectId : undefined;
+    if (seed && (target?.machine.state !== 'online' || target.snapshotFresh === false || !target.projects.some(project => project.id === projectId))) {
+      throw new Error('The proposed machine or project is unavailable. Refresh the workspace and ask again.');
+    }
     if (requested?.projectId && !target?.projects.some((project) => project.id === requested.projectId)) return;
     // Keep an unavailable saved target visible and blocked until the user chooses another machine.
     const settings = defaults(target ?? (!requested ? props.current.machines[0] : undefined), target?.projects.some((project) => project.id === projectId) ? projectId : undefined);
     if (settings) {
       if (machineId) settings.machineId = machineId;
       initialSettings.current = structuredClone(settings);
-      captureGeneration.current++; patch({ open: true, ...presentation, error: undefined, targetNotice: undefined, frozen: false, draft: { settings, text: '', images: [], files: [], reportIds: [] } });
+      captureGeneration.current++; patch({ open: true, ...presentation, error: undefined, submitFailed: false, targetNotice: undefined, frozen: false,
+        draft: { settings, text: seed?.text ?? '', launch: seed?.launch, images: [], files: [], reportIds: [] } });
     }
   };
   const open = () => openSetup();
   const openForProject = (machineId: string, projectId?: string, inline = false) => openSetup({ machineId, projectId, inline });
+  const openForObserver = (action: { machineId: string; projectId: string; text: string; launch: 'start' | 'queue' }) =>
+    openSetup({ machineId: action.machineId, projectId: action.projectId }, action);
   const openCodeAi = async (source?: HTMLElement | null) => {
     patch({ inline: false });
     opener.current = source ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -131,7 +147,7 @@ export function useSessionLauncher(options: LauncherOptions) {
     if (current.current.preparing && !current.current.draft) { patch({ open: true }); return; }
     if (current.current.draft) { patch({ open: true, error: current.current.draft.settings.codeai ? current.current.error : 'A setup draft is already pending. Discard draft before starting a CodeAI session.' }); return; }
     const serial = ++generation.current;
-    patch({ open: true, preparing: true, error: undefined, targetNotice: undefined });
+    patch({ open: true, preparing: true, error: undefined, submitFailed: false, targetNotice: undefined });
     try {
       const response = await fetch('/api/codeai-session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'prepare' }) });
       const data = await response.json() as { preparedContext?: PreparedCodeAiContext; project?: DurableProject; error?: string };
@@ -155,7 +171,7 @@ export function useSessionLauncher(options: LauncherOptions) {
       attempt.current.messageId = createUuid(); attempt.current.messageAttempted = false;
       if (update.settings) attempt.current.settings = structuredClone(update.settings);
     } else attempt.current = undefined;
-    patch({ draft: { ...current.current.draft, ...update }, error: undefined, targetNotice: undefined });
+    patch({ draft: { ...current.current.draft, ...update }, error: undefined, submitFailed: false, targetNotice: undefined });
   };
   const setSettings = (update: Partial<LaunchSettings>) => {
     const draft = current.current.draft;
@@ -223,7 +239,7 @@ export function useSessionLauncher(options: LauncherOptions) {
   const clear = () => {
     if (current.current.busy || current.current.frozen) return;
     generation.current++; captureGeneration.current++; attempt.current = undefined; setSelfProject(undefined);
-    patch({ draft: undefined, error: undefined, targetNotice: undefined, preparing: false, voicePending: false, open: false });
+    patch({ draft: undefined, error: undefined, submitFailed: false, targetNotice: undefined, preparing: false, voicePending: false, open: false });
   };
   const submit = async (start?: { waitForCheckout: boolean }) => {
     const setup = current.current;
@@ -237,7 +253,7 @@ export function useSessionLauncher(options: LauncherOptions) {
       }
     }
     // Capture the action before creation; Retry preserves the exact submitted scheduling choice.
-    if (!setup.frozen && !setup.error) setSettings({ waitForCheckout: start?.waitForCheckout || undefined });
+    if (!setup.frozen && !setup.submitFailed) setSettings({ waitForCheckout: start?.waitForCheckout || undefined });
     const draft = current.current.draft!;
     const backgroundQueue = Boolean(draft.settings.waitForCheckout && !current.current.inline);
     const serial = generation.current; const origin = props.current.origin;
@@ -246,7 +262,7 @@ export function useSessionLauncher(options: LauncherOptions) {
       images: draft.images.map(({ dataUrl }) => ({ dataUrl })), files: structuredClone(draft.files), reportIds: [...draft.reportIds] },
       creationRequestId: createUuid(), messageId: createUuid() };
     else attempt.current.content = { text: draft.text, images: draft.images.map(({ dataUrl }) => ({ dataUrl })), files: structuredClone(draft.files), reportIds: [...draft.reportIds] };
-    patch({ busy: true, frozen: true, error: undefined, targetNotice: undefined, ...(backgroundQueue ? { open: false } : {}) });
+    patch({ busy: true, frozen: true, error: undefined, submitFailed: false, targetNotice: undefined, ...(backgroundQueue ? { open: false } : {}) });
     if (backgroundQueue) props.current.onQueuePending();
     try {
       const result = await launchSession(attempt.current, props.current.localMachineId, fetch, (session) => { if (generation.current === serial) props.current.onCreated(session, draft.settings); });
@@ -260,7 +276,7 @@ export function useSessionLauncher(options: LauncherOptions) {
       const failure = error instanceof LaunchFailure ? error : new LaunchFailure('Setup failed. Retry keeps this request.', false, true);
       if (failure.editable && !attempt.current?.session) attempt.current = undefined;
       const message = worktreeCreationError({ error: failure.message, worktreeConflict: failure.worktreeConflict }, props.current.machines);
-      patch({ busy: false, frozen: !failure.editable, error: message });
+      patch({ busy: false, frozen: !failure.editable, error: message, submitFailed: true });
       if (backgroundQueue) props.current.onQueueError(message);
     }
   };
@@ -271,7 +287,7 @@ export function useSessionLauncher(options: LauncherOptions) {
   const instruction = draft && message && !autocloseOnly ? launchText({ ...draft, text: message.text }) : '';
   const hasContent = Boolean(instruction);
   const fallbackText = message && !message.text.trim() ? instruction : undefined;
-  const hasDraftChanges = Boolean(draft && (draft.text || hasContent || JSON.stringify(draft.settings) !== JSON.stringify(initialSettings.current)));
+  const hasDraftChanges = Boolean(draft && draftChanged(draft, initialSettings.current));
   const invalidDocker = draft?.settings.execution === 'docker' && (selectedProject ? selectedProject.repositories.length !== 1
     || selectedProject.repositories[0].role !== 'primary' || selectedProject.repositories[0].hostId !== machine?.machine.id : !draft.settings.checkoutId);
   const primary = selectedProject ? selectedProject.repositories.some((binding) => binding.role === 'primary') : Boolean(draft?.settings.checkoutId);
@@ -290,7 +306,7 @@ export function useSessionLauncher(options: LauncherOptions) {
   return { ...state, opener, availabilityError, blocker, hasDraftChanges, isOpen: state.open, dockerOffered: Boolean(options.executions?.docker.enabled), availability, machines: options.machines, machine, providers, modes, health, reports, selectedProject, checkoutChoice,
     hasContent, autocloseOnly, fallbackText, canSubmit: !blocked, settingsLocked: state.frozen || state.busy || Boolean(attempt.current?.session),
     turnSettingsLocked: state.frozen || state.busy,
-    createdSession: attempt.current?.session, refreshAvailability, open, openForProject, openCodeAi, close: () => { captureGeneration.current++; if (current.current.preparing && !current.current.draft && !current.current.busy) { generation.current++; patch({ preparing: false }); } patch({ open: false }); }, clear,
+    createdSession: attempt.current?.session, refreshAvailability, open, openForProject, openForObserver, openCodeAi, close: () => { captureGeneration.current++; if (current.current.preparing && !current.current.draft && !current.current.busy) { generation.current++; patch({ preparing: false }); } patch({ open: false }); }, clear,
     setText: (text: string) => edit({ text }), setSettings, setVoicePending, addFiles,
     removeFile: (index: number) => edit({ files: current.current.draft?.files.filter((_, i) => i !== index) ?? [] }),
     removeImage: (id: string) => edit({ images: current.current.draft?.images.filter((image) => image.id !== id) ?? [] }),
