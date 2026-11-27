@@ -89,3 +89,23 @@ test('new-session forms hide global instructions in their settings', async ({ pa
   await form.getByText('Advanced settings', { exact: true }).click();
   await expect(form.getByLabel('Global instructions')).toHaveValue('isolated');
 });
+
+test('the Arena security notice aligns with the views and leaves space below it', async ({ page }) => {
+  await page.setViewportSize({ width: 2048, height: 1000 });
+  await page.goto('/arena');
+  const arena = page.getByRole('main', { name: 'Arena' });
+  const notice = arena.getByRole('region', { name: 'Security level' });
+  const controls = arena.locator('.arena-view-controls');
+  await expect(notice).toBeVisible();
+
+  for (const layout of ['List', 'Tiles']) {
+    const layoutButton = arena.getByRole('button', { name: layout, exact: true });
+    await layoutButton.click();
+    await expect(layoutButton).toHaveAttribute('aria-pressed', 'true');
+    const noticeBounds = (await notice.boundingBox())!;
+    const controlsBounds = (await controls.boundingBox())!;
+    expect(noticeBounds.x).toBe(controlsBounds.x);
+    expect(noticeBounds.width).toBe(controlsBounds.width);
+    expect(controlsBounds.y - noticeBounds.y - noticeBounds.height).toBeGreaterThanOrEqual(16);
+  }
+});

@@ -21,7 +21,7 @@ export function SecurityLevelNotice({ machineId, level }: { machineId: string; l
     try { setDismissed(localStorage.getItem(storageKey) === level); } catch { /* optional device storage */ }
   }, [level, storageKey]);
   if (dismissed) return null;
-  return <Paper component="section" sx={{ p: 2, mt: 2 }} className="arena-docker-settings" aria-label="Security level">
+  return <Paper component="section" sx={{ p: 2 }} className="arena-docker-settings arena-security-notice" aria-label="Security level">
     <div className="arena-docker-setting">
       <strong>Security level</strong>
       <Button type="button" aria-label="Dismiss security notice" onClick={() => {
