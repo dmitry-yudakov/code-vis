@@ -57,6 +57,9 @@ incoming request reaches storage. Include a Mermaid diagram.” On the diagram c
 
 For a production build, run `npm run build` followed by `npm start -- --hostname 127.0.0.1`.
 
+To use a native window on Linux, macOS, or Windows, see the
+[desktop client install guide](docs/desktop-client.md).
+
 ## Current state
 
 CodeAI is under active development, with a working desktop browser workflow for a single operator.

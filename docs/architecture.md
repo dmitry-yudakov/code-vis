@@ -1,7 +1,7 @@
 # Architecture — CodeAI
 
-**Scope:** the Next.js application at the repository root. The superseded Socket.IO analyzer,
-React Flow client, and VS Code extension are archived and documented separately in
+**Scope:** the Next.js application at the repository root and its optional Electron client. The
+superseded Socket.IO analyzer, React Flow client, and VS Code extension are archived and documented separately in
 [legacy/docs/architecture.md](../legacy/docs/architecture.md); nothing here imports them.
 
 ---
@@ -113,7 +113,10 @@ versions and npm's `latest`, looked up on request and kept for an hour) and star
 a device-authorized, exact-origin `POST` naming only a provider and `latest` or `previous`. The
 server resolves the version and runs one update at a time in-process; the browser polls it.
 
-One private npm package, one Next.js 16 App Router application, no separate backend process.
+The root package is a single Next.js 16 App Router application. The optional Electron package
+under `desktop/` loads it from an existing origin and keeps the desktop profile in OS user data.
+The server owns projects, sessions, provider execution and device authorization. The renderer
+uses the web app's same-origin API through the normal CodeAI connection and pairing flow.
 Route handlers under `src/app/api/` are the only server surface; they spawn local agent CLIs as
 child processes and read the selected repository with fixed git invocations.
 

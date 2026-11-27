@@ -31,41 +31,41 @@ button:where(:not([class*="Mui"])):disabled { cursor: not-allowed; opacity: .45;
 
 .app-shell { --app-header-height: 48px; height: 100dvh; display: grid; grid-template-rows: calc(var(--app-header-height) + var(--titlebar-offset, 0px)) minmax(0, 1fr); grid-template-columns: [activity] 48px [rail] var(--repository-column-width, 0) [files] var(--files-column-width, 0) [canvas] minmax(min(360px, calc(100vw - 48px)), 1fr) [dock] var(--conversation-column-width, 0); grid-template-areas: "header header header header header" "activity rail files canvas dock"; background: var(--shell); }
 .app-header { grid-area: header; display: flex; align-items: center; gap: 14px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--line); background: var(--raised); z-index: 20; }
-@media (display-mode: window-controls-overlay) {
-  body {
-    --titlebar-left: env(titlebar-area-x, 0px);
-    --titlebar-width: env(titlebar-area-width, 100%);
-    --titlebar-top: env(titlebar-area-y, 0px);
-    --titlebar-height: env(titlebar-area-height, 0px);
-    --titlebar-bottom: calc(var(--titlebar-top) + var(--titlebar-height));
-  }
-
-  /* A drag region is also needed before the workspace header mounts, including during pairing. */
-  body::before {
-    position: fixed;
-    top: var(--titlebar-top);
-    left: var(--titlebar-left);
-    width: var(--titlebar-width);
-    height: var(--titlebar-height);
-    background: var(--raised);
-    z-index: 21;
-    -webkit-app-region: drag;
-  }
-  body:not([data-wide-titlebar])::before, body:not(:has(.app-header))::before { content: ''; }
-  .device-access-screen { padding-top: calc(24px + var(--titlebar-bottom)); }
-
-  /* Give the header the full window width until it fits beside the native controls. */
-  .app-shell { --titlebar-offset: var(--titlebar-bottom); }
-  .app-shell .app-header { padding-top: var(--titlebar-offset); }
-  body[data-wide-titlebar] .app-shell { --titlebar-offset: max(0px, var(--titlebar-bottom) - var(--app-header-height)); }
-  body[data-wide-titlebar] .app-header {
-    padding-top: 0;
-    padding-left: calc(14px + var(--titlebar-left));
-    padding-right: calc(12px + max(0px, 100% - var(--titlebar-left) - var(--titlebar-width)));
-    -webkit-app-region: drag;
-  }
-  body[data-wide-titlebar] .app-header :is(a, button, input, select, textarea, summary, [tabindex]) { -webkit-app-region: no-drag; }
+/* Electron and installed Chrome expose the native overlay geometry through the same CSS variables.
+   The zero-height fallback also covers ordinary browser windows before React mounts. */
+body {
+  --titlebar-left: env(titlebar-area-x, 0px);
+  --titlebar-width: env(titlebar-area-width, 100%);
+  --titlebar-top: env(titlebar-area-y, 0px);
+  --titlebar-height: env(titlebar-area-height, 0px);
+  --titlebar-bottom: calc(var(--titlebar-top) + var(--titlebar-height));
 }
+
+/* A drag region is also needed before the workspace header mounts, including during pairing. */
+body::before {
+  position: fixed;
+  top: var(--titlebar-top);
+  left: var(--titlebar-left);
+  width: var(--titlebar-width);
+  height: var(--titlebar-height);
+  background: var(--raised);
+  z-index: 21;
+  -webkit-app-region: drag;
+}
+body:not([data-wide-titlebar])::before, body:not(:has(.app-header))::before { content: ''; }
+.device-access-screen { padding-top: calc(24px + var(--titlebar-bottom)); }
+
+/* Give the header the full window width until it fits beside the native controls. */
+.app-shell { --titlebar-offset: var(--titlebar-bottom); }
+.app-shell .app-header { padding-top: var(--titlebar-offset); }
+body[data-wide-titlebar] .app-shell { --titlebar-offset: max(0px, var(--titlebar-bottom) - var(--app-header-height)); }
+body[data-wide-titlebar] .app-header {
+  padding-top: 0;
+  padding-left: calc(14px + var(--titlebar-left));
+  padding-right: calc(12px + max(0px, 100% - var(--titlebar-left) - var(--titlebar-width)));
+  -webkit-app-region: drag;
+}
+body[data-wide-titlebar] .app-header :is(a, button, input, select, textarea, summary, [tabindex]) { -webkit-app-region: no-drag; }
 .brand { flex: none; display: flex; align-items: center; gap: 7px; color: inherit; text-decoration: none; font-family: var(--display); font-stretch: 112%; }
 .brand strong { font-size: 13px; line-height: 1; letter-spacing: -.01em; }
 .brand:hover strong { text-decoration: underline; }

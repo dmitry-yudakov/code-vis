@@ -89,6 +89,12 @@ Open CodeAI in Chrome and choose **Install page as app**. In the installed windo
 the header sits below the window controls so the project and session controls have room. If CodeAI
 is already installed, Chrome needs to pick up the updated app manifest before the button appears.
 
+### Native desktop client
+
+The [CodeAI desktop client](desktop-client.md) connects to an existing server on Linux, macOS,
+and Windows. The guide covers building the installer, connecting, and uninstalling while
+keeping your desktop profile and server data.
+
 ## Personal devices
 
 Normal development and production startup remain local and need no sign-in. To open the same

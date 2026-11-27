@@ -1,11 +1,12 @@
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { createHash, X509Certificate } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import type { IncomingHttpHeaders } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { _electron, expect, test, type ElectronApplication } from '@playwright/test';
 import { DeviceAuthStore } from '../src/server/devices/deviceAuthStore';
 
 // Exercise the actual plain-Node launcher and Next.js request normalization, with verified TLS.
@@ -166,5 +167,46 @@ test.describe('paired HTTPS through multiple IPs', () => {
     expect((await send(origins[0], '/api/agent/runs', {
       headers: { 'x-codeai-internal-transport': 'forged' },
     })).status).toBe(401); // The listener replaces the forged marker, but pairing is still required.
+  });
+
+  test('Electron requires certificate trust and retains its paired device across launches', async () => {
+    test.skip(process.platform !== 'linux' || !process.env.CODEAI_E2E_ELECTRON_PATH,
+      'Set CODEAI_E2E_ELECTRON_PATH to the Forge-packaged Linux executable');
+    const profile = path.join(directory, 'electron-profile');
+    const origin = origins[0];
+    const spki = new X509Certificate(certificate).publicKey.export({ type: 'spki', format: 'der' });
+    const pin = createHash('sha256').update(spki).digest('base64');
+    const launch = (trustFixture: boolean) => _electron.launch({
+      executablePath: process.env.CODEAI_E2E_ELECTRON_PATH!,
+      args: ['--ozone-platform=x11', ...(trustFixture ? [`--ignore-certificate-errors-spki-list=${pin}`] : [])],
+      env: { ...process.env, XDG_CONFIG_HOME: profile },
+      chromiumSandbox: false,
+    });
+    let client: ElectronApplication | undefined;
+    try {
+      client = await launch(false);
+      const connect = await client.firstWindow();
+      await connect.getByRole('textbox', { name: 'Server address' }).fill(origin);
+      await connect.getByRole('button', { name: 'Connect', exact: true }).click();
+      await expect(connect.getByRole('alert')).toContainText('certificate could not be verified');
+      await client.close();
+
+      // The first launch checked Electron's default verifier. Only this fixture's key is accepted here.
+      client = await launch(true);
+      const pair = await client.firstWindow();
+      const { code } = await new DeviceAuthStore(directory).issuePairingCode();
+      await expect(pair.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
+      await pair.getByRole('textbox', { name: 'Device name' }).fill('Desktop test');
+      await pair.getByRole('textbox', { name: 'Pairing code' }).fill(code);
+      await pair.getByRole('button', { name: 'Pair device' }).click();
+      await expect(pair.locator('.app-header').getByRole('heading', { name: 'Arena' })).toBeVisible();
+      await client.close();
+
+      client = await launch(true);
+      const reopened = await client.firstWindow();
+      await expect(reopened.locator('.app-header').getByRole('heading', { name: 'Arena' })).toBeVisible();
+    } finally {
+      await client?.close();
+    }
   });
 });

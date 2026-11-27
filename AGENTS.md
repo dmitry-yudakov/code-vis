@@ -1,8 +1,9 @@
 # CodeAI
 
 A local-first Next.js application for working on a trusted repository through a persistent
-local-agent conversation and a Mermaid canvas. The repository root **is** the application: one
-private npm package, one Next.js 16 app, one set of commands. Node 20.9+.
+local-agent conversation and a Mermaid canvas. The repository root is the Next.js 16 server and
+workspace UI. The optional Electron client under `desktop/` has its own npm package and opens that
+same workspace.
 
 Before changing behavior across modules, read the [architecture principles](docs/architecture.md#development-principles).
 Trace the affected path and relevant prior fixes; preserve their behavioral contracts in acceptance
@@ -35,6 +36,11 @@ Updated 2026-11-23. When a story ships, change the line that names it; each stor
 - **Development queue:** [docs/development-queue.md](docs/development-queue.md) — ordered work for
   agent sessions, with stable item IDs, completion criteria, and source stories. Use it when asked
   for the next ready item.
+- **In flight:** [Story 155](stories/STORY-20261126-electron-desktop-client.md) — a Forge desktop
+  client connects to an existing server and puts native window controls in CodeAI’s header.
+  The November 27 follow-up restores the connection form after a stalled load and adds Cancel.
+  Version 0.1.2 matches the Ubuntu launcher icon on Wayland and X11.
+  Native macOS and Windows installation checks remain pending.
 - **Shipped:** [Story 154](stories/STORY-20261123-activity-log.md) — **More → Activity log** shows
   recent activity on the serving machine. It covers MCP grant calls and outcomes, session and
   message acceptance, both automatic archive policies, and main project, run and Git actions.
@@ -710,6 +716,7 @@ paths explicitly when investigating runtime problems; `rg --files` may skip igno
 | `src/server/voice/` | Loopback-only transcription client for voice dictation |
 | `src/server/machines/` | Machine pairing, registry, snapshot collection, and allowlisted gateway |
 | `src/shared/` | Wire schemas, limits, identities, types crossing the browser/server boundary |
+| `desktop/` | Electron launch and connection, native window controls, and Forge installers |
 | `test/`, `e2e/` | Vitest suite and Playwright suite |
 
 `@/*` resolves to `src/*` in both TypeScript and Vitest. Prefer `@/…` for anything outside the
