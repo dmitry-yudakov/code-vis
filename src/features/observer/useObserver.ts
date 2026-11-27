@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { AgentProvider, ArenaMachineSnapshot, ModelSelection } from '@/shared/types';
-import type { ObserverResult } from '@/shared/observer';
+import type { ObserverAnswer, ObserverLivePreview, ObserverResult } from '@/shared/observer';
 import { observerAnswerSchema } from '@/shared/observer';
 import { createUuid } from '@/shared/uuid';
 import { executeObserverAction, observerActionSpeech, observerActionVoiceAllowed, previewObserverAction,
@@ -122,6 +122,47 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
       setError(message); return message;
     } finally { sending.current = false; setBusy(false); }
   };
+  const stage = async ({ proposal, action }: Pick<ObserverAnswer, 'proposal' | 'action'>, signal: AbortSignal) => {
+    const latest = current.current.input;
+    if (current.current.delivery?.attempted) throw new Error('Check delivery or open the previous session before sending another instruction. Briefings remain available.');
+    if (action?.kind === 'build-and-restart') {
+      latest.onBuildRestart();
+      saveDelivery(); saveAction();
+      return;
+    }
+    if (!latest.localMachineId) throw new Error('The home machine is unavailable.');
+    if (proposal) {
+      const preview = await previewObserverDelivery(proposal, latest.machines, latest.localMachineId, latest.options, signal);
+      signal.throwIfAborted();
+      saveDelivery(preview); saveAction();
+      return { delivery: preview };
+    }
+    if (action) {
+      const preview = await previewObserverAction(action, latest.machines, latest.localMachineId, signal);
+      signal.throwIfAborted();
+      saveDelivery(); saveAction(preview);
+      return { action: preview };
+    }
+  };
+  const stageLive = async (preview: ObserverLivePreview, signal: AbortSignal) => {
+    if (operation.current || sending.current || signal.aborted) return;
+    const controller = operation.current = new AbortController();
+    const active = AbortSignal.any([signal, controller.signal]);
+    setBusy(true); setError(undefined);
+    try { return (await stage(preview, active))?.delivery; }
+    catch (error) {
+      if (!active.aborted) feedback(error instanceof Error ? error.message : 'Could not prepare that preview.');
+    } finally {
+      if (operation.current === controller) { operation.current = undefined; setBusy(false); }
+    }
+  };
+  const confirmLive = (delivery: ObserverDelivery, text: string, signal: AbortSignal) => {
+    if (signal.aborted || current.current.delivery !== delivery) return 'Review the current preview on screen.';
+    const command = observerCommand(text);
+    if (command === 'send') return confirm();
+    if (command === 'cancel') return cancel();
+    return 'Use Send follow-up or Cancel message on screen.';
+  };
   const ask = async (text: string, provider: AgentProvider, selection: ModelSelection = {}, offset = 0): Promise<string> => {
     text = text.trim();
     if (!text || text.length > 8000 || operation.current || sending.current) return '';
@@ -147,29 +188,12 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
       if (!observerAnswerSchema.safeParse({ answer: result.answer, mentions: result.mentions, proposal: result.proposal, action: result.action }).success) throw new Error('Observer returned an invalid answer.');
       if (controller.signal.aborted || owner !== generation.current) return '';
       let speech = result.answer;
-      if ((result.proposal || result.action) && current.current.delivery?.attempted) throw new Error('Check delivery or open the previous session before sending another instruction. Briefings remain available.');
-      if (result.proposal) {
-        const latest = current.current.input;
-        if (!latest.localMachineId) throw new Error('The home machine is unavailable.');
-        const preview = await previewObserverDelivery(result.proposal, latest.machines, latest.localMachineId, latest.options);
+      if (result.proposal || result.action) {
+        const preview = await stage(result, controller.signal);
         if (controller.signal.aborted || owner !== generation.current) return '';
-        saveDelivery(preview);
-        saveAction();
-        speech += ` ${preview.title}. ${preview.mode} mode. ${preview.text} Say Send it to confirm, or Cancel.`;
-      }
-      if (result.action) {
-        const latest = current.current.input;
-        if (result.action.kind === 'build-and-restart') {
-          latest.onBuildRestart();
-          saveDelivery(); saveAction();
-          speech = '';
-        } else {
-          if (!latest.localMachineId) throw new Error('The home machine is unavailable.');
-          const preview = await previewObserverAction(result.action, latest.machines, latest.localMachineId);
-          if (controller.signal.aborted || owner !== generation.current) return '';
-          saveDelivery(); saveAction(preview);
-          speech += ` ${observerActionSpeech(preview)}`;
-        }
+        if (preview?.delivery) speech += ` ${preview.delivery.title}. ${preview.delivery.mode} mode. ${preview.delivery.text} Say Send it to confirm, or Cancel.`;
+        if (preview?.action) speech += ` ${observerActionSpeech(preview.action)}`;
+        if (result.action?.kind === 'build-and-restart') speech = '';
       }
       append({ role: 'user', text }); append({ role: 'assistant', text: result.answer, result });
       setNextOffset(result.nextOffset); current.current.nextOffset = result.nextOffset; edit('');
@@ -182,5 +206,6 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
       if (operation.current === controller) { operation.current = undefined; setBusy(false); }
     }
   };
-  return { draft, edit, messages, delivery, editDelivery, actionPreview, confirmAction, busy, error, nextOffset, ask, confirm, cancel, check };
+  return { draft, edit, messages, delivery, editDelivery, actionPreview, confirmAction, busy, error, nextOffset,
+    ask, confirm, cancel, check, stageLive, confirmLive, append };
 }

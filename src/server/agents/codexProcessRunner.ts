@@ -12,7 +12,7 @@ import { AgentRunError } from './agentRunError';
 import { codexContextUsage } from './contextUsage';
 import type { ProcessTransport } from '@/server/execution/processTransport';
 import {
-  buildCodexAppServerArgs, codexDeveloperInstructions, codexIsolationIssue,
+  buildCodexAppServerArgs, codexChatGptEnvironment, codexDeveloperInstructions, codexIsolationIssue,
   codexMcpServerNames, codexThreadConfig, codexThreadPolicyIssue, codexTurnSecurity,
 } from './codexInvocation';
 import { frameGlobalInstructions } from './globalInstructions';
@@ -31,6 +31,7 @@ interface RunnerOptions {
   maxOutputBytes: number;
   killGraceMs?: number;
   debug?: boolean;
+  chatGptOnly?: boolean;
 }
 
 type RpcId = string | number;
@@ -180,6 +181,7 @@ export class CodexProcessRunner implements AgentProcessRunner {
     return new Promise<AgentProcessResult>((resolve, reject) => {
       const child = this.options.transport?.spawn(this.options.binary, args) ?? spawn(this.options.binary, args, {
         cwd: input.checkout.realPath,
+        ...(this.options.chatGptOnly ? { env: codexChatGptEnvironment() } : {}),
         shell: false,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
@@ -1066,6 +1068,12 @@ export class CodexProcessRunner implements AgentProcessRunner {
           });
           if (!live()) return;
           notify('initialized');
+          if (this.options.chatGptOnly) {
+            const account = record(await request('account/read', { refreshToken: false }));
+            if (record(account?.account)?.type !== 'chatgpt') {
+              throw new AgentRunError('unsupported-flags', 'Sign in with ChatGPT on the home machine to use Live voice.', 'not-sent', false);
+            }
+          }
           const [mcp, hooks, skills] = input.policy.level === 'native' ? [undefined, undefined, undefined] : await Promise.all([
             request('mcpServerStatus/list', { cursor: null, limit: 100, detail: 'toolsAndAuthOnly' }),
             request('hooks/list', { cwds: [input.checkout.realPath] }),
@@ -1095,6 +1103,7 @@ export class CodexProcessRunner implements AgentProcessRunner {
           const model = input.model ?? this.options.model;
           const common = {
             cwd: input.checkout.realPath,
+            ...(this.options.chatGptOnly ? { modelProvider: 'openai' } : {}),
             approvalPolicy: security.approvalPolicy,
             ...(security.sandbox ? { sandbox: security.sandbox } : {}),
             ...(security.approvalsReviewer ? { approvalsReviewer: security.approvalsReviewer } : {}),

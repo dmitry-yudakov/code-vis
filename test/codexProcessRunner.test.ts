@@ -35,6 +35,7 @@ interface RunOptions {
   level?: 'guarded' | 'native';
   execution?: 'local' | 'docker';
   debug?: boolean;
+  chatGptOnly?: boolean;
   turnError?: Record<string, unknown>;
 }
 
@@ -58,7 +59,8 @@ describe.sequential('CodexProcessRunner', () => {
     if (options.turnError) process.env.CODEAI_FAKE_CODEX_TURN_ERROR = JSON.stringify(options.turnError);
     const events: AgentProcessEvent[] = [];
     const mode = options.mode || 'ask';
-    const runner = new CodexProcessRunner({ binary, model: options.runnerModel, maxOutputBytes: 100_000, killGraceMs: 50, debug: options.debug,
+    const runner = new CodexProcessRunner({ binary, model: options.runnerModel, maxOutputBytes: 100_000, killGraceMs: 50,
+      debug: options.debug, chatGptOnly: options.chatGptOnly,
       ...(options.execution === 'docker' ? { transport: { spawn: (executable: string, args: string[]) => spawn(executable, args, { stdio: ['pipe', 'pipe', 'pipe'] }) } } : {}),
     });
     const result = await runner.run({
@@ -126,6 +128,14 @@ describe.sequential('CodexProcessRunner', () => {
     expect(turn.input).toHaveLength(1);
     expect(turn.sandboxPolicy).toEqual({ type: 'readOnly', networkAccess: false });
     expect(invocation.args).toContain('shell_tool');
+  });
+
+  it('checks the subscription account before running a Live Observer inference', async () => {
+    const { invocation } = await run({ backgroundTask: 'observer', chatGptOnly: true });
+    expect(invocation.requests.find((request: RecordedRequest) => request.method === 'thread/start').params.modelProvider).toBe('openai');
+    expect(invocation.requests.find((request: RecordedRequest) => request.method === 'account/read')).toBeDefined();
+    process.env.CODEAI_FAKE_CODEX_MODE = 'unauthenticated';
+    await expect(run({ backgroundTask: 'observer', chatGptOnly: true })).rejects.toThrow(/Sign in with ChatGPT/i);
   });
 
   it('projects completed, failed, unknown and completion-first tools with stable provider identities', async () => {

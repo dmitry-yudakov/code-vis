@@ -41,6 +41,12 @@ export function buildCodexAppServerArgs(level: SecurityLevel = 'guarded', backgr
   ];
 }
 
+/** Keep subscription-backed calls on the installed Codex account. */
+export function codexChatGptEnvironment(): NodeJS.ProcessEnv {
+  const { OPENAI_API_KEY: _apiKey, CODEX_API_KEY: _codexKey, ...env } = process.env;
+  return env;
+}
+
 /** A model-free check that the workspace sandbox can start here: `true`, run inside it. */
 export function buildCodexSandboxCheckArgs(): string[] {
   return ['sandbox', '-c', 'sandbox_mode="workspace-write"', '--', 'true'];

@@ -21,6 +21,7 @@ import { useArenaNow } from '@/features/arena/useArenaNow';
 import { observerContext } from './observerModel';
 import { useObserver } from './useObserver';
 import { runObserverVoice } from './observerVoice';
+import { runObserverLiveVoice } from './observerLiveVoice';
 import type { ReplyOptions } from './observerDelivery';
 import { observerActionLabel } from './observerActions';
 
@@ -32,7 +33,8 @@ export function ObserverDialog(props: {
 }) {
   const observer = useObserver({ open: props.open, machines: props.machines, localMachineId: props.localMachineId,
     options: props.options, blockedReason: props.blockedReason, onBuildRestart: () => { props.onBuildRestart(); stopVoice(); } });
-  const [voiceActive, setVoiceActive] = useState(false);
+  const [voiceMode, setVoiceMode] = useState<'local' | 'live'>();
+  const voiceActive = Boolean(voiceMode);
   const [voiceStatus, setVoiceStatus] = useState('');
   const [voiceName, setVoiceName] = useState('');
   const voice = useRef<AbortController | undefined>(undefined);
@@ -40,21 +42,27 @@ export function ObserverDialog(props: {
   const end = useRef<HTMLDivElement>(null);
   const now = useArenaNow();
   const providerId = useId();
+  const liveDisclosureId = useId();
   const context = useMemo(() => observerContext(props.machines, 0, '', now), [props.machines, now]);
   const ready = Boolean(props.providers?.[props.provider]?.available);
   const stopVoice = () => {
     if (voice.current || voiceActive) setVoiceStatus('Voice stopped.');
-    voice.current?.abort(); voice.current = undefined; setVoiceActive(false);
+    voice.current?.abort(); voice.current = undefined; setVoiceMode(undefined);
   };
-  const startVoice = () => {
-    if (voice.current || !ready || observer.busy) return;
+  const startVoice = (mode: 'local' | 'live') => {
+    if (voice.current || observer.busy || (mode === 'local' && !ready)) return;
     const controller = voice.current = new AbortController();
-    setVoiceActive(true); setVoiceName('');
-    void runObserverVoice({ signal: controller.signal, status: setVoiceStatus, voice: setVoiceName,
-      onText: text => latest.current.observer.ask(text, latest.current.props.provider, latest.current.props.selection),
-    }).then(() => { if (!controller.signal.aborted) setVoiceStatus('Voice stopped.'); }, error => {
+    setVoiceMode(mode); setVoiceName('');
+    const connection = mode === 'live' ? runObserverLiveVoice({
+      signal: controller.signal, status: setVoiceStatus,
+      message: (role, text) => latest.current.observer.append({ role, text }),
+      preview: (value, signal) => latest.current.observer.stageLive(value, signal),
+      confirm: (delivery, text, signal) => latest.current.observer.confirmLive(delivery, text, signal),
+    }) : runObserverVoice({ signal: controller.signal, status: setVoiceStatus, voice: setVoiceName,
+      onText: text => latest.current.observer.ask(text, latest.current.props.provider, latest.current.props.selection) });
+    void connection.then(() => { if (!controller.signal.aborted) setVoiceStatus('Voice stopped.'); }, error => {
       if (!controller.signal.aborted) setVoiceStatus(error instanceof Error ? error.message : 'Voice unavailable. Use text or retry Voice.');
-    }).finally(() => { if (voice.current === controller) { voice.current = undefined; setVoiceActive(false); } });
+    }).finally(() => { if (voice.current === controller) { voice.current = undefined; setVoiceMode(undefined); } });
   };
   useEffect(() => {
     stopVoice();
@@ -80,12 +88,18 @@ export function ObserverDialog(props: {
           </MenuItem>)}
         </TextField>
         <Typography variant="caption">{props.selection.model ?? 'Default model'}{props.selection.effort ? ` · ${props.selection.effort}` : ''}</Typography>
-        <Button onClick={voiceActive ? stopVoice : startVoice} disabled={!voiceActive && (!ready || observer.busy)}>{voiceActive ? 'Stop voice' : 'Voice'}</Button>
+        {voiceActive
+          ? <Button onClick={stopVoice}>Stop voice</Button>
+          : <>
+            <Button onClick={() => startVoice('local')} disabled={!ready || observer.busy}>Voice</Button>
+            <Button onClick={() => startVoice('live')} disabled={observer.busy} aria-describedby={liveDisclosureId}>Live voice</Button>
+          </>}
       </Stack>
       <Typography variant="caption" color="text.secondary">
         {context.total} active {context.total === 1 ? 'session' : 'sessions'}{Object.entries(context.counts).map(([state, count]) => ` · ${count} ${state}`).join('')}
       </Typography>
-      <Typography variant="caption" color="text.secondary">Session excerpts are shared with {PROVIDER_LABELS[props.provider]} on the home machine, including attached machines.</Typography>
+      <Typography variant="caption" color="text.secondary">Text and Voice share session excerpts with {PROVIDER_LABELS[props.provider]}.</Typography>
+      <Typography id={liveDisclosureId} variant="caption" color="text.secondary">Live voice uses the home machine’s Codex sign-in and shares audio and requested session details with OpenAI.</Typography>
       {voiceStatus && <Typography role="status" variant="body2">{voiceStatus}{voiceName ? ` · ${voiceName}` : ''}</Typography>}
       <Box sx={{ flex: 1, overflowY: 'auto', minHeight: 80 }} aria-label="Observer conversation" tabIndex={0}>
         {!observer.messages.length && <Typography color="text.secondary" sx={{ mb: 2 }}>Your assistant for managing all sessions. Ask for a briefing, send a message, review an approval, or make a correction.</Typography>}
@@ -115,7 +129,7 @@ export function ObserverDialog(props: {
             value={observer.delivery.text} disabled={observer.busy || voiceActive}
             slotProps={{ htmlInput: { maxLength: 8000 } }} onChange={event => observer.editDelivery(event.target.value)} />}
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-          <Button disabled={observer.busy || voiceActive || !observer.delivery.text.trim()} variant="contained" onClick={() => void observer.confirm()}>{observer.delivery.attempted ? 'Retry send' : 'Send follow-up'}</Button>
+          <Button disabled={observer.busy || voiceMode === 'local' || !observer.delivery.text.trim()} variant="contained" onClick={() => { stopVoice(); void observer.confirm(); }}>{observer.delivery.attempted ? 'Retry send' : 'Send follow-up'}</Button>
           {observer.delivery.attempted
             ? <Button disabled={observer.busy || voiceActive} onClick={() => void observer.check()}>Check delivery</Button>
             : <Button disabled={observer.busy || voiceActive} onClick={() => { observer.cancel(); }}>Cancel message</Button>}

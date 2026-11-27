@@ -4,7 +4,7 @@ import { parseObserverAnswer, type ObserverRequest, type ObserverResult, type Ob
 import type { ArenaSnapshot } from '@/shared/types';
 import { offeredModelSelection } from '@/shared/modelChoices';
 import { getConfig, type AppConfig } from '@/server/config';
-import { cachedLocalProviderHealth, getProviderAdapters } from '@/server/agents/providerRegistry';
+import { cachedLocalProviderHealth, createLocalCodexRunner, getProviderAdapters } from '@/server/agents/providerRegistry';
 import { resolveAgentPolicy } from '@/server/agents/agentPolicy';
 import { workspaceFeeds } from '@/server/workspace/workspaceFeed';
 import { getSessionStore } from '@/server/storage/sessionStore';
@@ -17,7 +17,7 @@ export class ObserverError extends Error {
   constructor(message: string, readonly status = 503) { super(message); }
 }
 
-function snapshot(signal: AbortSignal): Promise<ArenaSnapshot> {
+export function observerSnapshot(signal: AbortSignal): Promise<ArenaSnapshot> {
   return new Promise((resolve, reject) => {
     let stop = () => {};
     let done = false;
@@ -71,7 +71,8 @@ async function sessionText(target: ObserverTarget, arena: ArenaSnapshot, signal:
 }
 
 /** A fresh, tool-free inference. A proposal never invokes a mutation or a target-session turn. */
-export async function askObserver(input: ObserverRequest, requestSignal: AbortSignal, config = getConfig()): Promise<ObserverResult> {
+export async function askObserver(input: ObserverRequest, requestSignal: AbortSignal, config = getConfig(),
+  chatGptOnly = false): Promise<ObserverResult> {
   if (state.__codeaiObserverBusy) throw new ObserverError('Observer is busy. Retry in a moment.', 429);
   state.__codeaiObserverBusy = true;
   const deadline = new AbortController();
@@ -79,11 +80,12 @@ export async function askObserver(input: ObserverRequest, requestSignal: AbortSi
   const timer = setTimeout(() => deadline.abort(new Error('Observer timed out. Retry your question.')), 60_000);
   let directory: string | undefined;
   try {
-    const [arena, providers] = await Promise.all([snapshot(signal), cachedLocalProviderHealth(config)]);
+    const [arena, providers] = await Promise.all([observerSnapshot(signal), cachedLocalProviderHealth(config)]);
     signal.throwIfAborted();
     const health = providers[input.provider];
     if (!health.available) throw new ObserverError(health.message || 'This provider is unavailable. Choose another provider.');
-    const selection = { ...(input.model ? { model: input.model } : {}), ...(input.effort ? { effort: input.effort } : {}) };
+    const effort = input.effort ?? (chatGptOnly && health.efforts?.includes('low') ? 'low' : undefined);
+    const selection = { ...(input.model ? { model: input.model } : {}), ...(effort ? { effort } : {}) };
     if (JSON.stringify(offeredModelSelection(selection, health)) !== JSON.stringify(selection)) throw new ObserverError('Refresh the provider model choices and retry.', 400);
     const context = observerContext(arena.machines, input.offset, `${input.focus ?? input.text} ${input.pending?.sessionId ?? ''}`);
     const observedAt = new Date().toISOString();
@@ -94,12 +96,14 @@ export async function askObserver(input: ObserverRequest, requestSignal: AbortSi
       while (new TextEncoder().encode(JSON.stringify(pending)).length > 2 * 1024) pending.text = clip(pending.text, Math.floor(new TextEncoder().encode(pending.text).length * 0.8));
     }
     directory = await createRunDirectory(config.dataDir);
-    const adapter = getProviderAdapters({ ...config, maxAssistantBytes: 8192 }, 'local')[input.provider];
+    const runnerConfig = { ...config, maxAssistantBytes: 8192 };
+    const runner = chatGptOnly ? createLocalCodexRunner(runnerConfig, true)
+      : getProviderAdapters(runnerConfig, 'local')[input.provider].createRunner();
     const infer = async (detail?: { target: ObserverTarget; text: string }) => {
       if (detail) {
         while (new TextEncoder().encode(JSON.stringify(detail)).length > 16 * 1024) detail.text = clip(detail.text, Math.floor(new TextEncoder().encode(detail.text).length * 0.8));
       }
-      const result = await adapter.createRunner().run({
+      const result = await runner.run({
         runId: randomUUID(), backgroundTask: 'observer',
         checkout: { id: 'observer', name: 'Observer', relativePath: '.', realPath: directory! },
         session: { action: 'start', ...(input.provider === 'claude' ? { id: randomUUID() } : {}) },

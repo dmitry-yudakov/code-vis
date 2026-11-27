@@ -711,8 +711,19 @@ stored data. `next dev` and `next build` now use Turbopack, and `next dev` write
 and its directly attached executors. Ask **“What needs me?”**, ask about a named session, or ask
 it to relay a follow-up. It shows the target, exact message and execution choices before **Send
 follow-up**; in voice mode say **“Send it”** or **“Cancel”**. Session excerpts go to the selected
-home provider using your existing login. It can read recent saved messages but cannot decide
-permissions or perform other session actions.
+home provider using your existing login. Observer can also prepare permission, queued-message
+and run-cancellation previews for you to confirm.
+
+**Live voice** starts an interruptible GPT-Live call on any supported desktop, tablet or phone
+browser. The CodeAI machine serving the page needs a recent Codex CLI signed in with ChatGPT
+through `codex login`. Live voice shares microphone audio and requested session details with
+OpenAI. Open CodeAI over trusted HTTPS on a paired device or use localhost, then allow microphone
+access. Keep Observer in the foreground.
+
+For short follow-ups, an on-device voice reads the exact preview and local Whisper checks your
+spoken confirmation. You can also use **Send follow-up** on screen. Use the displayed confirmation
+controls to review other actions. Only one Live call runs on the serving machine at a time. If a
+call drops or reaches its 30-minute limit, open **Live voice** again to continue.
 
 **Voice** starts foreground conversation: speak, pause, hear the answer, then speak again.
 Input uses the [local Whisper setup](#local-voice-input-in-vr); output uses an available device

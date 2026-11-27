@@ -4,19 +4,19 @@ export interface VoiceCapture { stop(): Promise<ArrayBuffer>; }
 export interface VoiceInput { context: AudioContext; stream: MediaStream }
 
 /** One deliberate gesture can own repeated clips. Existing dictation still owns one clip. */
-export async function openVoiceInput(signal: AbortSignal): Promise<VoiceInput> {
+export async function openVoiceInput(signal: AbortSignal, ownedStream?: MediaStream): Promise<VoiceInput> {
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext || !window.AudioWorkletNode) {
     throw new Error('Microphone capture is unavailable. Use trusted HTTPS and retry.');
   }
   signal.throwIfAborted();
   const context = new AudioContext({ sampleRate: VOICE_SAMPLE_RATE });
-  let stream: MediaStream | undefined;
+  let stream = ownedStream;
   const close = () => { stream?.getTracks().forEach(track => { track.onended = null; track.stop(); }); void context.close().catch(() => undefined); };
   signal.addEventListener('abort', close, { once: true });
   try {
     const resumed = context.resume();
     void resumed.catch(() => undefined);
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true }, video: false });
+    stream ??= await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true }, video: false });
     signal.throwIfAborted(); await resumed;
     await context.audioWorklet.addModule('/voice-capture.js');
     signal.throwIfAborted();

@@ -10,8 +10,9 @@ export interface ObserverActionPreview {
   original?: { id: string; text: string };
 }
 
-async function read<T>(path: string): Promise<T> {
-  const response = await fetch(path, { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
+async function read<T>(path: string, parent?: AbortSignal): Promise<T> {
+  const deadline = AbortSignal.timeout(15_000);
+  const response = await fetch(path, { cache: 'no-store', signal: parent ? AbortSignal.any([parent, deadline]) : deadline });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'The target is unavailable. Refresh and ask again.');
   return data;
@@ -26,11 +27,11 @@ function target(action: SessionAction, machines: ArenaMachineSnapshot[]) {
   return { machine, session };
 }
 
-async function current(action: SessionAction, localMachineId: string) {
+async function current(action: SessionAction, localMachineId: string, signal?: AbortSignal) {
   const api = (path: string) => machineApiPath(path, action.machineId, localMachineId);
   const [runs, saved] = await Promise.all([
-    read<RunDiscovery>(api(`/api/agent/runs?sessionId=${action.sessionId}`)),
-    read<{ session: PublicSession }>(api(`/api/sessions/${action.sessionId}`)),
+    read<RunDiscovery>(api(`/api/agent/runs?sessionId=${action.sessionId}`), signal),
+    read<{ session: PublicSession }>(api(`/api/sessions/${action.sessionId}`), signal),
   ]);
   if (saved.session?.id !== action.sessionId || saved.session.archivedAt) throw new Error('The session changed. Ask again.');
   const run = runs.active.find(r => r.runId === action.runId && r.sessionId === action.sessionId);
@@ -42,9 +43,10 @@ function queuedMessage(session: PublicSession, runId: string) {
 }
 
 /** Canonical permission summaries are displayed in full; model excerpts never authorize an action. */
-export async function previewObserverAction(action: SessionAction, machines: ArenaMachineSnapshot[], localMachineId: string): Promise<ObserverActionPreview> {
+export async function previewObserverAction(action: SessionAction, machines: ArenaMachineSnapshot[], localMachineId: string,
+  signal?: AbortSignal): Promise<ObserverActionPreview> {
   const { machine, session } = target(action, machines);
-  const fresh = await current(action, localMachineId);
+  const fresh = await current(action, localMachineId, signal);
   if (!fresh.run) throw new Error('That turn is no longer active. Ask again.');
   const preview: ObserverActionPreview = { action,
     title: `${machine.machine.label} · ${machine.projects.find(p => p.id === session.projectId)?.name ?? 'No project'} · ${fresh.session.title}` };

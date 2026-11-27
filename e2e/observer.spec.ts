@@ -15,10 +15,11 @@ async function open(page: Page) {
   return dialog;
 }
 
-async function voiceMocks(page: Page, sessionId: string, commands?: string[]) {
-  await page.addInitScript(({ sessionId, commands }) => {
+async function voiceMocks(page: Page, sessionId: string, commands?: string[],
+  live?: { machineId: string; whisper?: boolean; stall?: boolean; correction?: string }) {
+  await page.addInitScript(({ sessionId, commands, live }) => {
     const track = Object.assign(new EventTarget(), { enabled: false, onended: null, stop() {} });
-    const stats = { starts: 0, spoken: [] as string[] };
+    const stats = { starts: 0, spoken: [] as string[], sendingLiveAudio: false, closed: false };
     (window as unknown as { observerVoiceStats: typeof stats }).observerVoiceStats = stats;
     class AudioNode {
       onprocessorerror = null;
@@ -41,26 +42,134 @@ async function voiceMocks(page: Page, sessionId: string, commands?: string[]) {
     class Utterance { voice = undefined; onend?: () => void; onerror = null; constructor(public text: string) {} }
     Object.defineProperty(window, 'AudioContext', { value: AudioInput });
     Object.defineProperty(window, 'AudioWorkletNode', { value: AudioNode });
-    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => { stats.starts++; return { getTracks: () => [track] }; } });
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
+      stats.starts++;
+      return { getTracks: () => [track], getAudioTracks: () => [track], clone: () => ({ getTracks: () => [track] }) };
+    } });
     Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: Utterance });
     Object.defineProperty(window, 'speechSynthesis', { value: {
       getVoices: () => [{ name: 'Test voice', lang: 'en', localService: true }], cancel() {},
       speak(utterance: Utterance) {
-        if (track.enabled) throw new Error('Playback reached an enabled microphone');
+        if (track.enabled || stats.sendingLiveAudio) throw new Error('Playback reached an enabled microphone');
         stats.spoken.push(utterance.text); setTimeout(() => utterance.onend?.(), 10);
       },
     } });
     const utterances = commands ?? ['What needs me?', `Tell session ${sessionId} to continue`, 'Send it', 'Stop listening'];
+    if (live) {
+      class Peer {
+        channel = { onopen: () => {} };
+        addTrack() {
+          stats.sendingLiveAudio = true;
+          return { replaceTrack: async (track: unknown) => { stats.sendingLiveAudio = Boolean(track); } };
+        }
+        createDataChannel() { return this.channel; }
+        async createOffer() { return { type: 'offer', sdp: 'v=0\r\n' }; }
+        async setLocalDescription() {}
+        async setRemoteDescription() { if (!live?.stall) this.channel.onopen(); }
+        close() { stats.sendingLiveAudio = false; stats.closed = true; }
+      }
+      Object.defineProperty(window, 'RTCPeerConnection', { value: Peer });
+    }
     const original = window.fetch.bind(window);
     window.fetch = async (url, init) => {
+      if (url === '/api/observer/live' && live) {
+        const encoder = new TextEncoder();
+        return new Response(new ReadableStream({
+          start(controller) {
+            const send = (event: object) => controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'));
+            send({ type: 'ready', sdp: 'v=0\r\n' });
+            if (!live.stall) send({ type: 'preview', preview: { proposal: { machineId: live.machineId, sessionId, text: 'Continue from the saved checkpoint.' } } });
+            const correction = setTimeout(() => {
+              if (live.correction) send({ type: 'preview', preview: { proposal: { machineId: live.machineId, sessionId, text: live.correction } } });
+            }, 100);
+            const utterance = setTimeout(() => send({ type: 'message', role: 'user', text: 'Send it' }), 200);
+            const heartbeat = setInterval(() => send({ type: 'heartbeat' }), 5000);
+            init?.signal?.addEventListener('abort', () => {
+              clearTimeout(correction); clearTimeout(utterance); clearInterval(heartbeat); controller.close();
+            }, { once: true });
+          },
+        }));
+      }
       if (url === '/api/voice') {
-        if (init?.method === 'POST' && track.enabled) throw new Error('Transcription reached an enabled microphone');
-        return Response.json(init?.method === 'POST' ? { text: utterances.shift() ?? 'Stop listening' } : { configured: true, language: 'en' });
+        if (init?.method === 'POST' && (track.enabled || stats.sendingLiveAudio)) throw new Error('Transcription reached an enabled microphone');
+        return Response.json(init?.method === 'POST' ? { text: utterances.shift() ?? 'Stop listening' } : { configured: live?.whisper ?? true, language: 'en' });
       }
       return original(url, init);
     };
-  }, { sessionId, commands });
+  }, { sessionId, commands, live });
 }
+
+for (const phone of [false, true]) {
+  test(`observer Live voice confirms locally and cleans up on ${phone ? 'phone' : 'desktop'}`, async ({ page, request }, testInfo) => {
+    const session = await fixture(request);
+    const arena = await (await request.get('/api/arena')).json() as ArenaSnapshot;
+    const machine = arena.machines.find(entry => entry.machine.kind === 'local')!;
+    await page.setViewportSize({ width: phone ? 390 : 1280, height: phone ? 844 : 900 });
+    await voiceMocks(page, session.id, ['Send it'], { machineId: machine.machine.id });
+    await page.goto(`/?session=${session.id}`);
+    const dialog = await open(page);
+    await dialog.getByRole('button', { name: 'Live voice', exact: true }).click();
+    await expect(dialog.getByLabel('Observer conversation')).toContainText('Sent.');
+    const saved = (await (await request.get(`/api/sessions/${session.id}`)).json()).session as PublicSession;
+    expect(saved.messages.filter(message => message.role === 'user' && message.text === 'Continue from the saved checkpoint.')).toHaveLength(1);
+    const spoken = await page.evaluate(() => (window as any).observerVoiceStats.spoken as string[]);
+    expect(spoken[0]).toContain('Continue from the saved checkpoint.');
+    await dialog.screenshot({ path: testInfo.outputPath('observer-live.png') });
+    await dialog.getByRole('button', { name: 'Stop voice', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).observerVoiceStats.closed)).toBe(true);
+    await expect(dialog.getByRole('button', { name: 'Live voice', exact: true })).toBeVisible();
+  });
+}
+
+test('observer Live transcript cannot confirm a follow-up when local Whisper is unavailable', async ({ page, request }) => {
+  const session = await fixture(request);
+  const arena = await (await request.get('/api/arena')).json() as ArenaSnapshot;
+  const machine = arena.machines.find(entry => entry.machine.kind === 'local')!;
+  await voiceMocks(page, session.id, [], { machineId: machine.machine.id, whisper: false });
+  await page.goto(`/?session=${session.id}`);
+  const dialog = await open(page);
+  await dialog.getByRole('button', { name: 'Live voice', exact: true }).click();
+  await expect(dialog.getByText('Review the message on screen.')).toBeVisible();
+  await expect(dialog.getByLabel('Observer conversation')).toContainText('Send it');
+  const before = (await (await request.get(`/api/sessions/${session.id}`)).json()).session as PublicSession;
+  expect(before.messages).toHaveLength(0);
+  await dialog.getByRole('button', { name: 'Send follow-up', exact: true }).click();
+  await expect(dialog.getByLabel('Observer conversation')).toContainText('Sent.');
+});
+
+test('observer Live times out a stalled media connection despite server heartbeats', async ({ page, request }) => {
+  const session = await fixture(request);
+  const arena = await (await request.get('/api/arena')).json() as ArenaSnapshot;
+  const machine = arena.machines.find(entry => entry.machine.kind === 'local')!;
+  await voiceMocks(page, session.id, [], { machineId: machine.machine.id, stall: true });
+  await page.goto(`/?session=${session.id}`);
+  const dialog = await open(page);
+  await page.clock.install();
+  await dialog.getByRole('button', { name: 'Live voice', exact: true }).click();
+  await expect(dialog.getByText('Connecting to Codex Live…')).toBeVisible();
+  await page.clock.runFor(27_000);
+  await expect(dialog.getByText('Could not establish Live audio. Check the network and retry.')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).observerVoiceStats.closed)).toBe(true);
+});
+
+test('observer Live reads back only the newer preview when the user corrects a slow request', async ({ page, request }) => {
+  const session = await fixture(request);
+  const arena = await (await request.get('/api/arena')).json() as ArenaSnapshot;
+  const machine = arena.machines.find(entry => entry.machine.kind === 'local')!;
+  const correction = 'Run the focused tests first.';
+  await voiceMocks(page, session.id, ['Send it'], { machineId: machine.machine.id, correction });
+  await page.goto(`/?session=${session.id}`);
+  const dialog = await open(page);
+  let reads = 0;
+  await page.route(`**/api/sessions/${session.id}`, async route => {
+    if (route.request().method() === 'GET' && reads++ === 0) await new Promise(resolve => setTimeout(resolve, 400));
+    await route.continue().catch(() => undefined);
+  });
+  await dialog.getByRole('button', { name: 'Live voice', exact: true }).click();
+  await expect(dialog.getByLabel('Observer conversation')).toContainText('Sent.');
+  const saved = (await (await request.get(`/api/sessions/${session.id}`)).json()).session as PublicSession;
+  expect(saved.messages.filter(message => message.role === 'user').map(message => message.text)).toEqual([correction]);
+});
 
 for (const theme of ['light', 'dark']) for (const phone of [false, true]) {
   test(`observer briefing and canonical follow-up keep ordinary drafts: ${theme} ${phone ? 'phone' : 'desktop'}`, async ({ page, request }, testInfo) => {

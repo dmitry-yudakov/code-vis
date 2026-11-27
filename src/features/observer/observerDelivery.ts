@@ -27,14 +27,15 @@ function available(target: ObserverProposal, machines: ArenaMachineSnapshot[], o
   return { machine, summary, choices };
 }
 
-async function load(target: ObserverProposal, localMachineId: string): Promise<PublicSession> {
-  const response = await fetch(machineApiPath(`/api/sessions/${target.sessionId}`, target.machineId, localMachineId), { cache: 'no-store' });
+async function load(target: ObserverProposal, localMachineId: string, signal?: AbortSignal): Promise<PublicSession> {
+  const response = await fetch(machineApiPath(`/api/sessions/${target.sessionId}`, target.machineId, localMachineId), { cache: 'no-store', signal });
   const data = await response.json();
   if (!response.ok || data.session?.id !== target.sessionId || data.session.archivedAt) throw new Error('This session is unavailable. Refresh the overview.');
   return data.session;
 }
 
-export async function previewObserverDelivery(target: ObserverProposal, machines: ArenaMachineSnapshot[], localMachineId: string, options: ReplyOptions): Promise<ObserverDelivery> {
+export async function previewObserverDelivery(target: ObserverProposal, machines: ArenaMachineSnapshot[], localMachineId: string,
+  options: ReplyOptions, signal?: AbortSignal): Promise<ObserverDelivery> {
   const machine = machines.find(m => m.machine.id === target.machineId);
   const summary = machine?.sessions.find(s => s.id === target.sessionId);
   if (!machine || !summary || !summary.primaryAgentId) throw new Error('The target is unavailable. Ask again after refreshing.');
@@ -45,7 +46,7 @@ export async function previewObserverDelivery(target: ObserverProposal, machines
   // Keep the proposed wording even when the target cannot currently accept it.
   if (machine.machine.state !== 'online' || machine.snapshotFresh === false || choices.unavailableReason
     || machine.runs.active.some(r => r.sessionId === summary.id)) return initial;
-  const session = await load(target, localMachineId);
+  const session = await load(target, localMachineId, signal);
   if (session.projectId !== summary.projectId || !summary.primaryAgentId || session.primaryAgentId !== summary.primaryAgentId) throw new Error('This session changed. Ask again before sending.');
   return { ...initial, revision: session.revision };
 }

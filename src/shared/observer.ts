@@ -31,6 +31,18 @@ export type ObserverTarget = z.infer<typeof observerTargetSchema>;
 export type ObserverProposal = z.infer<typeof observerProposalSchema>;
 export type ObserverAction = z.infer<typeof observerActionSchema>;
 export type ObserverAnswer = z.infer<typeof observerAnswerSchema>;
+export const observerLivePreviewSchema = z.union([
+  z.object({ proposal: observerProposalSchema }).strict(),
+  z.object({ action: observerActionSchema }).strict(),
+]);
+export type ObserverLivePreview = z.infer<typeof observerLivePreviewSchema>;
+export type ObserverLiveEvent =
+  | { type: 'ready'; sdp: string }
+  | { type: 'preview'; preview: ObserverLivePreview }
+  | { type: 'message'; role: 'user' | 'assistant'; text: string }
+  | { type: 'error'; error: string }
+  | { type: 'closed' }
+  | { type: 'heartbeat' };
 export type ObserverRequest = z.infer<typeof observerRequestSchema>;
 export interface ObserverResult extends Omit<ObserverAnswer, 'inspect'> {
   observedAt: string;

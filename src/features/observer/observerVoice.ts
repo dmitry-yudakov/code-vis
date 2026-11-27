@@ -1,5 +1,6 @@
 import { openVoiceInput, startVoiceCapture, type VoiceCapture, type VoiceInput } from '@/features/conversation/voiceCapture';
 import { observerCommand } from './observerModel';
+import type { ObserverDelivery } from './observerDelivery';
 
 async function listen(input: VoiceInput, signal: AbortSignal): Promise<ArrayBuffer> {
   return new Promise((resolve, reject) => {
@@ -57,6 +58,58 @@ async function voices(signal: AbortSignal): Promise<SpeechSynthesisVoice[]> {
   });
 }
 
+async function transcribe(wav: ArrayBuffer, signal: AbortSignal): Promise<string> {
+  const response = await fetch('/api/voice', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(100_000)]) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Transcription failed. Retry voice.');
+  if (typeof data.text !== 'string' || data.text.length > 8000) throw new Error('Invalid transcription. Retry voice.');
+  return data.text.trim();
+}
+
+export async function readBackLiveDelivery(input: {
+  signal: AbortSignal; stream: MediaStream; delivery: ObserverDelivery;
+  confirm(text: string): string | Promise<string>; status(text: string): void;
+}) {
+  const { signal, delivery } = input;
+  const speech = `${delivery.title}. ${delivery.mode} mode. ${delivery.text} Say Send it to confirm, or Cancel.`;
+  if (speech.length > 1200 || !window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+    input.status('Review the message on screen.');
+    return;
+  }
+  const configuration = await fetch('/api/voice', { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) })
+    .then(response => response.ok ? response.json() : null);
+  const voice = configuration?.configured && (await voices(signal))
+    .find(choice => choice.localService && choice.lang.startsWith(configuration.language || 'en'));
+  if (!voice) { input.status('Review the message on screen.'); return; }
+  const capture = new AbortController();
+  const active = AbortSignal.any([signal, capture.signal]);
+  const stream = input.stream.clone();
+  let setupDeadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<never>((_, reject) => {
+      setupDeadline = setTimeout(() => {
+        capture.abort();
+        reject(new Error('The confirmation microphone did not start.'));
+      }, 5000);
+    });
+    const microphone = await Promise.race([openVoiceInput(active, stream), deadline]);
+    clearTimeout(setupDeadline);
+    input.status('Reading the follow-up…');
+    await speak(speech, voice, active);
+    input.status('Say Send it or Cancel.');
+    const transcript = await transcribe(await listen(microphone, active), active);
+    active.throwIfAborted();
+    const result = await input.confirm(transcript);
+    if (result && !active.aborted) await speak(result, voice, active);
+    if (!active.aborted) input.status('Live · Listening…');
+  } finally {
+    clearTimeout(setupDeadline);
+    capture.abort();
+    stream.getTracks().forEach(track => track.stop());
+  }
+}
+
 /** Half-duplex: only the listening phase enables microphone tracks; playback never feeds input. */
 export async function runObserverVoice(input: {
   signal: AbortSignal;
@@ -89,12 +142,7 @@ export async function runObserverVoice(input: {
       input.status('Listening…');
       const wav = await listen(microphone, active);
       active.throwIfAborted(); input.status('Transcribing…');
-      const response = await fetch('/api/voice', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav,
-        signal: AbortSignal.any([active, AbortSignal.timeout(100_000)]) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Transcription failed. Retry voice.');
-      if (typeof data.text !== 'string' || data.text.length > 8000) throw new Error('Invalid transcription. Retry voice.');
-      const text = data.text.trim();
+      const text = await transcribe(wav, active);
       active.throwIfAborted();
       if (!text) continue;
       if (observerCommand(text) === 'stop') break;

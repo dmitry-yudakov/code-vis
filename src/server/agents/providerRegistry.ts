@@ -55,13 +55,18 @@ class CodexProviderAdapter implements AgentProviderAdapter {
   }
 
   createRunner(): AgentProcessRunner {
-    return new CodexProcessRunner({
-      binary: this.config.codexBin,
-      model: this.config.codexModel,
-      maxOutputBytes: this.config.maxAssistantBytes,
-      debug: this.config.debugAgent,
-    });
+    return createLocalCodexRunner(this.config);
   }
+}
+
+export function createLocalCodexRunner(config: AppConfig, chatGptOnly = false): AgentProcessRunner {
+  return new CodexProcessRunner({
+    binary: config.codexBin,
+    model: config.codexModel,
+    maxOutputBytes: config.maxAssistantBytes,
+    debug: config.debugAgent,
+    chatGptOnly,
+  });
 }
 
 export type ProviderRegistry = Record<AgentProvider, AgentProviderAdapter>;
