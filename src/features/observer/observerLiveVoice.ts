@@ -1,10 +1,11 @@
 import { readNdjson } from '@/features/conversation/ndjson';
 import { observerLivePreviewSchema, type ObserverLiveEvent, type ObserverLivePreview } from '@/shared/observer';
 import { observerDeliveryNeedsScreen, type ObserverDelivery } from './observerDelivery';
-import { readBackLiveDelivery, REVIEW_MESSAGE_ON_SCREEN } from './observerVoice';
+import { readBackLiveDelivery, REVIEW_MESSAGE_ON_SCREEN, type ObserverVoiceMute } from './observerVoice';
 
 export async function runObserverLiveVoice(input: {
   signal: AbortSignal;
+  mute: ObserverVoiceMute;
   status(text: string): void;
   message(role: 'user' | 'assistant', text: string): void;
   preview(value: ObserverLivePreview, signal: AbortSignal): Promise<ObserverDelivery | undefined>;
@@ -55,6 +56,9 @@ export async function runObserverLiveVoice(input: {
     const track = stream.getAudioTracks()[0];
     if (!track) throw new Error('No microphone is available.');
     track.onended = () => fail('The microphone disconnected. Reconnect it and retry Live voice.');
+    const updateMicrophone = () => { track.enabled = !input.mute.muted; };
+    input.mute.addEventListener('change', updateMicrophone, { signal });
+    updateMicrophone();
     const sender = peer.addTrack(track, stream);
     const channel = peer.createDataChannel('oai-events');
     channel.onopen = () => {
@@ -81,21 +85,22 @@ export async function runObserverLiveVoice(input: {
     let waitingPreview: ObserverLivePreview | undefined;
     const microphone = stream;
     const prepare = async (preview: ObserverLivePreview, previewSignal: AbortSignal) => {
+      const readBackSignal = AbortSignal.any([previewSignal, input.mute.captureSignal]);
       try {
         const delivery = await input.preview(preview, previewSignal);
         if (previewSignal.aborted) return;
         if (!delivery) { input.status('Review the preview on screen.'); return; }
-        if (observerDeliveryNeedsScreen(delivery)) {
+        if (readBackSignal.aborted || observerDeliveryNeedsScreen(delivery)) {
           input.status(REVIEW_MESSAGE_ON_SCREEN);
           return;
         }
         audio.muted = true;
         await sender.replaceTrack(null);
-        previewSignal.throwIfAborted();
-        await readBackLiveDelivery({ stream: microphone, delivery, signal: previewSignal, status: input.status,
-          confirm: text => input.confirm(delivery, text, previewSignal) });
+        readBackSignal.throwIfAborted();
+        await readBackLiveDelivery({ stream: microphone, delivery, signal: readBackSignal, status: input.status,
+          confirm: text => input.confirm(delivery, text, readBackSignal) });
       } catch {
-        if (!previewSignal.aborted) input.status('Review the follow-up on screen.');
+        if (!previewSignal.aborted) input.status(REVIEW_MESSAGE_ON_SCREEN);
       } finally {
         if (!signal.aborted && audio.muted) {
           try { await sender.replaceTrack(track); audio.muted = false; }

@@ -732,8 +732,11 @@ limit, open **Live voice** again to continue.
 **Voice** starts foreground conversation: speak, pause, hear the answer, then speak again.
 Input uses the [local Whisper setup](#local-voice-input-in-vr); output uses an available device
 speech voice, whose name/service appears while active. Remote use requires trusted HTTPS and
-microphone permission. **Stop voice**, closing the Observer, navigation or hiding the page releases
-audio. Background/locked-phone audio is outside this version; real-phone acceptance remains pending.
+microphone permission. In either voice mode, **Mute microphone** pauses input while replies can
+still play. Select **Unmute microphone** to resume. If you mute during a Live voice confirmation,
+you can review and send the follow-up on screen. **Stop voice**, closing Observer, navigation or
+hiding the page releases audio. Background/locked-phone audio is outside this version; real-phone
+acceptance remains pending.
 The latest 100 Observer messages stay in this tab's memory. Its current draft and exact pending
 delivery survive reload. **Check delivery** and **Retry send** retain an uncertain message's UUID;
 briefings remain usable while its delivery is unresolved.

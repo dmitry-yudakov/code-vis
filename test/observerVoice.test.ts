@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { runObserverVoice } from '@/features/observer/observerVoice';
+import { ObserverVoiceMute, runObserverVoice } from '@/features/observer/observerVoice';
 import { observerCommand } from '@/features/observer/observerModel';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -57,7 +57,7 @@ describe('Observer conversational voice', () => {
   it('runs three complete automatic turns after one microphone gesture and excludes playback from capture', async () => {
     const f = fixture();
     const onText = vi.fn(async text => { expect(f.track.enabled).toBe(false); return `Reply to ${text}`; });
-    await runObserverVoice({ signal: new AbortController().signal, onText, status: vi.fn(), voice: vi.fn() });
+    await runObserverVoice({ signal: new AbortController().signal, mute: new ObserverVoiceMute(), onText, status: vi.fn(), voice: vi.fn() });
     expect(onText).toHaveBeenCalledTimes(3);
     expect(f.spoken).toHaveLength(3);
     expect(f.getUserMedia).toHaveBeenCalledOnce();
@@ -69,7 +69,8 @@ describe('Observer conversational voice', () => {
 
   it('never transcribes initial silence and releases capture with a visible resumption error', async () => {
     const f = fixture(); f.setSilence();
-    await expect(runObserverVoice({ signal: new AbortController().signal, onText: vi.fn(), status: vi.fn(), voice: vi.fn() })).rejects.toThrow('silence');
+    await expect(runObserverVoice({ signal: new AbortController().signal, mute: new ObserverVoiceMute(),
+      onText: vi.fn(), status: vi.fn(), voice: vi.fn() })).rejects.toThrow('silence');
     expect(f.fetcher).toHaveBeenCalledOnce();
     expect(f.track.stop).toHaveBeenCalledOnce();
   });
@@ -79,7 +80,7 @@ describe('Observer conversational voice', () => {
     const controller = new AbortController();
     let finish!: (answer: string) => void;
     const onText = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
-    const running = runObserverVoice({ signal: controller.signal, onText, status: vi.fn(), voice: vi.fn() });
+    const running = runObserverVoice({ signal: controller.signal, mute: new ObserverVoiceMute(), onText, status: vi.fn(), voice: vi.fn() });
     await vi.waitFor(() => expect(onText).toHaveBeenCalledOnce());
     controller.abort();
     expect(f.track.stop).toHaveBeenCalledOnce();
@@ -97,7 +98,7 @@ describe('Observer conversational voice', () => {
   it('detects microphone loss between clips while inference is pending', async () => {
     const f = fixture(['What needs me?']);
     const onText = vi.fn(() => new Promise<string>(() => {}));
-    const running = runObserverVoice({ signal: new AbortController().signal, onText, status: vi.fn(), voice: vi.fn() });
+    const running = runObserverVoice({ signal: new AbortController().signal, mute: new ObserverVoiceMute(), onText, status: vi.fn(), voice: vi.fn() });
     const rejected = expect(running).rejects.toThrow('Microphone disconnected');
     await vi.waitFor(() => expect(onText).toHaveBeenCalledOnce());
     f.track.dispatchEvent(new Event('ended'));

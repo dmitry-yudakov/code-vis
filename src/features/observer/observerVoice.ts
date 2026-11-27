@@ -4,6 +4,35 @@ import type { ObserverDelivery } from './observerDelivery';
 
 export const REVIEW_MESSAGE_ON_SCREEN = 'Review the message on screen.';
 
+export class ObserverVoiceMute extends EventTarget {
+  private capture = new AbortController();
+
+  get captureSignal() { return this.capture.signal; }
+  get muted() { return this.captureSignal.aborted; }
+
+  toggle() {
+    if (this.muted) this.capture = new AbortController();
+    else this.capture.abort();
+    this.dispatchEvent(new Event('change'));
+    return this.muted;
+  }
+
+  async waitUntilUnmuted(signal: AbortSignal) {
+    while (this.muted && !signal.aborted) {
+      await new Promise<void>(resolve => {
+        const wake = () => {
+          this.removeEventListener('change', wake);
+          signal.removeEventListener('abort', wake);
+          resolve();
+        };
+        this.addEventListener('change', wake);
+        signal.addEventListener('abort', wake);
+      });
+    }
+    signal.throwIfAborted();
+  }
+}
+
 async function listen(input: VoiceInput, signal: AbortSignal): Promise<ArrayBuffer> {
   return new Promise((resolve, reject) => {
     let capture: VoiceCapture | undefined;
@@ -115,6 +144,7 @@ export async function readBackLiveDelivery(input: {
 /** Half-duplex: only the listening phase enables microphone tracks; playback never feeds input. */
 export async function runObserverVoice(input: {
   signal: AbortSignal;
+  mute: ObserverVoiceMute;
   /** Null leaves a prepared follow-up for screen review and ends capture. */
   onText(text: string): Promise<string | null>;
   status(text: string): void;
@@ -142,9 +172,19 @@ export async function runObserverVoice(input: {
     if (!voice) throw new Error('No speech voice is available on this device. Use text.');
     input.voice(`${voice.name} · ${voice.localService ? 'on device' : 'device speech service'}`);
     while (!active.aborted) {
-      input.status('Listening…');
-      const wav = await listen(microphone, active);
-      active.throwIfAborted(); input.status('Transcribing…');
+      if (input.mute.muted) await input.mute.waitUntilUnmuted(active);
+      const captureSignal = AbortSignal.any([active, input.mute.captureSignal]);
+      let wav: ArrayBuffer;
+      try {
+        input.status('Listening…');
+        wav = await listen(microphone, captureSignal);
+        captureSignal.throwIfAborted();
+      } catch (error) {
+        active.throwIfAborted();
+        if (captureSignal.aborted) continue;
+        throw error;
+      }
+      input.status('Transcribing…');
       const text = await transcribe(wav, active);
       active.throwIfAborted();
       if (!text) continue;

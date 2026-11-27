@@ -18,10 +18,14 @@ async function open(page: Page) {
 
 async function voiceMocks(page: Page, sessionId: string, commands?: string[],
   live?: { machineId: string; whisper?: boolean; stall?: boolean; correction?: string; newSession?: ObserverNewSessionAction;
-    proposalText?: string; screenOnly?: true }) {
-  await page.addInitScript(({ sessionId, commands, live }) => {
-    const track = Object.assign(new EventTarget(), { enabled: false, onended: null, stop() {} });
-    const stats = { starts: 0, spoken: [] as string[], transcriptions: 0, sendingLiveAudio: false, closed: false };
+    proposalText?: string; screenOnly?: true }, manualCapture = false) {
+  await page.addInitScript(({ sessionId, commands, live, manualCapture }) => {
+    const makeTrack = (enabled: boolean) => Object.assign(new EventTarget(), { enabled, onended: null, stop() { this.enabled = false; } });
+    const track = makeTrack(true);
+    let confirmationTrack: typeof track | undefined;
+    const stats = { starts: 0, spoken: [] as string[], transcriptions: 0, sendingLiveAudio: false, closed: false,
+      get microphoneEnabled() { return track.enabled; },
+      get confirmationEnabled() { return confirmationTrack?.enabled ?? false; } };
     (window as unknown as { observerVoiceStats: typeof stats }).observerVoiceStats = stats;
     class AudioNode {
       onprocessorerror = null;
@@ -29,12 +33,16 @@ async function voiceMocks(page: Page, sessionId: string, commands?: string[],
         postMessage: () => queueMicrotask(() => this.port.onmessage?.({ data: 'stopped' })) };
       connect() { return this; }
       disconnect() {}
-      play() { setTimeout(() => {
-        for (let i = 0; i < 18; i++) {
-          const data = new Float32Array(2048); if (i < 3) data.fill(0.15);
-          this.port.onmessage?.({ data });
-        }
-      }, 10); }
+      play() {
+        const emit = (chunks = 18) => {
+          for (let i = 0; i < chunks; i++) {
+            const data = new Float32Array(2048); if (i < 3) data.fill(0.15);
+            this.port.onmessage?.({ data });
+          }
+        };
+        if (manualCapture) Object.assign(window, { emitObserverAudio: emit });
+        else setTimeout(emit, 10);
+      }
     }
     class AudioInput {
       sampleRate = 16000; state = 'running'; destination = {}; onstatechange = null;
@@ -46,13 +54,16 @@ async function voiceMocks(page: Page, sessionId: string, commands?: string[],
     Object.defineProperty(window, 'AudioWorkletNode', { value: AudioNode });
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
       stats.starts++;
-      return { getTracks: () => [track], getAudioTracks: () => [track], clone: () => ({ getTracks: () => [track] }) };
+      return { getTracks: () => [track], getAudioTracks: () => [track], clone: () => {
+        const clone = confirmationTrack = makeTrack(track.enabled);
+        return { getTracks: () => [clone] };
+      } };
     } });
     Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: Utterance });
     Object.defineProperty(window, 'speechSynthesis', { value: {
       getVoices: () => [{ name: 'Test voice', lang: 'en', localService: true }], cancel() {},
       speak(utterance: Utterance) {
-        if (track.enabled || stats.sendingLiveAudio) throw new Error('Playback reached an enabled microphone');
+        if ((live ? stats.confirmationEnabled : track.enabled) || stats.sendingLiveAudio) throw new Error('Playback reached an enabled microphone');
         stats.spoken.push(utterance.text); setTimeout(() => utterance.onend?.(), 10);
       },
     } });
@@ -96,7 +107,7 @@ async function voiceMocks(page: Page, sessionId: string, commands?: string[],
       }
       if (url === '/api/voice') {
         if (init?.method === 'POST') {
-          if (track.enabled || stats.sendingLiveAudio) throw new Error('Transcription reached an enabled microphone');
+          if ((live ? stats.confirmationEnabled : track.enabled) || stats.sendingLiveAudio) throw new Error('Transcription reached an enabled microphone');
           stats.transcriptions++;
           return Response.json({ text: utterances.shift() ?? 'Stop listening' });
         }
@@ -104,7 +115,7 @@ async function voiceMocks(page: Page, sessionId: string, commands?: string[],
       }
       return original(url, init);
     };
-  }, { sessionId, commands, live });
+  }, { sessionId, commands, live, manualCapture });
 }
 
 async function launchProject(request: APIRequestContext): Promise<DurableProject> {
@@ -217,6 +228,34 @@ test('observer Live transcript cannot confirm a follow-up when local Whisper is 
   expect(before.messages).toHaveLength(0);
   await dialog.getByRole('button', { name: 'Send follow-up', exact: true }).click();
   await expect(dialog.getByLabel('Observer conversation')).toContainText('Sent.');
+});
+
+test('Observer Live mute stops both microphones during a spoken confirmation and keeps the call', async ({ page, request }, testInfo) => {
+  const session = await fixture(request);
+  const { machines } = await (await request.get('/api/arena')).json() as ArenaSnapshot;
+  const machineId = machines.find(entry => entry.machine.kind === 'local')!.machine.id;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('code-ai:theme', 'dark'));
+  await voiceMocks(page, session.id, ['Send it'], { machineId }, true);
+  const stats = () => page.evaluate(() => (window as any).observerVoiceStats);
+  await page.goto(`/?session=${session.id}`);
+  const dialog = await open(page);
+  await dialog.getByRole('button', { name: 'Live voice', exact: true }).click();
+  await expect.poll(stats).toMatchObject({ confirmationEnabled: true, sendingLiveAudio: false });
+  await page.evaluate(() => (window as any).emitObserverAudio(3));
+  await dialog.getByRole('button', { name: 'Mute microphone', exact: true }).click();
+  await expect(dialog.getByRole('status')).toContainText('Microphone muted');
+  await expect.poll(stats).toMatchObject({ microphoneEnabled: false, confirmationEnabled: false, sendingLiveAudio: true,
+    transcriptions: 0, closed: false });
+  await dialog.screenshot({ path: testInfo.outputPath('observer-live-muted.png'), animations: 'disabled' });
+  await dialog.getByRole('button', { name: 'Unmute microphone', exact: true }).click();
+  await expect.poll(stats).toMatchObject({ starts: 1, microphoneEnabled: true, confirmationEnabled: false,
+    sendingLiveAudio: true, transcriptions: 0, closed: false });
+  await expect(dialog.getByRole('status')).toContainText('Review the message on screen.');
+  await dialog.getByRole('button', { name: 'Send follow-up', exact: true }).click();
+  await expect(dialog.getByLabel('Observer conversation')).toContainText('Sent.');
+  const saved = (await (await request.get(`/api/sessions/${session.id}`)).json()).session as PublicSession;
+  expect(saved.messages.filter(message => message.role === 'user').map(message => message.text)).toEqual(['Continue from the saved checkpoint.']);
 });
 
 for (const { mode, text, screenOnly } of [
@@ -563,6 +602,36 @@ test('one Voice gesture supports briefing, preview, confirmation and another lis
   expect(stats.starts).toBe(1); expect(stats.spoken).toHaveLength(3);
   const saved = (await (await request.get(`/api/sessions/${session.id}`)).json()).session as PublicSession;
   expect(saved.messages.filter(m => m.role === 'user' && m.text === 'Use the existing library and continue.')).toHaveLength(1);
+});
+
+test('Observer Voice mute drops the current clip and resumes with the same microphone', async ({ page, request }, testInfo) => {
+  const session = await fixture(request);
+  await voiceMocks(page, session.id, ['What needs me?'], undefined, true);
+  const stats = () => page.evaluate(() => (window as any).observerVoiceStats);
+  await page.goto('/arena');
+  const dialog = await open(page);
+  const start = dialog.getByRole('button', { name: 'Voice', exact: true });
+  const mute = dialog.getByRole('button', { name: 'Mute microphone', exact: true });
+  const unmute = dialog.getByRole('button', { name: 'Unmute microphone', exact: true });
+  const stop = dialog.getByRole('button', { name: 'Stop voice', exact: true });
+  await start.click();
+  await expect.poll(stats).toMatchObject({ microphoneEnabled: true });
+  await page.evaluate(() => (window as any).emitObserverAudio(3));
+  await mute.click();
+  await expect(dialog.getByRole('status')).toContainText('Microphone muted');
+  await page.evaluate(() => (window as any).emitObserverAudio());
+  await expect.poll(stats).toMatchObject({ microphoneEnabled: false, transcriptions: 0 });
+  await dialog.screenshot({ path: testInfo.outputPath('observer-voice-muted.png'), animations: 'disabled' });
+  await unmute.click();
+  await expect.poll(stats).toMatchObject({ starts: 1, microphoneEnabled: true, transcriptions: 0 });
+  await page.evaluate(() => (window as any).emitObserverAudio());
+  await expect(dialog.getByLabel('Observer conversation')).toContainText('active sessions.');
+  await expect.poll(stats).toMatchObject({ starts: 1, microphoneEnabled: true, transcriptions: 1 });
+  await mute.click();
+  await stop.click();
+  await start.click();
+  await expect(mute).toBeVisible();
+  await expect.poll(stats).toMatchObject({ starts: 2, microphoneEnabled: true });
 });
 
 test('native navigation during voice inference resets audio controls and cannot speak the late answer', async ({ page, request }) => {

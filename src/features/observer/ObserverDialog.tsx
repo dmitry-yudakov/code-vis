@@ -21,7 +21,7 @@ import { workspaceHref } from '@/features/shell/workspaceLocation';
 import { useArenaNow } from '@/features/arena/useArenaNow';
 import { observerContext } from './observerModel';
 import { useObserver } from './useObserver';
-import { runObserverVoice } from './observerVoice';
+import { ObserverVoiceMute, runObserverVoice } from './observerVoice';
 import { runObserverLiveVoice } from './observerLiveVoice';
 import type { ReplyOptions } from './observerDelivery';
 import { observerActionLabel } from './observerActions';
@@ -38,8 +38,9 @@ export function ObserverDialog(props: {
   const [voiceMode, setVoiceMode] = useState<'local' | 'live'>();
   const voiceActive = Boolean(voiceMode);
   const [voiceStatus, setVoiceStatus] = useState('');
+  const [voiceMuted, setVoiceMuted] = useState(false);
   const [voiceName, setVoiceName] = useState('');
-  const voice = useRef<AbortController | undefined>(undefined);
+  const voice = useRef<{ controller: AbortController; mute: ObserverVoiceMute } | undefined>(undefined);
   const latest = useRef({ observer, props }); latest.current = { observer, props };
   const end = useRef<HTMLDivElement>(null);
   const now = useArenaNow();
@@ -47,30 +48,35 @@ export function ObserverDialog(props: {
   const liveDisclosureId = useId();
   const context = useMemo(() => observerContext(props.machines, 0, '', now), [props.machines, now]);
   const ready = Boolean(props.providers?.[props.provider]?.available);
+  const status = voiceActive && voiceMuted ? 'Microphone muted.' : voiceStatus;
   const stopVoice = () => {
     if (voice.current || voiceActive) setVoiceStatus('Voice stopped.');
-    voice.current?.abort(); voice.current = undefined; setVoiceMode(undefined);
+    voice.current?.controller.abort(); voice.current = undefined; setVoiceMode(undefined);
+  };
+  const toggleMute = () => {
+    if (voice.current) setVoiceMuted(voice.current.mute.toggle());
   };
   const startVoice = (mode: 'local' | 'live') => {
     if (voice.current || observer.busy || (mode === 'local' && !ready)) return;
-    const controller = voice.current = new AbortController();
-    setVoiceMode(mode); setVoiceName('');
+    const current = voice.current = { controller: new AbortController(), mute: new ObserverVoiceMute() };
+    const { controller, mute } = current;
+    setVoiceMode(mode); setVoiceMuted(false); setVoiceName('');
     const connection = mode === 'live' ? runObserverLiveVoice({
-      signal: controller.signal, status: setVoiceStatus,
+      signal: controller.signal, mute, status: setVoiceStatus,
       message: (role, text) => latest.current.observer.append({ role, text }),
       preview: (value, signal) => latest.current.observer.stageLive(value, signal),
       confirm: (delivery, text, signal) => latest.current.observer.confirmLive(delivery, text, signal),
-    }) : runObserverVoice({ signal: controller.signal, status: setVoiceStatus, voice: setVoiceName,
+    }) : runObserverVoice({ signal: controller.signal, mute, status: setVoiceStatus, voice: setVoiceName,
       onText: text => latest.current.observer.ask(text, latest.current.props.provider, latest.current.props.selection, 'voice') });
     void connection.then(status => { if (!controller.signal.aborted) setVoiceStatus(status ?? 'Voice stopped.'); }, error => {
       if (!controller.signal.aborted) setVoiceStatus(error instanceof Error ? error.message : 'Voice unavailable. Use text or retry Voice.');
-    }).finally(() => { if (voice.current === controller) { voice.current = undefined; setVoiceMode(undefined); } });
+    }).finally(() => { if (voice.current === current) { voice.current = undefined; setVoiceMode(undefined); } });
   };
   useEffect(() => {
     stopVoice();
     const hidden = () => { if (document.hidden) stopVoice(); };
     document.addEventListener('visibilitychange', hidden);
-    return () => { document.removeEventListener('visibilitychange', hidden); voice.current?.abort(); voice.current = undefined; };
+    return () => { document.removeEventListener('visibilitychange', hidden); voice.current?.controller.abort(); voice.current = undefined; };
   }, [props.open, props.location]);
   useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [observer.messages.length, observer.delivery, observer.actionPreview]);
   const close = () => { stopVoice(); props.onClose(); };
@@ -91,7 +97,10 @@ export function ObserverDialog(props: {
         </TextField>
         <Typography variant="caption">{props.selection.model ?? 'Default model'}{props.selection.effort ? ` · ${props.selection.effort}` : ''}</Typography>
         {voiceActive
-          ? <Button onClick={stopVoice}>Stop voice</Button>
+          ? <>
+            <Button onClick={toggleMute}>{voiceMuted ? 'Unmute microphone' : 'Mute microphone'}</Button>
+            <Button onClick={stopVoice}>Stop voice</Button>
+          </>
           : <>
             <Button onClick={() => startVoice('local')} disabled={!ready || observer.busy}>Voice</Button>
             <Button onClick={() => startVoice('live')} disabled={observer.busy} aria-describedby={liveDisclosureId}>Live voice</Button>
@@ -102,7 +111,7 @@ export function ObserverDialog(props: {
       </Typography>
       <Typography variant="caption" color="text.secondary">Text and Voice share session excerpts with {PROVIDER_LABELS[props.provider]}.</Typography>
       <Typography id={liveDisclosureId} variant="caption" color="text.secondary">Live voice uses the home machine’s Codex sign-in and shares audio and requested session details with OpenAI.</Typography>
-      {voiceStatus && <Typography role="status" variant="body2">{voiceStatus}{voiceName ? ` · ${voiceName}` : ''}</Typography>}
+      {status && <Typography role="status" variant="body2">{status}{voiceName ? ` · ${voiceName}` : ''}</Typography>}
       <Box sx={{ flex: 1, overflowY: 'auto', minHeight: 80 }} aria-label="Observer conversation" tabIndex={0}>
         {!observer.messages.length && <Typography color="text.secondary" sx={{ mb: 2 }}>Your assistant for managing all sessions. Ask for a briefing, send a message, review an approval, or make a correction.</Typography>}
         {observer.messages.map((message, index) => <Box key={index} sx={{ mb: 2 }}>
