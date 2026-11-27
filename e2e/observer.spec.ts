@@ -17,10 +17,11 @@ async function open(page: Page) {
 }
 
 async function voiceMocks(page: Page, sessionId: string, commands?: string[],
-  live?: { machineId: string; whisper?: boolean; stall?: boolean; correction?: string; newSession?: ObserverNewSessionAction }) {
+  live?: { machineId: string; whisper?: boolean; stall?: boolean; correction?: string; newSession?: ObserverNewSessionAction;
+    proposalText?: string; screenOnly?: true }) {
   await page.addInitScript(({ sessionId, commands, live }) => {
     const track = Object.assign(new EventTarget(), { enabled: false, onended: null, stop() {} });
-    const stats = { starts: 0, spoken: [] as string[], sendingLiveAudio: false, closed: false };
+    const stats = { starts: 0, spoken: [] as string[], transcriptions: 0, sendingLiveAudio: false, closed: false };
     (window as unknown as { observerVoiceStats: typeof stats }).observerVoiceStats = stats;
     class AudioNode {
       onprocessorerror = null;
@@ -80,7 +81,8 @@ async function voiceMocks(page: Page, sessionId: string, commands?: string[],
             const send = (event: object) => controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'));
             send({ type: 'ready', sdp: 'v=0\r\n' });
             if (!live.stall) send({ type: 'preview', preview: live.newSession ? { action: live.newSession }
-              : { proposal: { machineId: live.machineId, sessionId, text: 'Continue from the saved checkpoint.' } } });
+              : { proposal: { machineId: live.machineId, sessionId, text: live.proposalText ?? 'Continue from the saved checkpoint.' },
+                screenOnly: live.screenOnly } });
             const correction = setTimeout(() => {
               if (live.correction) send({ type: 'preview', preview: { proposal: { machineId: live.machineId, sessionId, text: live.correction } } });
             }, 100);
@@ -93,8 +95,12 @@ async function voiceMocks(page: Page, sessionId: string, commands?: string[],
         }));
       }
       if (url === '/api/voice') {
-        if (init?.method === 'POST' && (track.enabled || stats.sendingLiveAudio)) throw new Error('Transcription reached an enabled microphone');
-        return Response.json(init?.method === 'POST' ? { text: utterances.shift() ?? 'Stop listening' } : { configured: live?.whisper ?? true, language: 'en' });
+        if (init?.method === 'POST') {
+          if (track.enabled || stats.sendingLiveAudio) throw new Error('Transcription reached an enabled microphone');
+          stats.transcriptions++;
+          return Response.json({ text: utterances.shift() ?? 'Stop listening' });
+        }
+        return Response.json({ configured: live?.whisper ?? true, language: 'en' });
       }
       return original(url, init);
     };
@@ -212,6 +218,52 @@ test('observer Live transcript cannot confirm a follow-up when local Whisper is 
   await dialog.getByRole('button', { name: 'Send follow-up', exact: true }).click();
   await expect(dialog.getByLabel('Observer conversation')).toContainText('Sent.');
 });
+
+for (const { mode, text, screenOnly } of [
+  { mode: 'Voice', text: 'Продължи с промените в README.' },
+  { mode: 'Live voice', text: 'Продължи с промените в README.' },
+  { mode: 'Live voice', text: 'Keep the README changes.', screenOnly: true },
+] as const) {
+  test(`observer ${mode} keeps ${screenOnly ? 'an English draft requested in Bulgarian' : 'a Bulgarian draft'} on screen`, async ({ page, request }) => {
+    const session = await fixture(request);
+    const arena = await (await request.get('/api/arena')).json() as ArenaSnapshot;
+    const machineId = arena.machines.find(entry => entry.machine.kind === 'local')!.machine.id;
+    const question = `Изпрати съобщение до сесията: ${text}`;
+    if (mode === 'Live voice') await voiceMocks(page, session.id, ['Send it'], { machineId, proposalText: text, screenOnly });
+    else {
+      await voiceMocks(page, session.id, [question, 'Send it']);
+      await page.route('**/api/observer', route => route.fulfill({ json: {
+        answer: 'Съобщението е готово за преглед.', mentions: [], total: 1, included: 1, observedAt: new Date().toISOString(),
+        proposal: { machineId, sessionId: session.id, text },
+      } }));
+    }
+    await page.goto(`/?session=${session.id}`);
+    const dialog = await open(page);
+    await dialog.getByRole('button', { name: mode, exact: true }).click();
+    await expect(dialog.getByRole('status').filter({ hasText: 'Review the message on screen.' })).toBeVisible();
+    await expect(dialog.getByRole('textbox', { name: 'Message to session' })).toHaveValue(text);
+    expect(await page.evaluate(() => (window as any).observerVoiceStats)).toMatchObject({
+      spoken: [], transcriptions: mode === 'Live voice' ? 0 : 1, sendingLiveAudio: mode === 'Live voice',
+    });
+    if (mode === 'Live voice') await dialog.getByRole('button', { name: 'Stop voice', exact: true }).click();
+    if (screenOnly) {
+      await page.reload();
+      await open(page);
+    }
+    await expect(dialog.getByRole('textbox', { name: 'Message to session' })).toBeEditable();
+    await dialog.getByRole('button', { name: 'Voice', exact: true }).click();
+    await expect(dialog.getByRole('status').filter({ hasText: 'Review the message on screen.' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Voice', exact: true })).toBeEnabled();
+    expect(await page.evaluate(() => (window as any).observerVoiceStats)).toMatchObject({
+      spoken: [], transcriptions: mode === 'Live voice' ? 1 : 2, sendingLiveAudio: false,
+    });
+    const readSession = async () => (await (await request.get(`/api/sessions/${session.id}`)).json()).session as PublicSession;
+    expect((await readSession()).messages).toHaveLength(0);
+    await dialog.getByRole('button', { name: 'Send follow-up', exact: true }).click();
+    await expect(dialog.getByLabel('Observer conversation')).toContainText('Sent.');
+    expect((await readSession()).messages.filter(message => message.role === 'user').map(message => message.text)).toEqual([text]);
+  });
+}
 
 test('observer Live times out a stalled media connection despite server heartbeats', async ({ page, request }) => {
   const session = await fixture(request);

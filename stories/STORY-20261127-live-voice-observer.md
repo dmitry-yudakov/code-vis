@@ -76,3 +76,13 @@ phone-width follow-ups, stalled negotiation, superseded previews and screen conf
 Whisper is unavailable. TypeScript, the isolated production build and independent review passed.
 One earlier run failed the Codex context-usage test. The full Codex runner suite passed on both
 the unchanged baseline and the final run.
+
+## Bulgarian follow-up readback
+
+Both voice modes show a follow-up for on-screen confirmation if the request or readback contains
+Cyrillic. Live voice retains its call and skips the browser readback and local confirmation clip.
+Local Voice pauses after preparing the preview. The displayed draft retains its exact text and
+requires on-screen confirmation after switching voice modes or reloading the tab.
+
+All 48 focused unit and route checks, 30 Chrome cases, TypeScript and the isolated production
+build passed. The three Chrome regressions failed on the previous build. Voice used fixtures.

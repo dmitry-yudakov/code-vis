@@ -61,8 +61,8 @@ export function ObserverDialog(props: {
       preview: (value, signal) => latest.current.observer.stageLive(value, signal),
       confirm: (delivery, text, signal) => latest.current.observer.confirmLive(delivery, text, signal),
     }) : runObserverVoice({ signal: controller.signal, status: setVoiceStatus, voice: setVoiceName,
-      onText: text => latest.current.observer.ask(text, latest.current.props.provider, latest.current.props.selection) });
-    void connection.then(() => { if (!controller.signal.aborted) setVoiceStatus('Voice stopped.'); }, error => {
+      onText: text => latest.current.observer.ask(text, latest.current.props.provider, latest.current.props.selection, 'voice') });
+    void connection.then(status => { if (!controller.signal.aborted) setVoiceStatus(status ?? 'Voice stopped.'); }, error => {
       if (!controller.signal.aborted) setVoiceStatus(error instanceof Error ? error.message : 'Voice unavailable. Use text or retry Voice.');
     }).finally(() => { if (voice.current === controller) { voice.current = undefined; setVoiceMode(undefined); } });
   };
@@ -167,7 +167,7 @@ export function ObserverDialog(props: {
         <Stack direction="row" spacing={1}>
           <Button type="submit" variant="contained" disabled={!ready || observer.busy || voiceActive || !observer.draft.trim()}>Ask</Button>
           <Button disabled={!ready || observer.busy || voiceActive} onClick={() => void observer.ask('What needs me?', props.provider, props.selection)}>Briefing</Button>
-          {observer.nextOffset !== undefined && <Button disabled={observer.busy || voiceActive} onClick={() => void observer.ask('Show more', props.provider, props.selection, observer.nextOffset)}>More sessions</Button>}
+          {observer.nextOffset !== undefined && <Button disabled={observer.busy || voiceActive} onClick={() => void observer.ask('Show more', props.provider, props.selection)}>More sessions</Button>}
         </Stack>
       </Box>
     </DialogContent>

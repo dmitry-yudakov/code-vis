@@ -5,7 +5,7 @@ import { getConfig } from '@/server/config';
 import { buildCodexAppServerArgs, codexChatGptEnvironment, codexIsolationIssue, codexMcpServerNames, codexThreadConfig,
   codexThreadPolicyIssue, codexTurnSecurity } from '@/server/agents/codexInvocation';
 import { createRunDirectory, removeRunDirectory } from '@/server/storage/tempAttachments';
-import type { ObserverLiveEvent, ObserverRequest } from '@/shared/observer';
+import { containsCyrillic, type ObserverLiveEvent, type ObserverRequest } from '@/shared/observer';
 import { answerObserverLive } from './observerLiveAnswer';
 
 type RpcRecord = Record<string, unknown>;
@@ -84,7 +84,9 @@ async function connect(sdp: string, stopping: AbortController, emit: (event: Obs
         const result = await answerObserverLive(text, prior, questionSignal, config);
         if (!await authorized()) throw new LiveObserverError('Pair this device again to continue.');
         questionSignal.throwIfAborted();
-        if (result.proposal) emit({ type: 'preview', preview: { proposal: result.proposal } });
+        if (result.proposal) emit({ type: 'preview', preview: {
+          proposal: result.proposal, ...(containsCyrillic(text) ? { screenOnly: true } : {}),
+        } });
         if (result.action && result.action.kind !== 'build-and-restart') emit({ type: 'preview', preview: { action: result.action } });
         speech = result.action?.kind === 'build-and-restart' ? 'Open Build and restart CodeAI in Observer to review this request.'
           : result.proposal || result.action ? 'Review the preview in CodeAI.' : result.answer;

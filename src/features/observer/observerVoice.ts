@@ -2,6 +2,8 @@ import { openVoiceInput, startVoiceCapture, type VoiceCapture, type VoiceInput }
 import { observerCommand } from './observerModel';
 import type { ObserverDelivery } from './observerDelivery';
 
+export const REVIEW_MESSAGE_ON_SCREEN = 'Review the message on screen.';
+
 async function listen(input: VoiceInput, signal: AbortSignal): Promise<ArrayBuffer> {
   return new Promise((resolve, reject) => {
     let capture: VoiceCapture | undefined;
@@ -74,14 +76,14 @@ export async function readBackLiveDelivery(input: {
   const { signal, delivery } = input;
   const speech = `${delivery.title}. ${delivery.mode} mode. ${delivery.text} Say Send it to confirm, or Cancel.`;
   if (speech.length > 1200 || !window.speechSynthesis || !window.SpeechSynthesisUtterance) {
-    input.status('Review the message on screen.');
+    input.status(REVIEW_MESSAGE_ON_SCREEN);
     return;
   }
   const configuration = await fetch('/api/voice', { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) })
     .then(response => response.ok ? response.json() : null);
   const voice = configuration?.configured && (await voices(signal))
     .find(choice => choice.localService && choice.lang.startsWith(configuration.language || 'en'));
-  if (!voice) { input.status('Review the message on screen.'); return; }
+  if (!voice) { input.status(REVIEW_MESSAGE_ON_SCREEN); return; }
   const capture = new AbortController();
   const active = AbortSignal.any([signal, capture.signal]);
   const stream = input.stream.clone();
@@ -113,10 +115,11 @@ export async function readBackLiveDelivery(input: {
 /** Half-duplex: only the listening phase enables microphone tracks; playback never feeds input. */
 export async function runObserverVoice(input: {
   signal: AbortSignal;
-  onText(text: string): Promise<string>;
+  /** Null leaves a prepared follow-up for screen review and ends capture. */
+  onText(text: string): Promise<string | null>;
   status(text: string): void;
   voice(name: string): void;
-}): Promise<void> {
+}): Promise<string | void> {
   const { signal } = input;
   if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) throw new Error('Spoken replies are unavailable in this browser. Use text.');
   const lifetime = new AbortController();
@@ -147,13 +150,14 @@ export async function runObserverVoice(input: {
       if (!text) continue;
       if (observerCommand(text) === 'stop') break;
       input.status('Thinking…');
-      const answer = await new Promise<string>((resolve, reject) => {
+      const answer = await new Promise<string | null>((resolve, reject) => {
         const abort = () => reject(active.reason);
         active.addEventListener('abort', abort, { once: true });
         if (active.aborted) { abort(); return; }
         void input.onText(text).then(resolve, reject).finally(() => active.removeEventListener('abort', abort));
       });
       active.throwIfAborted();
+      if (answer === null) return REVIEW_MESSAGE_ON_SCREEN;
       if (answer) { input.status('Speaking…'); await speak(answer, voice, active); }
     }
   } finally { release(); lifetime.abort(); speechSynthesis.cancel(); }

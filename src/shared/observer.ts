@@ -40,8 +40,9 @@ export type ObserverProposal = z.infer<typeof observerProposalSchema>;
 export type ObserverAction = z.infer<typeof observerActionSchema>;
 export type ObserverNewSessionAction = z.infer<typeof newSessionActionSchema>;
 export type ObserverAnswer = z.infer<typeof observerAnswerSchema>;
+export const containsCyrillic = (...texts: string[]) => texts.some(text => /\p{Script=Cyrillic}/u.test(text));
 export const observerLivePreviewSchema = z.union([
-  z.object({ proposal: observerProposalSchema }).strict(),
+  z.object({ proposal: observerProposalSchema, screenOnly: z.literal(true).optional() }).strict(),
   z.object({ action: observerActionSchema }).strict(),
 ]);
 export type ObserverLivePreview = z.infer<typeof observerLivePreviewSchema>;

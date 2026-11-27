@@ -3,13 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AgentProvider, ArenaMachineSnapshot, ModelSelection } from '@/shared/types';
 import type { ObserverAnswer, ObserverLivePreview, ObserverNewSessionAction, ObserverResult } from '@/shared/observer';
-import { observerAnswerSchema } from '@/shared/observer';
+import { containsCyrillic, observerAnswerSchema } from '@/shared/observer';
 import { createUuid } from '@/shared/uuid';
 import { executeObserverAction, observerActionSpeech, observerActionVoiceAllowed, previewObserverAction,
   type ObserverActionPreview } from './observerActions';
 import { observerCommand } from './observerModel';
 import { LaunchFailure } from '@/features/session-launch/sessionLaunch';
-import { checkObserverDelivery, observerDeliverySchema, previewObserverDelivery, sendObserverDelivery,
+import { checkObserverDelivery, observerDeliveryNeedsScreen, observerDeliverySchema, previewObserverDelivery, sendObserverDelivery,
   type ObserverDelivery, type ReplyOptions } from './observerDelivery';
 
 const STORAGE_KEY = 'code-ai:device:v1:observer';
@@ -123,7 +123,7 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
       setError(message); return message;
     } finally { sending.current = false; setBusy(false); }
   };
-  const stage = async ({ proposal, action }: Pick<ObserverAnswer, 'proposal' | 'action'>, signal: AbortSignal) => {
+  const stage = async ({ proposal, action }: Pick<ObserverAnswer, 'proposal' | 'action'>, signal: AbortSignal, screenOnly?: boolean) => {
     const latest = current.current.input;
     if (action?.kind === 'new-session') {
       signal.throwIfAborted();
@@ -141,8 +141,9 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
     if (proposal) {
       const preview = await previewObserverDelivery(proposal, latest.machines, latest.localMachineId, latest.options, signal);
       signal.throwIfAborted();
-      saveDelivery(preview); saveAction();
-      return { delivery: preview };
+      const delivery: ObserverDelivery = screenOnly ? { ...preview, screenOnly: true } : preview;
+      saveDelivery(delivery); saveAction();
+      return { delivery };
     }
     if (action) {
       const preview = await previewObserverAction(action, latest.machines, latest.localMachineId, signal);
@@ -156,7 +157,7 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
     const controller = operation.current = new AbortController();
     const active = AbortSignal.any([signal, controller.signal]);
     setBusy(true); setError(undefined);
-    try { return (await stage(preview, active))?.delivery; }
+    try { return (await stage(preview, active, 'proposal' in preview && preview.screenOnly))?.delivery; }
     catch (error) {
       if (!active.aborted) feedback(error instanceof Error ? error.message : 'Could not prepare that preview.');
     } finally {
@@ -166,21 +167,24 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
   const confirmLive = (delivery: ObserverDelivery, text: string, signal: AbortSignal) => {
     if (signal.aborted || current.current.delivery !== delivery) return 'Review the current preview on screen.';
     const command = observerCommand(text);
-    if (command === 'send') return confirm();
+    if (command === 'send' && !observerDeliveryNeedsScreen(delivery)) return confirm();
     if (command === 'cancel') return cancel();
     return 'Use Send follow-up or Cancel message on screen.';
   };
-  const ask = async (text: string, provider: AgentProvider, selection: ModelSelection = {}, offset = 0): Promise<string> => {
+  const ask = async (text: string, provider: AgentProvider, selection: ModelSelection = {}, source: 'text' | 'voice' = 'text'): Promise<string | null> => {
     text = text.trim();
     if (!text || text.length > 8000 || operation.current || sending.current) return '';
     const command = observerCommand(text);
     if (command === 'stop') return 'Stopped listening.';
-    if (command === 'send') return confirm();
+    if (command === 'send') {
+      const delivery = current.current.delivery;
+      return source === 'voice' && delivery && observerDeliveryNeedsScreen(delivery) ? null : confirm();
+    }
     if (command === 'approve' || command === 'deny' || command === 'correct' || command === 'cancel-turn') return confirmAction(command);
     if (command === 'cancel') return cancel();
     if (command === 'check') return check();
-    if (command === 'more') offset = current.current.nextOffset ?? 0;
-    else pageFocus.current = text;
+    const offset = command === 'more' ? current.current.nextOffset ?? 0 : 0;
+    if (command !== 'more') pageFocus.current = text;
     const controller = operation.current = new AbortController();
     const owner = ++generation.current;
     const history = current.current.messages.slice(-6).map(({ role, text }) => ({ role, text: text.slice(0, 4000) }));
@@ -194,12 +198,15 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
       if (!response.ok) throw new Error(result.error || 'Observer could not answer. Retry your question.');
       if (!observerAnswerSchema.safeParse({ answer: result.answer, mentions: result.mentions, proposal: result.proposal, action: result.action }).success) throw new Error('Observer returned an invalid answer.');
       if (controller.signal.aborted || owner !== generation.current) return '';
-      let speech = result.answer;
+      let speech: string | null = result.answer;
       if (result.proposal || result.action) {
-        const preview = await stage(result, controller.signal);
+        const preview = await stage(result, controller.signal, containsCyrillic(text, result.answer));
         if (controller.signal.aborted || owner !== generation.current) return '';
-        if (preview?.delivery) speech += ` ${preview.delivery.title}. ${preview.delivery.mode} mode. ${preview.delivery.text} Say Send it to confirm, or Cancel.`;
-        if (preview?.action) speech += ` ${observerActionSpeech(preview.action)}`;
+        if (preview?.delivery) {
+          const { title, mode, text: message } = preview.delivery;
+          speech = observerDeliveryNeedsScreen(preview.delivery) ? null
+            : `${result.answer} ${title}. ${mode} mode. ${message} Say Send it to confirm, or Cancel.`;
+        } else if (preview?.action) speech += ` ${observerActionSpeech(preview.action)}`;
         if (result.action?.kind === 'build-and-restart' || result.action?.kind === 'new-session') speech = '';
       }
       append({ role: 'user', text }); append({ role: 'assistant', text: result.answer, result });

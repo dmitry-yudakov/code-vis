@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AGENT_MODES } from '@/shared/agentModes';
-import { observerProposalSchema, type ObserverProposal } from '@/shared/observer';
+import { containsCyrillic, observerProposalSchema, type ObserverProposal } from '@/shared/observer';
 import type { ArenaMachineSnapshot, PublicSession } from '@/shared/types';
 import type { ArenaReplyOptions } from '@/features/arena/useArenaReplies';
 import { machineApiPath } from '@/features/machines/routes';
@@ -12,10 +12,14 @@ export const observerDeliverySchema = observerProposalSchema.extend({
   messageId: z.string().uuid(), participantId: z.string().uuid(), revision: z.number().int().min(0),
   title: z.string().max(500), mode: z.enum(AGENT_MODES),
   modelSelection: z.object({ model: z.string().max(200).optional(), effort: z.string().max(40).optional() }).strict(),
-  attempted: z.boolean(),
+  attempted: z.boolean(), screenOnly: z.literal(true).optional(),
 });
 export type ObserverDelivery = z.infer<typeof observerDeliverySchema>;
 export type ReplyOptions = (machine: ArenaMachineSnapshot, summary: ArenaMachineSnapshot['sessions'][number]) => ArenaReplyOptions;
+
+export function observerDeliveryNeedsScreen(delivery: ObserverDelivery) {
+  return delivery.screenOnly || containsCyrillic(delivery.title, delivery.text);
+}
 
 function available(target: ObserverProposal, machines: ArenaMachineSnapshot[], options: ReplyOptions) {
   const machine = machines.find(m => m.machine.id === target.machineId);

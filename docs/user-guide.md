@@ -724,9 +724,10 @@ OpenAI. Open CodeAI over trusted HTTPS on a paired device or use localhost, then
 access. Keep Observer in the foreground.
 
 For short follow-ups, an on-device voice reads the exact preview and local Whisper checks your
-spoken confirmation. You can also use **Send follow-up** on screen. Use the displayed confirmation
-controls to review other actions. Only one Live call runs on the serving machine at a time. If a
-call drops or reaches its 30-minute limit, open **Live voice** again to continue.
+spoken confirmation. In both voice modes, follow-ups with Cyrillic text in the request or preview
+use **Send follow-up** on screen. Use the displayed confirmation controls to review other actions.
+Only one Live call runs on the serving machine at a time. If a call drops or reaches its 30-minute
+limit, open **Live voice** again to continue.
 
 **Voice** starts foreground conversation: speak, pause, hear the answer, then speak again.
 Input uses the [local Whisper setup](#local-voice-input-in-vr); output uses an available device

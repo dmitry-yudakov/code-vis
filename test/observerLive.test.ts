@@ -143,6 +143,25 @@ describe('Observer Live route and App Server', () => {
     expect((await events.next()).value).toEqual({ type: 'closed' });
   });
 
+  it('marks a follow-up requested in Bulgarian for screen review even when the draft is English', async () => {
+    const fake = codex();
+    const events = readNdjson<ObserverLiveEvent>(await POST(request()));
+    try {
+      expect((await events.next()).value).toEqual({ type: 'ready', sdp });
+      const text = 'Изпрати съобщение до Test session: Continue on the same branch.';
+      mocks.ask.mockResolvedValueOnce({ ...preview, answer: 'Съобщението е готово за преглед.' });
+      fake.handoff('bulgarian-follow-up', text);
+      expect((await events.next()).value).toEqual({ type: 'message', role: 'user', text });
+      expect((await events.next()).value).toEqual({ type: 'preview', preview: { ...preview, screenOnly: true } });
+      await vi.waitFor(() => expect(fake.sent.find(entry => entry.method === 'thread/realtime/appendSpeech')?.params.text)
+        .toBe('Review the preview in CodeAI.'));
+    } finally {
+      fake.send({ method: 'thread/realtime/closed', params: { threadId } });
+      await events.next();
+      await events.return(undefined);
+    }
+  });
+
   it('hands new-session requests to Observer and emits the setup action for review', async () => {
     const fake = codex();
     const events = readNdjson<ObserverLiveEvent>(await POST(request()));

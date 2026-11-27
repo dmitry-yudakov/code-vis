@@ -1,7 +1,7 @@
 import { readNdjson } from '@/features/conversation/ndjson';
 import { observerLivePreviewSchema, type ObserverLiveEvent, type ObserverLivePreview } from '@/shared/observer';
-import type { ObserverDelivery } from './observerDelivery';
-import { readBackLiveDelivery } from './observerVoice';
+import { observerDeliveryNeedsScreen, type ObserverDelivery } from './observerDelivery';
+import { readBackLiveDelivery, REVIEW_MESSAGE_ON_SCREEN } from './observerVoice';
 
 export async function runObserverLiveVoice(input: {
   signal: AbortSignal;
@@ -85,6 +85,10 @@ export async function runObserverLiveVoice(input: {
         const delivery = await input.preview(preview, previewSignal);
         if (previewSignal.aborted) return;
         if (!delivery) { input.status('Review the preview on screen.'); return; }
+        if (observerDeliveryNeedsScreen(delivery)) {
+          input.status(REVIEW_MESSAGE_ON_SCREEN);
+          return;
+        }
         audio.muted = true;
         await sender.replaceTrack(null);
         previewSignal.throwIfAborted();
