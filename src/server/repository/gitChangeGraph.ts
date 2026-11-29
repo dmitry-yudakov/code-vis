@@ -13,11 +13,13 @@ const MAX_EDGES = 64;
 const SCAN_MS = 6_000;
 const TYPESCRIPT_ALIASES: Record<string, string[]> = {
   '.js': ['.ts', '.tsx', '.d.ts'],
-  '.jsx': ['.tsx', '.d.ts'],
+  '.jsx': ['.ts', '.tsx', '.d.ts'],
   '.mjs': ['.mts', '.d.mts'],
   '.cjs': ['.cts', '.d.cts'],
 };
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs'];
+// An extensionless import can resolve to a .d.ts beside a script or at a directory index.
+const EXTENSIONLESS_SUFFIXES = [...SOURCE_EXTENSIONS, '.d.ts'];
 
 function isSource(file: string): boolean {
   return SOURCE_EXTENSIONS.includes(path.posix.extname(file))
@@ -37,7 +39,7 @@ function localImport(from: string, specifier: string, paths: ReadonlySet<string>
   // Extension remaps and directory package entry points need the project's module resolver.
   if (SOURCE_EXTENSIONS.includes(extension) || paths.has(`${target}.json`)
     || paths.has(`${target}/package.json`)) return;
-  const matches = SOURCE_EXTENSIONS.flatMap(extension => [target + extension, `${target}/index${extension}`])
+  const matches = EXTENSIONLESS_SUFFIXES.flatMap(extension => [target + extension, `${target}/index${extension}`])
     .filter(candidate => paths.has(candidate));
   return matches.length === 1 && isSource(matches[0]) ? matches[0] : undefined;
 }

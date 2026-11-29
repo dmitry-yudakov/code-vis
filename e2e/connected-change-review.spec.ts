@@ -13,10 +13,13 @@ test('reviews working-tree imports and clicks through to real patches and source
   const root = await mkdtemp(path.resolve('test/fixtures/projects/change-review-'));
   const git = (...args: string[]) => execute('git', args, { cwd: root });
   const write = (name: string, text: string) => writeFile(path.join(root, name), text);
+  const moduleImports = "import { value } from './helper';\nimport './model';\n";
   try {
     await git('init', '-q', '-b', 'main');
     await Promise.all([
-      write('changed.ts', "import { value } from './helper';\nexport const total = value;\n"),
+      write('changed.ts', `${moduleImports}export const total = value;\n`),
+      write('model.d.ts', 'export const declared: string;\n'),
+      write('model.js', 'export const declared = "runtime";\n'),
       write('helper.ts', 'export const value = 20;\n'),
       write('importer.ts', "// Consumer of the changed module.\nexport { total } from './changed';\n"),
       write('removed.ts', 'export const obsolete = 42;\n'),
@@ -37,7 +40,7 @@ test('reviews working-tree imports and clicks through to real patches and source
     await expect(panel.getByText('No uncommitted changes.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Back to Changes', exact: true })).toBeFocused();
 
-    await write('changed.ts', "import { value } from './helper';\nexport const total = value + 1;\n");
+    await write('changed.ts', `${moduleImports}export const total = value + 1;\n`);
     await write('unrelated.txt', 'after\n');
     await git('rm', 'removed.ts');
     await page.getByRole('button', { name: 'Refresh Git status', exact: true }).click();
@@ -47,6 +50,7 @@ test('reviews working-tree imports and clicks through to real patches and source
     await expect(imports).toContainText('importer.ts:2 · ./changed');
     await expect(imports).toContainText('↓ This file imports');
     await expect(imports).toContainText('changed.ts:1 · ./helper');
+    await expect(imports.getByRole('button', { name: 'Open source for model.js', exact: true })).toHaveCount(0);
     await expect(imports.getByText('unchanged', { exact: true })).toHaveCount(2);
     await imports.getByRole('button', { name: 'Open source for importer.ts', exact: true }).click();
     await expect(page.locator('.repository-file-viewer')).toContainText("export { total } from './changed';");

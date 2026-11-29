@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -50,6 +50,43 @@ it('keeps disconnected changes and reports only directed, evidenced one-hop sour
     { from: 'importer.ts', to: 'changed.ts', line: 2, specifier: './changed' },
   ]);
   expect(graph.notices.join(' ')).toContain('2 source files skipped');
+});
+
+it('omits ambiguous declaration counterparts and links unique extensionless declarations', async () => {
+  const imports = [
+    "import { declared } from './model';",
+    "import './model.js';",
+    "import './directory';",
+    "import './directory/index.js';",
+    "import './component.jsx';",
+    "import './other-component.jsx';",
+    "import './module.mjs';",
+    "import './common.cjs';",
+    "import type { Named } from './types';",
+    "import type { Indexed } from './index-types';",
+    "import './unique.js';",
+  ].join('\n');
+  for (const directory of ['directory', 'index-types']) mkdirSync(path.join(root, directory));
+  write('model.d.ts', 'export const declared: string;\n');
+  write('model.js', 'export const declared = "runtime";\n');
+  write('types.d.ts', 'export type Named = string;\n');
+  write('index-types/index.d.ts', 'export type Indexed = number;\n');
+  for (const file of [
+    'directory/index.js', 'directory/index.d.ts', 'component.jsx', 'component.d.ts',
+    'other-component.jsx', 'other-component.ts', 'module.mjs', 'module.d.mts',
+    'common.cjs', 'common.d.cts', 'unique.js',
+  ]) write(file, 'export {};\n');
+  write('consumer.ts', `${imports}\nexport const value = declared;\n`);
+  commit();
+  write('consumer.ts', `${imports}\nexport const value = declared.toUpperCase();\n`);
+
+  const graph = await readGitChangeGraph(root);
+  expect(graph.files.map(file => file.path)).toEqual(['consumer.ts']);
+  expect(graph.edges).toEqual([
+    { from: 'consumer.ts', to: 'types.d.ts', line: 9, specifier: './types' },
+    { from: 'consumer.ts', to: 'index-types/index.d.ts', line: 10, specifier: './index-types' },
+    { from: 'consumer.ts', to: 'unique.js', line: 11, specifier: './unique.js' },
+  ]);
 });
 
 it('keeps deleted and renamed Git paths and opens actual removal and rename patches', async () => {
