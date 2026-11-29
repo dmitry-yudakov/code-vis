@@ -89,6 +89,36 @@ it('omits ambiguous declaration counterparts and links unique extensionless decl
   ]);
 });
 
+it('requires explicit extensions for module-specific files and directory indexes', async () => {
+  const extensions = ['mts', 'cts', 'mjs', 'cjs'];
+  for (const extension of extensions) {
+    mkdirSync(path.join(root, `${extension}-folder`));
+    write(`${extension}-folder/index.${extension}`, 'export {};\n');
+  }
+  write('types.d.ts', 'export type Named = string;\n');
+  // The direct fixtures each have a different basename so ambiguity cannot mask a false edge.
+  const direct = ['esm.mts', 'common.cts', 'module.mjs', 'script.cjs'];
+  for (const file of direct) write(file, 'export {};\n');
+  const imports = [
+    ...direct.map(file => `import './${file.split('.')[0]}';`),
+    ...extensions.map(extension => `import './${extension}-folder';`),
+    "import type { Named } from './types';",
+    "import './esm.mts';",
+    "import './cjs-folder/index.cjs';",
+  ].join('\n');
+  write('consumer.ts', `${imports}\nexport const value: Named = 'before';\n`);
+  commit();
+  write('consumer.ts', `${imports}\nexport const value: Named = 'after';\n`);
+
+  const graph = await readGitChangeGraph(root);
+  expect(graph.files.map(file => file.path)).toEqual(['consumer.ts']);
+  expect(graph.edges).toEqual([
+    { from: 'consumer.ts', to: 'types.d.ts', line: 9, specifier: './types' },
+    { from: 'consumer.ts', to: 'esm.mts', line: 10, specifier: './esm.mts' },
+    { from: 'consumer.ts', to: 'cjs-folder/index.cjs', line: 11, specifier: './cjs-folder/index.cjs' },
+  ]);
+});
+
 it('keeps deleted and renamed Git paths and opens actual removal and rename patches', async () => {
   write('removed.ts', "import './helper';\nexport const removed = 42;\n");
   write('helper.ts', 'export const helper = 1;\n');

@@ -18,8 +18,8 @@ const TYPESCRIPT_ALIASES: Record<string, string[]> = {
   '.cjs': ['.cts', '.d.cts'],
 };
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs'];
-// An extensionless import can resolve to a .d.ts beside a script or at a directory index.
-const EXTENSIONLESS_SUFFIXES = [...SOURCE_EXTENSIONS, '.d.ts'];
+// Bundler's default JS/TS fallback for extensionless files and directory indexes.
+const EXTENSIONLESS_SUFFIXES = ['.ts', '.tsx', '.d.ts', '.js', '.jsx'];
 
 function isSource(file: string): boolean {
   return SOURCE_EXTENSIONS.includes(path.posix.extname(file))
