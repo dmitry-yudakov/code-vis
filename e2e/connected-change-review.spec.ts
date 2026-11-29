@@ -202,3 +202,72 @@ test('explores every path in a clean branch delta and follows changed-area evide
     expect(await git('status', '--porcelain')).toBe('');
   });
 });
+
+test('reveals a traced file and folder on later pages without losing existing pages', async ({ page, request }) => {
+  await fixture(async (root, git, write, commit) => {
+    const importer = 'src/client/view.ts';
+    const directory = 'src/server/zz-target';
+    const target = directory + '/zz-format.ts';
+    const importLine = "import { format } from '../server/zz-target/zz-format';\n";
+    await Promise.all([
+      write('docs/shape', 'Old standalone document.\n'),
+      write(importer, importLine + "export const label = format('before');\n"),
+      write(target, 'export const format = (value: string) => value;\n'),
+    ]);
+    await commit();
+    await git('switch', '-qc', 'topic');
+    await git('rm', 'docs/shape');
+    const suffix = (index: number) => String(index).padStart(2, '0');
+    await Promise.all([
+      write(importer, importLine + "export const label = format('after');\n"),
+      write(target, 'export const format = (value: string) => value.toUpperCase();\n'),
+      ...Array.from({ length: 50 }, (_, index) => write(`src/server/folder-${suffix(index)}/guide.md`, 'Later directory test.\n')),
+      ...Array.from({ length: 50 }, (_, index) => write(`${directory}/page-${suffix(index)}.md`, 'Later file test.\n')),
+      write('docs/shape/guide.md', 'New directory content.\n'),
+      ...Array.from({ length: 28 }, (_, index) => write(`docs/keep-${suffix(index)}.md`, 'Independent area.\n')),
+    ]);
+    await commit();
+
+    const panel = await openReview(page, request, root);
+    await panel.getByRole('button', { name: 'Branch', exact: true }).click();
+    const tree = panel.getByRole('navigation', { name: 'Changed files' });
+    const folder = (name: string, total: number) => tree.getByRole('button', { name: `${name}, ${total} changed files`, exact: true });
+    const file = (path: string) => tree.getByRole('button', { name: `Review ${path}`, exact: true });
+    await folder('docs', 30).click();
+    await tree.getByRole('button', { name: 'Show more in docs', exact: true }).click();
+    await expect(folder('docs/shape', 1)).toBeVisible();
+    await expect(file('docs/shape')).toHaveAttribute('aria-description', 'deleted');
+    await folder('src', 102).click();
+    await folder('src/server', 101).click();
+    await tree.getByRole('button', { name: 'Show more in src/server', exact: true }).click();
+    await expect(folder(directory, 51)).toHaveCount(0);
+    await expect(folder('src/server/folder-47', 1)).toBeVisible();
+
+    const links = panel.getByRole('region', { name: 'Imports between changed areas' });
+    await links.getByRole('button', { name: 'src/client imports src/server, 1 confirmed link', exact: true }).click();
+    await links.getByRole('button', { name: `Trace ${importer}:1`, exact: true }).click();
+    const focus = panel.getByRole('region', { name: 'Review focus' });
+    await focus.getByRole('button', { name: `Trace ${target}`, exact: true }).click();
+    await expect(folder(directory, 51)).toHaveAttribute('aria-expanded', 'true');
+    await expect(file(target)).toHaveAttribute('aria-pressed', 'true');
+    await expect(file(directory + '/page-27.md')).toHaveCount(0);
+    await expect(file('docs/keep-27.md')).toBeVisible();
+    await expect(folder('src/server/folder-47', 1)).toBeVisible();
+
+    await focus.getByRole('button', { name: 'Open diff', exact: true }).click();
+    const diff = page.getByRole('region', { name: `Changes in ${target}`, exact: true });
+    await expect(diff.locator('.addition')).toContainText('value.toUpperCase()');
+    await focus.getByRole('button', { name: 'Back one step', exact: true }).click();
+    await expect(file(importer)).toHaveAttribute('aria-pressed', 'true');
+    await expect(file(target)).toHaveAttribute('aria-pressed', 'false');
+    await focus.getByRole('button', { name: 'Overview', exact: true }).click();
+    await expect(focus).toHaveCount(0);
+    await expect(file(target)).toBeVisible();
+    await expect(file('docs/keep-27.md')).toBeVisible();
+    await expect(folder('src/server/folder-47', 1)).toBeVisible();
+    await expect(folder('docs/shape', 1)).toBeVisible();
+    await expect(file('docs/shape')).toHaveAttribute('aria-description', 'deleted');
+    await expect(diff).toBeVisible();
+    expect(await git('status', '--porcelain')).toBe('');
+  });
+});

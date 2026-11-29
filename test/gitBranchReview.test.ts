@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { readGitChangeGraph } from '@/server/repository/gitChangeGraph';
-import { readGitBranchPatch, resolveGitReviewComparison } from '@/server/repository/gitBranchReview';
+import { readGitBranchFiles, readGitBranchPatch, resolveGitReviewComparison } from '@/server/repository/gitBranchReview';
 import { parseGitNameStatus } from '@/server/repository/gitHistory';
 
 let root: string;
@@ -87,4 +87,49 @@ it('rejects revision expressions and missing bases without touching Git state', 
   const tree = git('rev-parse', 'HEAD^{tree}').trim();
   await expect(readGitBranchPatch(root, { base: tree, head }, 'readme.md')).rejects.toThrow();
   expect(git('status', '--porcelain')).toBe('');
+});
+
+it.each(['file-to-directory', 'directory-to-file'] as const)('keeps the selected rename separate through a %s transition', async transition => {
+  const forward = transition === 'file-to-directory';
+  const from = forward ? 'docs' : 'README.md';
+  const to = forward ? 'README.md' : 'docs';
+  write(from, 'old index document\n');
+  if (!forward) write('docs/guide.md', 'Separate guide\n');
+  const base = commit('before transition');
+  if (!forward) git('rm', 'docs/guide.md');
+  git('mv', from, to);
+  if (forward) write('docs/guide.md', 'Separate guide\n');
+  const head = commit('after transition');
+
+  expect(await readGitBranchFiles(root, { base, head })).toEqual(expect.arrayContaining([
+    expect.objectContaining({ path: to, previousPath: from, gitStatus: 'R100' }),
+    expect.objectContaining({ path: 'docs/guide.md', gitStatus: forward ? 'A' : 'D' }),
+  ]));
+  const blocks = git('diff', '-M', '--unified=3', base, head).split(/(?=^diff --git )/m);
+  expect(blocks).toHaveLength(2);
+  expect((await readGitBranchPatch(root, { base, head }, to))?.committed)
+    .toBe(blocks.find(block => block.includes('rename from ' + from + '\n')));
+  expect((await readGitBranchPatch(root, { base, head }, 'docs/guide.md'))?.committed)
+    .toBe(blocks.find(block => block.startsWith('diff --git a/docs/guide.md ')));
+  expect(git('status', '--porcelain')).toBe('');
+});
+
+it('preserves Git quoting and binary metadata for exact paths with special characters', async () => {
+  const from = ':odd [*]?é\\line\nfile';
+  const to = '日本 [*]?.bin';
+  const changed = '-payload ]?.bin';
+  write(from, Buffer.from([0, 1, 2, 3]));
+  write(changed, Buffer.from([0, 1, 2, 3]));
+  const base = commit('binary base');
+  git('mv', from, to);
+  write(from + '/guide.md', 'Separate guide\n');
+  write(changed, Buffer.from([0, 1, 3, 4]));
+  const head = commit('binary topic');
+
+  const blocks = git('diff', '-M', '--unified=3', base, head).split(/(?=^diff --git )/m);
+  expect(blocks).toHaveLength(3);
+  expect((await readGitBranchPatch(root, { base, head }, to))?.committed)
+    .toBe(blocks.find(block => block.includes('similarity index 100%')));
+  expect((await readGitBranchPatch(root, { base, head }, changed))?.committed)
+    .toBe(blocks.find(block => block.includes('Binary files')));
 });

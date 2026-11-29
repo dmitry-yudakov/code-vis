@@ -53,13 +53,26 @@ export async function readGitBranchFiles(root: string, { base, head }: Pick<GitR
   }));
 }
 
-/** Only return a patch for an exact member of the pinned comparison. Git pathspecs stay literal. */
+function exactPatchPathspec(path: string): string {
+  const escaped = path.replace(/[\\*?[\]]/g, character => '\\' + character);
+  if (escaped !== path) return ':(glob)' + escaped;
+  // A plain pathspec includes descendants. Escaping one character in the basename
+  // forces a full glob match while keeping the path literal.
+  const basename = path.lastIndexOf('/') + 1;
+  return ':(glob)' + path.slice(0, basename) + '\\' + path.slice(basename);
+}
+
+/** Only return a patch for an exact member of the pinned comparison. Both rename endpoints are matched as exact paths. */
 export async function readGitBranchPatch(root: string, comparison: Pick<GitReviewComparison, 'base' | 'head'>, requestedPath: string): Promise<GitFileDiff | undefined> {
   const file = (await readGitBranchFiles(root, comparison)).find(item => item.path === requestedPath);
   if (!file) return;
   const paths = [file.path, ...(file.previousPath ? [file.previousPath] : [])];
   try {
-    const committed = await reviewGit(root, ['diff', ...DIFF_FLAGS, '--unified=3', `${comparison.base}^{commit}`, `${comparison.head}^{commit}`, '--', ...paths], 2 * 1024 * 1024);
+    const committed = await reviewGit(root, [
+      '--no-literal-pathspecs', 'diff', ...DIFF_FLAGS, '--unified=3',
+      `${comparison.base}^{commit}`, `${comparison.head}^{commit}`,
+      '--', ...paths.map(exactPatchPathspec),
+    ], 2 * 1024 * 1024);
     return { path: file.path, committed };
   } catch {
     throw new Error('Could not read this branch patch within the Git limits (2 MiB, 8 seconds).');

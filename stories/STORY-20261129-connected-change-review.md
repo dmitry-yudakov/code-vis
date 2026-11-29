@@ -34,7 +34,7 @@ The Git inventory fails explicitly above its existing 5 MiB read budget. The evi
 
 ## Demo and reproduction
 
-The browser compared `origin/master` at `51a50f96c41d03b4d227e8658783f283d6f8f9ab` to clean topic snapshot `1f02158f39ac1ec3a1de9135d7f9d6be55d6d721` using the production build. The capture refresh changes the demo assets and this story. Git confirmed the same 34 paths and statuses, source lines and selected patch at the published head.
+The browser compared `origin/master` at `51a50f96c41d03b4d227e8658783f283d6f8f9ab` to clean topic snapshot `1f02158f39ac1ec3a1de9135d7f9d6be55d6d721` using the production build. The screenshot commit refreshed the demo assets and this story. Git confirmed the same 34 paths and statuses, source lines and selected patch at the published head.
 
 1. [Collapsed overview](../docs/screenshots/connected-change-review-overview.png) shows 34 Git paths across six groups and four confirmed `src/app → src/server` imports.
 2. [Trace an import](../docs/screenshots/connected-change-review-trace.png) follows `src/app/api/repository/diff/route.ts:3` to `src/server/repository/gitBranchReview.ts`, with the selected path and sibling groups in view.
@@ -61,4 +61,19 @@ CODEAI_DIST_DIR=.next-e2e npm run build
 npm run lint
 CODEAI_DIST_DIR=.next-e2e CODEAI_ADDITIONAL_ORIGINS= CODEAI_E2E_PORT=3324 CODEAI_E2E_DATA_DIR="$(mktemp -d)" npx playwright test e2e/connected-change-review.spec.ts e2e/repository-panel.spec.ts e2e/git-flow.spec.ts e2e/file-review.spec.ts
 python3 -c 'import os; os.execvpe("npm", ["npm", "test", "--", "--reporter=dot"], {k: v for k, v in os.environ.items() if not k.startswith("CODEAI_")})'
+```
+
+## Exact patches and later-page traces
+
+Branch patches match the selected file and both rename endpoints as exact Git paths. A former directory prefix contributes no descendant patches. Git still supplies quoting, renames, and binary metadata. Path names use the existing UTF-8 transport.
+
+Tracing reveals the pages containing the target and its ancestors while retaining earlier pages. Gaps remain pageable. Back one step and Overview retain the revealed pages, and a file and a folder can occupy the same Git path without sharing an entry identity.
+
+The Git fixtures reproduced both file/directory transitions before the fix. They verify rename-only patches, separately selectable descendants, and binary and rename metadata for special UTF-8 paths. The clean-branch browser fixture traces from an area link to a file and folder on page three, opens the exact patch, and confirms earlier pages persist after Back and Overview.
+
+```sh
+python3 -c 'import os, sys; os.execvpe("npm", ["npm", "test", "--", *sys.argv[1:]], {k: v for k, v in os.environ.items() if not k.startswith("CODEAI_")})' test/gitBranchReview.test.ts test/gitChangeGraph.test.ts test/gitChangeGraphRoute.test.ts test/gitHistory.test.ts test/gitRepository.test.ts test/gitIndex.test.ts test/gitChangesRoute.test.ts test/repositoryFiles.test.ts test/repositoryFilesRoute.test.ts test/repositoryFileSearch.test.ts test/repositoryFileTabs.test.ts test/activeFileContext.test.ts test/gitRead.test.ts
+CODEAI_DIST_DIR=.next-e2e npm run build
+npm run lint
+CODEAI_DIST_DIR=.next-e2e CODEAI_ADDITIONAL_ORIGINS= CODEAI_E2E_PORT=3324 CODEAI_E2E_DATA_DIR="$(mktemp -d)" npx playwright test e2e/connected-change-review.spec.ts e2e/repository-panel.spec.ts e2e/git-flow.spec.ts e2e/file-review.spec.ts
 ```
