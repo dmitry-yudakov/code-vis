@@ -32,12 +32,12 @@ async function withRepositoryPath<T>(root: string, requested: string, read: (tar
   } finally { release(); }
 }
 
-export async function readRepositoryFile(root: string, requested: string): Promise<RepositoryFile> {
+export async function readRepositoryFile(root: string, requested: string, maxBytes = 512 * 1024): Promise<RepositoryFile> {
   return withRepositoryPath(root, requested, async (target, relative) => {
-    const result = await readBoundedTextFile(target, 512 * 1024, { exactly: true });
+    const result = await readBoundedTextFile(target, maxBytes, { exactly: true });
     if ('text' in result) return { path: relative, text: result.text };
     const errors = {
-      'too-large': 'The file viewer is limited to 512 KiB per file.',
+      'too-large': `The file viewer is limited to ${maxBytes / 1024} KiB per file.`,
       'not-text': 'The file viewer requires a UTF-8 text file.',
       'not-file': 'Choose a regular file to view.',
       missing: 'That file no longer exists.',
@@ -110,16 +110,20 @@ const FILE_SEARCH_LIMIT = 50000;
 const FILE_SEARCH_BYTES = 5 * 1024 * 1024;
 const GENERATED_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'coverage', '.next', '.next-e2e', 'out', 'target']);
 
+export async function listGitFilePaths(root: string): Promise<string[]> {
+  const output = await runGitRead(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.'],
+    { maxBuffer: FILE_SEARCH_BYTES, timeout: 10000 });
+  return [...new Set(output.split('\0').filter(file => file && file.length <= 4096
+    && !/[\u0000-\u001f\u007f\\]/.test(file) && !path.isAbsolute(file)
+    && !file.split('/').some(part => part === '.git' || part === '..')))];
+}
+
 /** Names only: contents still go through the file viewer's independent path proof. */
 export async function listRepositoryFiles(root: string): Promise<RepositoryFileList> {
   return withRepositoryPath(root, '', async () => {
     let paths: string[];
     try {
-      const output = await runGitRead(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.'],
-        { maxBuffer: FILE_SEARCH_BYTES, timeout: 10000 });
-      paths = [...new Set(output.split('\0').filter(file => file && file.length <= 4096
-        && !/[\u0000-\u001f\u007f\\]/.test(file) && !path.isAbsolute(file)
-        && !file.split('/').some(part => part === '.git' || part === '..')))];
+      paths = await listGitFilePaths(root);
     } catch (error) {
       const failure = error as { code?: number | string; stderr?: string };
       if (failure.code !== 128 || !isNotRepositoryOutput(failure.stderr)) {

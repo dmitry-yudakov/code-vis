@@ -12,6 +12,7 @@ import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MarkdownTable } from '@/features/markdown/MarkdownTable';
 import { ShellIcon } from '@/features/shell/ShellIcon';
+import type { GitReviewComparison } from '@/shared/gitChangeGraph';
 import type { GitChangedFile } from '@/shared/types';
 import { openTab, closeTab, resolveTab, tabFileContext, type FileTabs } from './repositoryFileTabs';
 import type { ActiveFileContext } from '@/shared/activeFileContext';
@@ -25,7 +26,7 @@ interface FilesContextValue extends FileTabs {
   repositories: { id: string; name: string }[];
   apiBase: string;
   openFile: OpenFile;
-  openDiff(checkoutId: string, file: GitChangedFile): void;
+  openDiff(checkoutId: string, file: GitChangedFile, comparison?: GitReviewComparison): void;
   select(id: number): void;
   close(id: number): void;
   resolved(id: number, checkoutId: string, path: string): void;
@@ -110,9 +111,9 @@ export function useRepositoryFileWorkspace({ scope, parentScope, repositories, a
         return { ...next, tabs: next.tabs.map(tab => tab.id === next.activeId ? { ...tab, contextExcluded: false } : tab) };
       });
     },
-    openDiff: (checkoutId, file) => {
+    openDiff: (checkoutId, file, comparison) => {
       const navigation = ++sequence.current;
-      updateTabs(value => openTab(value, { kind: 'diff', checkoutId, file }, navigation));
+      updateTabs(value => openTab(value, { kind: 'diff', checkoutId, file, comparison }, navigation));
       onOpen(current.tabs.length === 0);
     },
     select: activeId => updateTabs(value => ({ ...value, activeId })),

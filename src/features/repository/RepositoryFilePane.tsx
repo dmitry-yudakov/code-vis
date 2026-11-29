@@ -14,9 +14,9 @@ import type { FileTab } from './repositoryFileTabs';
 function DiffTab({ tab, apiBase, revision }: { tab: Extract<FileTab, { kind: 'diff' }>; apiBase: string; revision: number }) {
   const [retry, setRetry] = useState(0);
   const files = useRepositoryFiles()!;
-  const state = useRepositoryDiff(tab.checkoutId, tab.file.path, revision + retry + tab.navigation, apiBase);
+  const state = useRepositoryDiff(tab.checkoutId, tab.file.path, (tab.comparison ? 0 : revision) + retry + tab.navigation, apiBase, tab.comparison);
   return <RepositoryDiffInspector file={tab.file} state={state} onClose={() => files.close(tab.id)}
-    onOpenFile={() => files.openFile({ path: tab.file.path }, tab.checkoutId)}
+    onOpenFile={tab.comparison ? undefined : () => files.openFile({ path: tab.file.path }, tab.checkoutId)}
     onRetry={() => setRetry(value => value + 1)} />;
 }
 
@@ -50,7 +50,7 @@ export function RepositoryFilePane({ paneControl, onHide, revision, visible }: {
         aria-label="Open files" className="file-view-tabs">
         {files.tabs.map(tab => {
           const path = tab.resolved?.path || (tab.kind === 'file' ? tab.link.path : tab.file.path);
-          const label = `${path.split('/').pop()}${tab.kind === 'diff' ? ' · Diff' : ''}`;
+          const label = `${path.split('/').pop()}${tab.kind === 'diff' ? tab.comparison ? ' · Branch diff' : ' · Diff' : ''}`;
           const repository = files.repositories.find(item => item.id === (tab.resolved?.checkoutId || tab.checkoutId))?.name;
           return <Tab key={tab.id} component="div" aria-label={label} value={tab.id} id={`${id}-tab-${tab.id}`} aria-controls={`${id}-panel-${tab.id}`}
             title={`${repository ? `${repository} · ` : ''}${path}${tab.kind === 'diff' ? ' (diff)' : ''}`}

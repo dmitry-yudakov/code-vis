@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import TextField from '@mui/material/TextField';
@@ -62,7 +62,8 @@ export function pushOffer({ pushTarget, publishes, ahead, upstream }: GitWorking
   return { label: 'Push', description: ahead && upstream === pushTarget ? `Push ${ahead} ${ahead === 1 ? 'commit' : 'commits'} to ${pushTarget}` : `Push to ${pushTarget}` };
 }
 
-export function RepositoryChangesView({ tree, loading, error, selectedPath, onSelect, onRetry, busy, onStage, onUnstage, onCommit, message = '', onMessageChange }: {
+export function RepositoryChangesView({ tree, loading, error, selectedPath, onSelect, onRetry, busy, onStage, onUnstage, onCommit, message = '', onMessageChange, connectedReview }: {
+  connectedReview?: ReactNode;
   message?: string;
   onMessageChange?(message: string): void;
   busy?: boolean;
@@ -76,6 +77,15 @@ export function RepositoryChangesView({ tree, loading, error, selectedPath, onSe
   onSelect(path: string): void;
   onRetry(): void;
 }) {
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (!reviewOpen && returnFocus.current) {
+      reviewButton.current?.focus();
+      returnFocus.current = false;
+    }
+  }, [reviewOpen]);
   const [feedback, setFeedback] = useState<{ error?: string; success?: string }>();
   const disabled = busy || loading || !tree?.indexState;
   const perform = async (action: () => Promise<unknown>, committing = false) => {
@@ -88,6 +98,16 @@ export function RepositoryChangesView({ tree, loading, error, selectedPath, onSe
   const staged = tree?.files.filter((file) => file.staged).length || 0;
   const working = tree?.files.filter((file) => file.unstaged && file.status !== 'untracked').length || 0;
   const untracked = tree?.files.filter((file) => file.status === 'untracked').length || 0;
+
+  if (reviewOpen && connectedReview) {
+    return <div className="repository-summary-scroll">
+      <Button size="small" autoFocus sx={{ mx: 1, mt: 0.75 }} onClick={() => {
+        returnFocus.current = true;
+        setReviewOpen(false);
+      }}>Back to Changes</Button>
+      {connectedReview}
+    </div>;
+  }
 
   return (
     <div className="repository-summary-scroll">
@@ -109,6 +129,7 @@ export function RepositoryChangesView({ tree, loading, error, selectedPath, onSe
               </div>
             )}
           </div>
+          {connectedReview && <Button ref={reviewButton} size="small" variant="outlined" sx={{ mx: 1.25, mb: 1.25 }} onClick={() => setReviewOpen(true)}>Connected review</Button>}
           {busy && <LinearProgress aria-label="Updating Git" sx={{ mx: 1, mb: 1 }} />}
           {feedback && <Alert severity={feedback.error ? 'error' : 'success'} sx={{ mx: 1, mb: 1 }} onClose={() => setFeedback(undefined)}>{feedback.error || feedback.success}</Alert>}
           {onCommit && <Box component="form" sx={{ px: 1, pb: 1.5, display: 'grid', gap: 1 }} onSubmit={event => { event.preventDefault(); if (!disabled && staged && message.trim()) void perform(() => onCommit(message), true); }}>

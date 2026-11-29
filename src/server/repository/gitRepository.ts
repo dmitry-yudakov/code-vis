@@ -141,8 +141,11 @@ export async function readFileDiff(repositoryPath: string, file: GitChangedFile)
   const result: GitFileDiff = { path: file.path };
   const common = ['--no-ext-diff', '--no-textconv', '--no-color', '--unified=3'];
 
+  const rename = file.status === 'renamed' && file.previousPath;
+  const paths = rename ? [file.path, rename] : [file.path];
+  if (rename) common.push('--find-renames');
   if (file.staged) {
-    result.staged = await readDiff(repositoryPath, ['diff', '--cached', ...common, '--', file.path]);
+    result.staged = await readDiff(repositoryPath, ['diff', '--cached', ...common, '--', ...paths]);
   }
   if (file.status === 'untracked') {
     const nullDevice = process.platform === 'win32' ? 'NUL' : '/dev/null';
@@ -152,7 +155,7 @@ export async function readFileDiff(repositoryPath: string, file: GitChangedFile)
       [1],
     );
   } else if (file.unstaged) {
-    result.unstaged = await readDiff(repositoryPath, ['diff', ...common, '--', file.path]);
+    result.unstaged = await readDiff(repositoryPath, ['diff', ...common, '--', ...paths]);
   }
   if (/\.(md|markdown)$/i.test(file.path)) result.preview = await readMarkdownPreview(repositoryPath, file.path);
   return result;
