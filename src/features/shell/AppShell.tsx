@@ -3174,7 +3174,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <SessionPicker
                   archiveControl={<SessionArchivePicker key={projectScope}
                     active={compact ? { sessions: sessionChoices, value: sessionId, runs: runTabsBySession, unread: unreadBySession, onSelect: focusSession } : undefined}
-                    sessions={immersiveMachine?.archivedSessions.filter(item => item.projectId === projectId) ?? []}
+                    benchedSessions={immersiveMachine?.benchedSessions?.filter(item => item.projectId === projectId) ?? []}
+                    archivedSessions={immersiveMachine?.archivedSessions.filter(item => item.projectId === projectId) ?? []}
                     online={immersiveMachine?.machine.state === 'online'} refreshError={arena.refreshError} onRefresh={arena.refresh}
                     onRestore={async target => {
                       if (!machineId) return false;

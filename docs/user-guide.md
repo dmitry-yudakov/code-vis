@@ -796,8 +796,9 @@ archived.
 To set an idle conversation aside for later, open it, click **⋯** beside its title, and choose
 **Bench session**. This **Session actions** menu also offers **Archive session** and
 **Export session**. Benching removes the conversation from the active list and the session tabs.
-In Arena, expand **Benched (count)** under the project and choose
-**Resume** to reopen the conversation with its history and this browser tab’s draft. Benched sessions
+From an open project, click **Benched (count)** in the header, or open the current session dropdown
+on a phone. Choose **Resume** to reopen the conversation with its history and this browser tab’s
+draft. You can also expand **Benched (count)** under the project in Arena. Benched sessions
 stay there until resumed. Benching releases queued work that was waiting behind the session.
 
 **Allow agent to archive** in new-session **Settings** or **Session settings** (the horizontal

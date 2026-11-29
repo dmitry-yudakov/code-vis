@@ -81,6 +81,48 @@ for (const width of [1280, 390]) test(`bench, reload and resume a conversation w
   expect(saved.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant']);
 });
 
+for (const width of [1280, 390]) test(`resume benched work from the open project at ${width}px`, async ({ page, request }, testInfo) => {
+  await page.setViewportSize({ width, height: 720 });
+  await page.addInitScript(dark => localStorage.setItem('code-ai:theme', dark ? 'dark' : 'light'), width === 390);
+  const { checkouts } = await (await request.get('/api/checkouts')).json() as CheckoutsResponse;
+  const { project } = await (await request.post('/api/projects', { data: {
+    name: `Project bench ${width} ${Date.now()}`, checkoutIds: [checkouts.find(item => item.relativePath === 'beta')!.id],
+  } })).json();
+  const create = async (projectId?: string): Promise<PublicSession> =>
+    (await (await request.post('/api/sessions', { data: { provider: 'claude', projectId } })).json()).session;
+  const bench = async (session: PublicSession) => {
+    const response = await request.post(`/api/sessions/${session.id}/bench`, { data: { expectedRevision: session.revision, benched: true } });
+    expect(response.ok()).toBe(true);
+  };
+  const saved = await create(project.id);
+  const sibling = width === 1280 ? await create(project.id) : undefined;
+  await bench(await create());
+  const composer = page.getByRole('textbox', { name: 'Instruction', exact: true });
+  await page.goto(`/?session=${saved.id}`);
+  await composer.fill('Pick up this draft from the project');
+  await bench(saved);
+  await page.goto(sibling ? `/?session=${sibling.id}` : `/?project=${project.id}`);
+  const header = page.getByRole('navigation', { name: 'Current project and session' });
+  const picker = header.getByRole('button', { name: 'Benched (1) and archived sessions', exact: true });
+  await expect(picker).toHaveText('Benched (1)');
+  await picker.click();
+  const panel = page.getByRole('region', { name: 'Project sessions' });
+  await expect(panel.getByRole('button', { name: /^Resume / })).toHaveCount(1);
+  await expect(panel).toContainText('No archived sessions');
+  const resume = panel.getByRole('button', { name: `Resume ${saved.title}`, exact: true });
+  await expect(resume).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('project-bench.png'), animations: 'disabled' });
+  if (width === 390) {
+    await page.route(`**/api/sessions/${saved.id}/bench`, route => route.fulfill({ status: 503, json: { error: 'Please retry Resume.' } }), { times: 1 });
+    await resume.click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Please retry Resume.' })).toBeVisible();
+  }
+  await resume.click();
+  await expect(page).toHaveURL(new RegExp(saved.id + '$'));
+  await expect(panel).toBeHidden();
+  await expect(composer).toHaveValue('Pick up this draft from the project');
+});
+
 test('the conversation title menu exports and archives the open session', async ({ page, request }) => {
   const { session } = await (await request.post('/api/sessions', { data: { provider: 'claude' } })).json();
   await page.goto(`/?session=${session.id}`);
@@ -162,7 +204,11 @@ for (const delivery of ['stream', 'refresh']) test(`a delayed Resume respects a 
     if (delivery === 'stream') await expect(group.getByRole('link', { name: `Open ${session.title}`, exact: true })).toBeVisible();
     expect((await park(revision)).status()).toBe(200);
     await expect(summary).toBeVisible();
-    if (delivery === 'stream') await summary.click();
+    if (delivery === 'stream') {
+      await expect(group.getByRole('link', { name: `Open ${session.title}`, exact: true })).toHaveCount(0);
+      // Other benched sessions can keep the shelf mounted and expanded through Resume.
+      if (!await resume.isVisible()) await summary.click();
+    }
   } finally { release(); }
   await expect(resume).toBeEnabled();
   await expect(page).toHaveURL(/\/arena$/);

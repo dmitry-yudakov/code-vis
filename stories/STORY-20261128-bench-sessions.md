@@ -23,13 +23,14 @@ In the [Arena](../docs/vision.md), a project should show how much work is waitin
 - [x] In an open conversation, Bench session is visible as soon as the navigation bar’s More menu opens on a short phone or laptop screen.
 - [x] An attached machine running an older release shows a disabled Bench action with an explanation.
 - [x] A collapsed Benched (count) row appears in its Arena project, including No project. Resume opens the same conversation with its saved history and this device's draft after reload.
+- [x] The open project’s header lists its benched sessions separately from archives, including when there is no active conversation. Resume opens the saved conversation and draft on desktop and phone.
 - [x] Benched sessions survive inactivity and completion archiving. A busy or suspended turn and a stale revision cannot be benched. A successful bench releases work waiting behind the session.
 - [x] Changes propagate to other views of the executing machine. Failed changes can be retried.
 
 ## How to verify
 
 - Run `npm run lint` and `env CODEAI_DIST_DIR=.next-e2e npm run build`.
-- Run `env CODEAI_DIST_DIR=.next-e2e npx playwright test e2e/session-bench.spec.ts e2e/arena-archive.spec.ts e2e/queued-session-setup.spec.ts` against that build. The six session-menu and bench journeys cover desktop and phone navigation, export and archive from the title, draft persistence after reload, failed Resume, No project, and changes arriving through a stream or refresh.
+- Run `env CODEAI_DIST_DIR=.next-e2e npx playwright test e2e/session-bench.spec.ts e2e/title-bar-tabs.spec.ts e2e/arena-archive.spec.ts e2e/queued-session-setup.spec.ts` against that build. The browser cases cover desktop and phone navigation, export and archive from the title, Resume from an open project, draft persistence after reload, failed Resume, No project, and changes arriving through a stream or refresh.
 - For server coverage, run the session, archive, scheduler, restart, machine route and MCP suites with `CODEAI_MAX_CONCURRENT_RUNS=2`, the concurrency used by the queue fixtures.
 
 All 350 focused unit and integration checks and 41 production Chrome cases passed. TypeScript and the isolated production build passed. Desktop light and phone dark screenshots were inspected. A delayed Resume regression reproduced on the preceding build and passed on the final build. Paired-machine behavior was exercised through the authenticated executor routes.
@@ -41,3 +42,9 @@ phone journeys check placement, keyboard focus, and draft recovery after Bench a
 The export check reads the downloaded conversation ID, and the archive check verifies the same
 session reached the archive. All 31 focused unit checks and 20 Chrome cases passed, along with
 TypeScript and an isolated production build.
+
+The project-header follow-up lists benched sessions above the project archive and shows their
+count in the desktop header. The phone session dropdown includes the same list, even in a
+project with no active conversation. All 45 focused unit checks and 30 Chrome cases passed,
+including project and machine scoping, offline display, retry and draft recovery. TypeScript,
+the isolated build and independent review passed.

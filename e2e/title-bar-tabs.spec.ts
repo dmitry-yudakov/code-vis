@@ -152,10 +152,10 @@ test('mobile session selector shows active and archived sessions and retains dra
   await expect(header.getByRole('tablist')).toBeVisible();
   await expect(header.getByRole('button', { name: 'Session', exact: true })).toHaveCount(0);
   await header.getByRole('button', { name: 'Archived sessions', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Project archive', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Project sessions', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(selector).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Project archive', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Project sessions', exact: true })).toHaveCount(0);
   await selector.click();
   await expect(active.getByRole('option')).toHaveCount(3);
 });
@@ -173,7 +173,7 @@ test('empty projects keep one accessible archive chevron in both themes and size
       await expect(archive).toHaveAttribute('aria-label', width < 740 ? 'Session' : 'Archived sessions');
       await archive.focus();
       await archive.press('Enter');
-      await expect(page.getByRole('region', { name: 'Project archive', exact: true })).toContainText('No archived sessions');
+      await expect(page.getByRole('region', { name: 'Project sessions', exact: true })).toContainText('No archived sessions');
       await archive.press('Escape');
       await expect(archive).toBeFocused();
       await page.locator('.app-header').screenshot({ path: `/tmp/codeai-empty-project-${theme.toLowerCase()}-${width}.png` });
@@ -200,7 +200,9 @@ test('title-bar tabs use matching large chevrons without slash separators or idl
   expect(canvas.y).toBe(52);
   expect(canvas.height).toBe(844);
   const count = await visibleControls(page);
-  expect(count).toBeLessThanOrEqual(36);
+  // The conversation title has one Session actions button in addition to the original 36 controls.
+  await expect(page.getByRole('button', { name: 'Session actions', exact: true })).toBeVisible();
+  expect(count).toBeLessThanOrEqual(37);
   for (const theme of ['Light', 'Dark']) for (const width of [1440, 390]) {
     await page.locator('.more-menu > button').click();
     await page.getByRole('button', { name: theme, exact: true }).click();
@@ -326,7 +328,7 @@ test('subscription additions appear as scoped tabs without loading their convers
   await expect(sessionTab(page, added.id)).toHaveAttribute('aria-selected', 'true');
 });
 
-test('project archive restores a session directly to the bench with retry and retained draft', async ({ page, request }) => {
+test('project archive reopens a restored session with retry and retained draft', async ({ page, request }) => {
   const { project, sessions } = await openProject(page, request, 2);
   const { project: otherProject } = await (await request.post('/api/projects', { data: { name: `Other archive ${Date.now()}` } })).json();
   const { session: other } = await (await request.post('/api/sessions', { data: { projectId: otherProject.id, provider: 'claude' } })).json();
@@ -336,7 +338,7 @@ test('project archive restores a session directly to the bench with retry and re
   await page.getByRole('button', { name: `Archive this session: ${sessions[1].title}`, exact: true }).click();
   const archive = page.getByRole('button', { name: 'Archived sessions', exact: true });
   await archive.press('ArrowDown');
-  const panel = page.getByRole('region', { name: 'Project archive', exact: true });
+  const panel = page.getByRole('region', { name: 'Project sessions', exact: true });
   await expect(panel).toContainText(sessions[1].title);
   await expect(panel).not.toContainText(other.title);
   const restore = panel.getByRole('button', { name: `Restore ${sessions[1].title}`, exact: true });
@@ -374,7 +376,10 @@ for (const theme of ['Light', 'Dark']) for (const width of [1440, 390]) {
     owner.archivedSessions = [archive('Older project work', project.id, '2026-11-14T12:00:00Z'),
       archive('Loose work', undefined, '2026-11-16T12:00:00Z'),
       archive('Newer project work', project.id, '2026-11-15T12:00:00Z')];
+    const bench = { ...base, id: crypto.randomUUID(), title: 'Set aside for later', benchedAt: '2026-11-15T12:00:00Z' };
+    owner.benchedSessions = [bench];
     snapshot.machines.push({ ...owner, machine: { ...owner.machine, id: crypto.randomUUID(), kind: 'remote', label: 'Other machine' },
+      benchedSessions: [{ ...bench, id: crypto.randomUUID(), title: 'Benched on another machine' }],
       sessions: [], archivedSessions: [archive('Other machine work', project.id, '2026-11-16T12:00:00Z')] });
     let unavailable = false;
     await page.route('**/api/arena', route => fulfillArenaSnapshot(route, unavailable
@@ -385,12 +390,15 @@ for (const theme of ['Light', 'Dark']) for (const width of [1440, 390]) {
     await page.locator('.more-menu > button').click();
     const trigger = page.locator('.session-archive-menu > button');
     await trigger.press('ArrowDown');
-    const panel = page.getByRole('region', { name: 'Project archive', exact: true });
-    await expect(panel.locator('li .MuiListItemText-primary')).toHaveText(['Newer project work', 'Older project work']);
+    const panel = page.getByRole('region', { name: 'Project sessions', exact: true });
+    await expect(panel.locator('li .MuiListItemText-primary')).toHaveText([bench.title, 'Newer project work', 'Older project work']);
     if (width < 740) {
       await expect(panel.getByRole('option')).toBeFocused();
       await panel.getByRole('option').press('ArrowDown');
     }
+    const resume = panel.getByRole('button', { name: `Resume ${bench.title}`, exact: true });
+    await expect(resume).toBeFocused();
+    await resume.press('ArrowDown');
     await expect(panel.getByRole('button', { name: 'Restore Newer project work', exact: true })).toBeFocused();
     expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     const triggerBox = (await trigger.boundingBox())!;
@@ -401,16 +409,18 @@ for (const theme of ['Light', 'Dark']) for (const width of [1440, 390]) {
     owner.machine.state = 'offline';
     await pushArenaSnapshot(page);
     await expect(panel).toContainText('This machine is offline.');
+    await expect(resume).toBeDisabled();
     for (const restore of await panel.getByRole('button', { name: /^Restore / }).all()) await expect(restore).toBeDisabled();
     unavailable = true;
     await trigger.click();
     await trigger.click();
     await expect(panel.getByRole('alert')).toBeVisible();
-    await expect(panel.locator('li')).toHaveCount(2);
+    await expect(panel.locator('li')).toHaveCount(3);
     unavailable = false;
     owner.machine.state = 'online';
     await panel.getByRole('button', { name: 'Retry', exact: true }).click();
     await expect(panel.getByRole('alert')).toHaveCount(0);
+    await expect(resume).toBeEnabled();
     for (const restore of await panel.getByRole('button', { name: /^Restore / }).all()) await expect(restore).toBeEnabled();
     await page.goto('/?project=none');
     await trigger.click();
@@ -459,7 +469,7 @@ for (const navigate of [false, true]) test(`pending project restore survives res
     await expect(composer).toHaveValue('Keep typing while restore finishes');
   } else {
     await expect(page).toHaveURL(url => url.searchParams.get('session') === sessions[2].id);
-    await expect(page.getByRole('region', { name: 'Project archive', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Project sessions', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Archived sessions', exact: true })).toBeFocused();
   }
   expect(requests).toBe(1);
