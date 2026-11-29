@@ -1,13 +1,16 @@
+import type { GitReviewComparison } from '@/shared/gitChangeGraph';
 import type { GitChangedFile } from '@/shared/types';
 import type { LocalFileLink } from './localFileLinks';
 import { activeFileContextSchema, type ActiveFileContext } from '@/shared/activeFileContext';
 
 export type FileTarget = { kind: 'file'; link: LocalFileLink; checkoutId?: string }
-  | { kind: 'diff'; checkoutId: string; file: GitChangedFile };
+  | { kind: 'diff'; checkoutId: string; file: GitChangedFile; comparison?: GitReviewComparison };
 export type FileTab = FileTarget & { id: number; navigation: number; resolved?: { checkoutId: string; path: string }; contextExcluded?: boolean };
 export interface FileTabs { tabs: FileTab[]; activeId?: number }
 
 export function tabFileContext(tab?: FileTab): ActiveFileContext | undefined {
+  // The chat file-reference format identifies working-tree views, not pinned commits.
+  if (tab?.kind === 'diff' && tab.comparison) return;
   const target = tab?.kind === 'diff' ? { checkoutId: tab.checkoutId, path: tab.file.path } : tab?.resolved;
   const parsed = target && activeFileContextSchema.safeParse({ ...target, view: tab!.kind });
   return parsed?.success ? parsed.data : undefined;
@@ -15,9 +18,12 @@ export function tabFileContext(tab?: FileTab): ActiveFileContext | undefined {
 
 export function openTab(state: FileTabs, target: FileTarget, navigation: number): FileTabs {
   const path = target.kind === 'file' ? target.link.path : target.file.path;
-  const prior = state.tabs.find(tab => tab.kind === target.kind && (
-    tab.checkoutId === target.checkoutId && (tab.kind === 'file' ? tab.link.path : tab.file.path) === path
-    || tab.resolved?.checkoutId === target.checkoutId && tab.resolved?.path === path));
+  const prior = state.tabs.find(tab => tab.kind === target.kind
+    && (tab.kind !== 'diff' || target.kind !== 'diff'
+      || tab.comparison?.base === target.comparison?.base && tab.comparison?.head === target.comparison?.head)
+    && (
+      tab.checkoutId === target.checkoutId && (tab.kind === 'file' ? tab.link.path : tab.file.path) === path
+      || tab.resolved?.checkoutId === target.checkoutId && tab.resolved?.path === path));
   if (prior && target.kind === 'file' && !target.link.line && !target.link.anchor) return { ...state, activeId: prior.id };
   const next: FileTab = { ...prior, ...target, id: prior?.id ?? navigation, navigation };
   return { tabs: prior ? state.tabs.map(tab => tab.id === prior.id ? next : tab) : [...state.tabs, next], activeId: next.id };

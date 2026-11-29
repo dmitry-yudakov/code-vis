@@ -1,151 +1,203 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import LinearProgress from '@mui/material/LinearProgress';
-import ListItemButton from '@mui/material/ListItemButton';
+import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
-import type { GitChangeGraph } from '@/shared/gitChangeGraph';
+import type { GitChangeGraph, GitReviewComparison } from '@/shared/gitChangeGraph';
 import type { GitChangedFile } from '@/shared/types';
+import { areaLabel, changedFileTree, directoryPaths, fileStatus, type ReviewFocus } from './repositoryReviewModel';
+import { RepositoryReviewTree } from './RepositoryReviewTree';
+import { ReviewAreaEvidence, ReviewFocusEvidence } from './RepositoryReviewEvidence';
 
-function FileNode({ path, change, selected, onClick, reviewList }: {
-  path: string;
-  change?: GitChangedFile;
-  selected: boolean;
-  onClick(): void;
-  reviewList?: boolean;
-}) {
-  const separator = path.lastIndexOf('/');
-  return <ListItemButton component="button" type="button" title={path}
-    aria-label={`${reviewList ? 'Review' : change ? 'Open diff for' : 'Open source for'} ${path}`}
-    aria-description={change?.previousPath ? `${change.status}, from ${change.previousPath}` : change?.status || 'unchanged'}
-    aria-pressed={reviewList ? selected : undefined} selected={selected} onClick={onClick}
-    sx={{ width: '100%', minWidth: 0, alignItems: 'start', gap: 1, borderRadius: 1, border: 1,
-      borderColor: change ? 'primary.main' : 'divider', textAlign: 'left', py: 0.65, px: 1 }}>
-    <Box component="span" sx={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}>
-      <Typography component="span" variant="body2" sx={{ display: 'block', fontWeight: change ? 700 : 500 }}>{path.slice(separator + 1)}</Typography>
-      {separator >= 0 && <Typography component="span" variant="caption" color="text.secondary" sx={{ display: 'block' }}>{path.slice(0, separator)}</Typography>}
-      {change?.previousPath && <Typography component="span" variant="caption" color="text.secondary" sx={{ display: 'block' }}>From {change.previousPath}</Typography>}
-    </Box>
-    <Typography component="span" variant="caption" sx={{ color: change ? 'primary.main' : 'text.secondary' }}>
-      {change?.status || 'unchanged'}
-    </Typography>
-  </ListItemButton>;
+interface ReviewResult {
+  key: string;
+  graph?: GitChangeGraph;
+  loading?: boolean;
+  scanning?: boolean;
+  error?: string;
+  evidenceError?: string;
 }
 
-function Graph({ graph, selectedPath, onChange, onSource }: {
-  graph: GitChangeGraph;
-  selectedPath?: string;
-  onChange(file: GitChangedFile): void;
+interface ReviewProps {
+  onPatch(file: GitChangedFile, comparison?: GitReviewComparison): void;
   onSource(path: string, line?: number): void;
-}) {
-  const degree = new Map<string, number>();
-  for (const { from, to } of graph.edges) {
-    degree.set(from, (degree.get(from) || 0) + 1);
-    degree.set(to, (degree.get(to) || 0) + 1);
-  }
-  const changes = new Map(graph.files.map(file => [file.path, file]));
-  const current = (selectedPath && changes.get(selectedPath))
-    || graph.files.reduce((focus, file) => (degree.get(file.path) || 0) > (degree.get(focus.path) || 0) ? file : focus);
-  const incoming = graph.edges.filter(edge => edge.to === current.path);
-  const outgoing = graph.edges.filter(edge => edge.from === current.path);
+}
 
+function ChangeOverview({ graph, scanning, evidenceError, onRetry, onPatch, onSource }: ReviewProps & {
+  graph: GitChangeGraph; scanning?: boolean; evidenceError?: string; onRetry(): void;
+}) {
+  const root = useMemo(() => changedFileTree(graph.files), [graph.files]);
+  const files = useMemo(() => new Map(graph.files.map(file => [file.path, file])), [graph.files]);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [trail, setTrail] = useState<ReviewFocus[]>([]);
+  const focus = trail.at(-1);
+  const [showAreaLinks, setShowAreaLinks] = useState(true);
+  const [showContext, setShowContext] = useState(false);
+  const focusedPanel = useRef<HTMLElement>(null);
+  const overviewTitle = useRef<HTMLElement>(null);
+
+  const file = focus?.kind === 'file' ? files.get(focus.path) : undefined;
+  const selected = focus?.kind === 'file' && !file ? undefined : focus;
+  const trace = (selection: ReviewFocus) => {
+    if (selection.kind === 'file' && !files.has(selection.path)) return;
+    const ancestors = directoryPaths(selection.path);
+    if (selection.kind === 'file') ancestors.pop();
+    setExpanded(current => new Set([...current, ...(ancestors.length ? ancestors : [''])]));
+    setTrail(current => {
+      const previous = current.at(-1);
+      return previous?.kind === selection.kind && previous.path === selection.path ? current : [...current, selection];
+    });
+  };
+  useEffect(() => {
+    if (focus) focusedPanel.current?.scrollIntoView({ block: 'nearest' });
+  }, [focus]);
+
+  const evidence = { edges: graph.edges, files, onFocus: trace, onSource: graph.comparison ? undefined : onSource };
   return <>
-    <Typography component="h3" variant="subtitle2">Changed files ({graph.files.length})</Typography>
-    <Stack component="nav" aria-label="Changed files in graph" spacing={0.5} useFlexGap
-      sx={{ maxHeight: 144, overflowY: 'auto', pr: 0.5, py: 0.25, '& > *': { flexShrink: 0 } }}>
-      {graph.files.map(file => <FileNode key={file.path} path={file.path} change={file} selected={file.path === current.path}
-        reviewList onClick={() => onChange(file)} />)}
-    </Stack>
-    <Stack component="section" aria-label="Direct imports" spacing={0.75}
-      sx={{ p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'background.paper' }}>
-      <FileNode path={current.path} change={current} selected={current.path === selectedPath} onClick={() => onChange(current)} />
-      {current.status === 'deleted' ? <Typography variant="caption" color="text.secondary">Deleted file. Open its diff to see removed lines.</Typography>
-        : !incoming.length && !outgoing.length && <Typography variant="caption" color="text.secondary">No supported direct imports found for this file.</Typography>}
-      {[{ edges: incoming, inbound: true }, { edges: outgoing, inbound: false }].map(({ edges, inbound }) => edges.length > 0 &&
-        <Stack key={String(inbound)} spacing={0.75}>
-          <Typography component="h3" variant="caption" sx={{ pt: 0.5, fontWeight: 700 }}>
-            {inbound ? '↑ Import this file' : '↓ This file imports'}
-          </Typography>
-          {edges.map(edge => {
-            const path = inbound ? edge.from : edge.to;
-            const change = changes.get(path);
-            return <Box key={path} sx={{ borderLeft: 1, borderColor: 'divider', pl: 1, ml: 0.5 }}>
-              <FileNode path={path} change={change} selected={false}
-                onClick={() => change ? onChange(change) : onSource(path, inbound ? edge.line : undefined)} />
-              <Typography component="p" variant="caption" color="text.secondary" title={`${edge.from}:${edge.line}`}
-                sx={{ mt: 0.25, overflowWrap: 'anywhere' }}>
-                <code>{edge.from.split('/').at(-1)}:{edge.line}</code> · <code>{edge.specifier}</code>
+    <Box ref={overviewTitle} component="header">
+      <Typography component="h2" variant="h6">Change overview</Typography>
+      <Typography variant="body2" color="text.secondary">{root.count} changed {root.count === 1 ? 'file' : 'files'}</Typography>
+      {graph.comparison && <Typography component="p" variant="caption" color="text.secondary"
+        aria-label="Pinned comparison" title={`Merge base ${graph.comparison.base} → HEAD ${graph.comparison.head}`} sx={{ overflowWrap: 'anywhere' }}>
+        {graph.comparison.baseRef} · <code>{graph.comparison.base.slice(0, 8)} → {graph.comparison.head.slice(0, 8)}</code>
+      </Typography>}
+    </Box>
+    {root.count ? <>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+        <FormControlLabel label="Area links" sx={{ m: 0 }} control={<Checkbox size="small" checked={showAreaLinks} onChange={event => setShowAreaLinks(event.target.checked)} />} />
+        <FormControlLabel label="Unchanged context" sx={{ m: 0 }} control={<Checkbox size="small" checked={showContext} onChange={event => setShowContext(event.target.checked)} />} />
+      </Box>
+      <Box sx={{ display: 'grid', gap: 1.5, alignItems: 'start', gridTemplateColumns: 'minmax(0, 1fr)',
+        '@container (min-width: 670px)': { gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)' } }}>
+        <Box component="section" aria-label="Repository hierarchy" sx={{ p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1, minWidth: 0 }}>
+          <Typography component="h3" variant="subtitle2" sx={{ mb: 0.75 }}>Repository hierarchy</Typography>
+          <RepositoryReviewTree root={root} expanded={expanded} focus={selected} onFocus={trace}
+            onExpand={path => setExpanded(current => {
+              const next = new Set(current);
+              if (next.has(path)) next.delete(path);
+              else next.add(path);
+              return next;
+            })} />
+        </Box>
+        <Stack spacing={1.25} sx={{ minWidth: 0, p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1 }}>
+          {scanning && <LinearProgress aria-label="Reading import evidence" />}
+          {evidenceError && <Alert severity="warning" action={<Button size="small" onClick={onRetry}>Retry</Button>}>{evidenceError}</Alert>}
+          {selected && <Box component="section" ref={focusedPanel} aria-label="Review focus" sx={{ minWidth: 0 }}>
+            <Box component="nav" aria-label="Review breadcrumb" sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, typography: 'caption', overflowWrap: 'anywhere' }}>
+              <Link component="button" type="button" onClick={() => {
+                setTrail([]);
+                overviewTitle.current?.scrollIntoView({ block: 'nearest' });
+              }}>Overview</Link>
+              {directoryPaths(selected.path).slice(0, -1).map(path => <span key={path}>/ <Link component="button" type="button"
+                onClick={() => trace({ kind: 'area', path })}>{path.split('/').at(-1)}</Link></span>)}
+              <span aria-current="location">/ {areaLabel(selected.path).split('/').at(-1)}</span>
+            </Box>
+            {trail.length > 1 && <Button size="small" onClick={() => setTrail(current => current.slice(0, -1))}>Back one step</Button>}
+            <Typography component="h3" variant="subtitle2" sx={{ mt: 0.75, overflowWrap: 'anywhere' }}>{areaLabel(selected.path)}</Typography>
+            {file && <Box sx={{ mt: 0.5, mb: 0.75 }}>
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                {fileStatus(file)}{file.previousPath ? ` · From ${file.previousPath}` : ''}
               </Typography>
-            </Box>;
-          })}
+              <Button variant="contained" size="small" onClick={() => onPatch(file, graph.comparison)} sx={{ mt: 0.75 }}>Open diff</Button>
+            </Box>}
+            {!scanning && !evidenceError && <ReviewFocusEvidence {...evidence} focus={selected} showContext={showContext} />}
+          </Box>}
+          <ReviewAreaEvidence {...evidence} visible={showAreaLinks && !scanning && !evidenceError} />
+          <Box component="details">
+            <Typography component="summary" variant="caption" color={graph.notices.length ? 'warning.main' : 'text.secondary'}
+              sx={{ cursor: 'pointer' }}>{graph.notices.length ? 'Partial import coverage' : 'Import coverage'}</Typography>
+            <Stack spacing={0.5} sx={{ pl: 1.25, pt: 0.5 }}>
+              {graph.notices.map(notice => <Typography key={notice} component="p" variant="caption">{notice}</Typography>)}
+              <Typography component="p" variant="caption" color="text.secondary">
+                Counts cover verified static JS/TS imports and re-exports. Area links use up to two directory levels.
+                Calls, unsupported imports and links from removed code are unknown.
+              </Typography>
+            </Stack>
+          </Box>
         </Stack>
-      )}
-    </Stack>
+      </Box>
+    </> : <Typography variant="body2" color="text.secondary">
+      {graph.comparison ? 'No committed changes in this comparison.' : 'No uncommitted changes.'}
+    </Typography>}
   </>;
 }
 
-export function RepositoryChangeGraph({ checkoutId, apiBase, visible, revision, selectedPath, onChange, onSource }: {
-  checkoutId: string;
-  apiBase: string;
-  visible: boolean;
-  revision: number;
-  selectedPath?: string;
-  onChange(file: GitChangedFile): void;
-  onSource(path: string, line?: number): void;
+export function RepositoryChangeGraph({ checkoutId, apiBase, visible, revision, onPatch, onSource }: ReviewProps & {
+  checkoutId: string; apiBase: string; visible: boolean; revision: number;
 }) {
-  const [graph, setGraph] = useState<GitChangeGraph>();
-  const [error, setError] = useState<string>();
-  const [loading, setLoading] = useState(true);
+  const [mode, setMode] = useState<'working' | 'branch'>('working');
+  const [baseDraft, setBaseDraft] = useState('');
+  const [baseRef, setBaseRef] = useState('');
+  const [result, setResult] = useState<ReviewResult>();
   const [retry, setRetry] = useState(0);
+  const refresh = () => setRetry(value => value + 1);
+  const key = JSON.stringify([mode, mode === 'branch' ? baseRef : '']);
+  const current = result?.key === key ? result : undefined;
   useEffect(() => {
     if (!visible) return;
     const controller = new AbortController();
-    setLoading(true);
-    setError(undefined);
     const query = new URLSearchParams({ checkoutId });
-    void fetch(`${apiBase}/repository/change-graph?${query}`, { cache: 'no-store', signal: controller.signal })
-      .then(async response => {
-        const data = await response.json() as { graph?: GitChangeGraph; error?: string };
-        if (!response.ok || !data.graph) throw new Error(data.error || 'Could not read connected changes.');
-        if (!controller.signal.aborted) setGraph(data.graph);
-      })
-      .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not read connected changes.');
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
+    if (mode === 'branch') query.set('baseRef', baseRef);
+    const load = async (summary = false, comparison?: GitReviewComparison) => {
+      const params = new URLSearchParams(query);
+      if (summary) params.set('summary', '1');
+      if (comparison) {
+        params.set('baseRef', comparison.baseRef);
+        params.set('base', comparison.base);
+        params.set('head', comparison.head);
+      }
+      const response = await fetch(`${apiBase}/repository/change-graph?${params}`, { cache: 'no-store', signal: controller.signal });
+      const data = await response.json() as { graph?: GitChangeGraph; error?: string };
+      if (!response.ok || !data.graph) throw new Error(data.error || 'Could not read this change set.');
+      return data.graph;
+    };
+    const read = async () => {
+      setResult(prior => ({ key, graph: prior?.key === key ? prior.graph : undefined, loading: true }));
+      let overview: GitChangeGraph | undefined;
+      try {
+        overview = await load(true);
+        if (controller.signal.aborted) return;
+        setResult({ key, graph: overview, scanning: Boolean(overview.files.length) });
+        if (!overview.files.length) return;
+        const graph = await load(false, overview.comparison);
+        if (!controller.signal.aborted) setResult({ key, graph });
+      } catch (reason) {
+        if (controller.signal.aborted) return;
+        const error = reason instanceof Error ? reason.message : 'Could not read connected changes.';
+        if (overview) setResult({ key, graph: overview, evidenceError: error });
+        else setResult({ key, error });
+      }
+    };
+    void read();
     return () => controller.abort();
-  }, [apiBase, checkoutId, visible, revision, retry]);
+  }, [apiBase, checkoutId, visible, revision, key, retry, mode, baseRef]);
 
-  return <Stack component="section" aria-label="Connected change review" spacing={1} sx={{ p: 1.25 }}>
-    <Box>
-      <Typography component="h2" variant="subtitle2">Working tree import graph</Typography>
-      <Typography component="p" variant="caption" color="text.secondary">
-        Static relative imports and re-exports with unique JS/TS targets
-      </Typography>
-    </Box>
-    {loading && <LinearProgress aria-label="Reading import graph" />}
-    {error ? <Alert severity="error" action={<Button size="small" onClick={() => setRetry(value => value + 1)}>Try again</Button>}>{error}</Alert>
-      : graph && <>
-        {graph.files.length > 0 && <Box component="details">
-          <Typography component="summary" variant="caption" color={graph.notices.length ? 'warning.main' : 'text.secondary'}
-            sx={{ display: 'list-item', cursor: 'pointer' }}>
-            {graph.notices.length ? 'Partial import coverage' : 'Import coverage'}
-          </Typography>
-          <Stack spacing={0.5} sx={{ pl: 1.25, pt: 0.5 }}>
-            {graph.notices.map(notice => <Typography key={notice} component="p" variant="caption">{notice}</Typography>)}
-            <Typography component="p" variant="caption" color="text.secondary">
-              Calls, aliases, dynamic imports and relationships from removed code are outside this view.
-            </Typography>
-          </Stack>
-        </Box>}
-        {graph.files.length ? <Graph graph={graph} selectedPath={selectedPath} onChange={onChange} onSource={onSource} />
-          : <Typography variant="body2" color="text.secondary">No uncommitted changes.</Typography>}
-      </>}
+  return <Stack component="section" aria-label="Connected change review" spacing={1.25}
+    sx={{ p: 1.25, mx: 'auto', width: '100%', maxWidth: 1140, containerType: 'inline-size' }}>
+    <ToggleButtonGroup exclusive size="small" value={mode} aria-label="Review source"
+      onChange={(_, value: 'working' | 'branch' | null) => { if (value) setMode(value); }}>
+      <ToggleButton value="working">Working tree</ToggleButton>
+      <ToggleButton value="branch">Branch</ToggleButton>
+    </ToggleButtonGroup>
+    {mode === 'branch' && <Box component="form" sx={{ display: 'flex', gap: 1, alignItems: 'center', maxWidth: 460 }}
+      onSubmit={event => { event.preventDefault(); setBaseRef(baseDraft.trim()); refresh(); }}>
+      <TextField size="small" label="Base ref" placeholder="Auto-detect" value={baseDraft} onChange={event => setBaseDraft(event.target.value)}
+        slotProps={{ htmlInput: { maxLength: 255 } }} sx={{ flex: 1, minWidth: 0 }} />
+      <Button type="submit" size="small" variant="outlined">Compare</Button>
+    </Box>}
+    {(!current || current.loading) && <LinearProgress aria-label="Reading changed files" />}
+    {current?.error && <Alert severity="error" action={<Button size="small" onClick={refresh}>Retry</Button>}>{current.error}</Alert>}
+    {current?.graph && <ChangeOverview key={key} graph={current.graph} scanning={current.scanning} evidenceError={current.evidenceError}
+      onRetry={refresh} onPatch={onPatch} onSource={onSource} />}
   </Stack>;
 }

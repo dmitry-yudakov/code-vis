@@ -52,6 +52,8 @@ export interface GitChangedFile {
   path: string;
   previousPath?: string;
   status: GitFileStatus;
+  /** Exact name-status code for a committed comparison. */
+  gitStatus?: string;
   staged: boolean;
   unstaged: boolean;
 }
@@ -102,6 +104,7 @@ export interface GitFileDiff {
   path: string;
   staged?: string;
   unstaged?: string;
+  committed?: string;
   /** Complete current working-tree Markdown, never reconstructed from diff hunks. */
   preview?: { markdown: string } | { error: string };
 }

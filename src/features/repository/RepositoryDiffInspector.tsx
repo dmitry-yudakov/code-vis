@@ -12,6 +12,7 @@ import { MarkdownTable } from '@/features/markdown/MarkdownTable';
 import { ShellIcon } from '@/features/shell/ShellIcon';
 import type { GitChangedFile } from '@/shared/types';
 import type { RepositoryDiffState } from './useRepositoryDiff';
+import { fileStatus } from './repositoryReviewModel';
 import { MarkdownPreviewCodeBlock } from './MarkdownPreviewCodeBlock';
 
 function patchLineClass(line: string): string {
@@ -37,7 +38,7 @@ export function RepositoryDiffInspector({ file, state, onClose, onOpenFile, onRe
   file: GitChangedFile;
   state: RepositoryDiffState;
   onClose(): void;
-  onOpenFile(): void;
+  onOpenFile?(): void;
   onRetry(): void;
 }) {
   const { diff, loading, error } = state;
@@ -55,8 +56,9 @@ export function RepositoryDiffInspector({ file, state, onClose, onOpenFile, onRe
     <section className={`repository-inspector diff-inspector ${wrap ? 'wrap-lines' : ''}`} aria-label={`Changes in ${file.path}`}>
       <header className="diff-inspector-header">
         <IconButton type="button" aria-label="Close file changes" title="Close diff tab" onClick={onClose}>×</IconButton>
-        <div><span className="eyebrow">{file.status} · read only</span><strong title={file.path}>{file.path}</strong></div>
-        <IconButton type="button" aria-label="Open whole file" title="Open whole file" onClick={onOpenFile}><ShellIcon name="file" /></IconButton>
+        <div><span className="eyebrow">{fileStatus(file)} · read only</span><strong title={file.path}>{file.path}</strong>
+          {file.previousPath && <small title={file.previousPath}>From {file.previousPath}</small>}</div>
+        {onOpenFile && <IconButton type="button" aria-label="Open whole file" title="Open whole file" onClick={onOpenFile}><ShellIcon name="file" /></IconButton>}
         <IconButton aria-label="Refresh file changes" disabled={loading} onClick={onRetry}><ShellIcon name="refresh" /></IconButton>
       </header>
       <div className="diff-inspector-toolbar">
@@ -84,6 +86,7 @@ export function RepositoryDiffInspector({ file, state, onClose, onOpenFile, onRe
           <div className="repository-state error"><strong>Preview unavailable</strong><p>{preview.error}</p><Button onClick={onRetry}>Try again</Button></div>
         ) : diff ? (
           <>
+            {diff.committed !== undefined && <section className="diff-section"><header><strong>Branch comparison</strong><span>merge base → HEAD</span></header><Patch source={diff.committed} /></section>}
             {diff.staged !== undefined && <section className="diff-section"><header><strong>Staged</strong><span>index</span></header><Patch source={diff.staged} /></section>}
             {diff.unstaged !== undefined && <section className="diff-section"><header><strong>{file.status === 'untracked' ? 'Untracked' : 'Working tree'}</strong><span>{file.status === 'untracked' ? 'new file' : 'unstaged'}</span></header><Patch source={diff.unstaged} /></section>}
           </>

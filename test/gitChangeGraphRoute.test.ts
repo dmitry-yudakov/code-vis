@@ -28,7 +28,22 @@ it('scans only the registry-resolved checkout and exposes only GET to attached m
   expect(state.resolve).not.toHaveBeenCalled();
   expect(await (await get('checkoutId=alpha&path=/tmp/example')).json()).toEqual({ graph: { files: [], edges: [], notices: [] } });
   expect(state.resolve).toHaveBeenCalledWith('alpha');
-  expect(state.read).toHaveBeenCalledWith('/repos/alpha');
+  expect(state.read).toHaveBeenCalledWith('/repos/alpha', { summary: false, baseRef: undefined });
   expect(machineOperationAllowed('GET', ['repository', 'change-graph'])).toBe(true);
   expect(machineOperationAllowed('POST', ['repository', 'change-graph'])).toBe(false);
+});
+
+
+it('forwards an import-free branch overview request through the same checkout gate', async () => {
+  expect((await get('checkoutId=alpha&baseRef=origin%2Fmain&summary=1')).status).toBe(200);
+  expect(state.read).toHaveBeenCalledWith('/repos/alpha', { summary: true, baseRef: 'origin/main' });
+});
+
+it('rejects incomplete comparison pins and forwards full commit IDs', async () => {
+  const base = 'a'.repeat(40);
+  const head = 'b'.repeat(40);
+  expect((await get(`checkoutId=alpha&baseRef=main&base=${base}`)).status).toBe(400);
+  expect(state.resolve).not.toHaveBeenCalled();
+  expect((await get(`checkoutId=alpha&baseRef=main&base=${base}&head=${head}`)).status).toBe(200);
+  expect(state.read).toHaveBeenCalledWith('/repos/alpha', { baseRef: 'main', summary: false, comparison: { baseRef: 'main', base, head } });
 });

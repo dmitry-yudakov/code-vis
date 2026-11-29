@@ -47,8 +47,13 @@ export async function readGitCommit(cwd: string, hash: string): Promise<GitCommi
   const [actual, author, email, date, parents, ...message] = metadata.split('\0');
   if (actual !== hash || !Number.isFinite(Date.parse(date)) || (parents && parents.split(' ').some(parent => !FULL_HASH.test(parent)))) throw new Error('Invalid commit details.');
   const parentList = parents ? parents.split(' ') : [];
-  const entries = (await commitRead(cwd, ['diff-tree', '--root', '--no-commit-id', '-r', '-M', '--name-status', '-z',
-    ...(parentList.length ? [parentList[0], hash] : [hash]), '--'])).split('\0');
+  const files = parseGitNameStatus(await commitRead(cwd, ['diff-tree', '--root', '--no-commit-id', '-r', '-M', '--name-status', '-z',
+    ...(parentList.length ? [parentList[0], hash] : [hash]), '--']));
+  return { hash, author, email, date, parents: parentList, message: message.join('\0').trimEnd(), files };
+}
+
+export function parseGitNameStatus(output: string): GitCommitDetails['files'] {
+  const entries = output.split('\0');
   if (entries.at(-1) === '') entries.pop();
   const files: GitCommitDetails['files'] = [];
   for (let i = 0; i < entries.length;) {
@@ -59,7 +64,7 @@ export async function readGitCommit(cwd: string, hash: string): Promise<GitCommi
     if (!filePath || !/^[A-Z][0-9]*$/.test(status)) throw new Error('Invalid commit file list.');
     files.push({ path: filePath, status, ...(renamed ? { previousPath: first } : {}) });
   }
-  return { hash, author, email, date, parents: parentList, message: message.join('\0').trimEnd(), files };
+  return files;
 }
 
 export async function readGitCommitPatch(cwd: string, hash: string, filePath: string): Promise<string> {

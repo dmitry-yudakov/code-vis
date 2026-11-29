@@ -15,6 +15,7 @@ import { useRepositoryHistory } from './useRepositoryHistory';
 import { ShellIcon } from '@/features/shell/ShellIcon';
 import { useRepositoryFiles } from './RepositoryFilesProvider';
 import { RepositorySidebar } from './RepositorySidebar';
+import type { GitReviewComparison } from '@/shared/gitChangeGraph';
 import type { GitChangedFile } from '@/shared/types';
 import type { SideTab } from '@/features/shell/panelLayout';
 import type { useRepositoryChanges } from './useRepositoryChanges';
@@ -46,9 +47,9 @@ export function RepositoryPanel({ checkoutId, repositoryName, manager, history, 
   const gitHistory = useRepositoryHistory(checkoutId || '', visible && repositoryShown && view === 'history', changes.revision, apiBase);
   const offer = changes.tree && !changes.error && onPush ? pushOffer(changes.tree) : undefined;
   const fileTabs = useRepositoryFiles();
-  const selectChangedFile = (file: GitChangedFile) => {
-    changes.selectPath(file.path);
-    if (checkoutId) fileTabs?.openDiff(checkoutId, file);
+  const selectChangedFile = (file: GitChangedFile, comparison?: GitReviewComparison) => {
+    if (!comparison) changes.selectPath(file.path);
+    if (checkoutId) fileTabs?.openDiff(checkoutId, file, comparison);
   };
 
   return (
@@ -100,8 +101,8 @@ export function RepositoryPanel({ checkoutId, repositoryName, manager, history, 
                 }}
                 onRetry={changes.refresh}
                 connectedReview={<RepositoryChangeGraph checkoutId={checkoutId} apiBase={apiBase}
-                  visible={visible && repositoryShown} revision={changes.revision} selectedPath={changes.selectedPath}
-                  onChange={selectChangedFile} onSource={(path, line) => fileTabs?.openFile({ path, line }, checkoutId)} />}
+                  visible={visible && repositoryShown} revision={changes.revision}
+                  onPatch={selectChangedFile} onSource={(path, line) => fileTabs?.openFile({ path, line }, checkoutId)} />}
               />
             )}
           </div>

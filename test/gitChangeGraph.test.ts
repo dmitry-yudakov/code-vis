@@ -138,11 +138,20 @@ it('keeps deleted and renamed Git paths and opens actual removal and rename patc
   expect((await readFileDiff(root, graph.files[1])).staged).toContain('rename from renamed-from.ts\nrename to renamed-to.ts');
 });
 
-it('returns an empty graph for a clean checkout and reports changes beyond the display bound', async () => {
+it('returns every changed file independently of supported evidence', async () => {
   expect(await readGitChangeGraph(root)).toEqual({ files: [], edges: [], notices: [] });
   for (let i = 0; i < 40; i++) write(`changed-${i}.md`, 'change\n');
   const graph = await readGitChangeGraph(root);
-  expect(graph.files).toHaveLength(32);
+  expect(graph.files).toHaveLength(40);
   expect(graph.edges).toEqual([]);
-  expect(graph.notices.join(' ')).toContain('8 more changed files');
+  expect(graph.notices).toEqual([]);
+});
+
+it('keeps the full inventory when the confirmed edge budget is exhausted', async () => {
+  write('shared.ts', 'export const value = 1;\n');
+  for (let i = 0; i < 70; i++) write(`importer-${i}.ts`, "export { value } from './shared';\n");
+  const graph = await readGitChangeGraph(root);
+  expect(graph.files).toHaveLength(71);
+  expect(graph.edges).toHaveLength(64);
+  expect(graph.notices).toContain('The scan shows up to 64 changed-file links and 64 unchanged-context links.');
 });

@@ -1,11 +1,11 @@
 import path from 'node:path';
 import ts from 'typescript';
 import { namesOpenFiles } from '@/server/boundedTextFile';
-import type { GitChangeGraph, GitImportEdge } from '@/shared/gitChangeGraph';
+import type { GitChangeGraph, GitImportEdge, GitReviewComparison } from '@/shared/gitChangeGraph';
+import { readGitBranchFiles, readGitReviewTree, resolveGitReviewComparison } from './gitBranchReview';
 import { readGitIndexStatus } from './gitIndex';
 import { listGitFilePaths, readRepositoryFile } from './repositoryFiles';
 
-const MAX_CHANGES = 32;
 const MAX_SOURCES = 1_200;
 const MAX_SOURCE_BYTES = 96 * 1024;
 const TOTAL_SOURCE_BYTES = 12 * 1024 * 1024;
@@ -26,9 +26,12 @@ function isSource(file: string): boolean {
     && !file.split('/').some(part => part.startsWith('.') || part === 'node_modules');
 }
 
-function localImport(from: string, specifier: string, paths: ReadonlySet<string>): string | undefined {
-  if (!/^(?:\.\.?\/)/.test(specifier) || /[\u0000-\u0020\u007f\\?#%]/.test(specifier) || specifier.length > 512) return;
-  const target = path.posix.normalize(path.posix.join(path.posix.dirname(from), specifier));
+function localImport(from: string, specifier: string, paths: ReadonlySet<string>, alias?: string): string | undefined {
+  if (/[\u0000-\u0020\u007f\\?#%]/.test(specifier) || specifier.length > 512) return;
+  const relative = /^(?:\.\.?\/)/.test(specifier);
+  const mapped = alias && specifier.startsWith('@/') ? specifier.slice(2) : undefined;
+  if (!relative && (!mapped || mapped.split('/').some(part => !part || part === '.' || part === '..'))) return;
+  const target = relative ? path.posix.normalize(path.posix.join(path.posix.dirname(from), specifier)) : `${alias}${mapped}`;
   if (target === '..' || target.startsWith('../') || target.endsWith('/')) return;
   const extension = path.posix.extname(target);
   if (paths.has(target)) {
@@ -44,46 +47,82 @@ function localImport(from: string, specifier: string, paths: ReadonlySet<string>
   return matches.length === 1 && isSource(matches[0]) ? matches[0] : undefined;
 }
 
-function* imports(source: ts.SourceFile, from: string, paths: ReadonlySet<string>): Iterable<GitImportEdge> {
+function* imports(source: ts.SourceFile, from: string, paths: ReadonlySet<string>, alias?: string): Iterable<GitImportEdge> {
   for (const statement of source.statements) {
     if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
     const literal = statement.moduleSpecifier;
     if (!literal || !ts.isStringLiteral(literal)) continue;
     const raw = literal.getText(source);
     if (raw !== `'${literal.text}'` && raw !== `"${literal.text}"`) continue;
-    const to = localImport(from, literal.text, paths);
+    const to = localImport(from, literal.text, paths, alias);
     if (to && to !== from) {
       yield { from, to, specifier: literal.text, line: source.getLineAndCharacterOfPosition(literal.getStart(source)).line + 1 };
     }
   }
 }
 
-/** Git seeds the graph. Evidence comes only from the current contents of verified source files. */
-export async function readGitChangeGraph(root: string): Promise<GitChangeGraph> {
-  const tree = await readGitIndexStatus(root);
-  const changes = tree.files.filter((file, index, files) => index === 0 || file.path !== files[index - 1].path);
-  const files = changes.slice(0, MAX_CHANGES);
-  const notices: string[] = [];
-  if (changes.length > files.length) notices.push(`${changes.length - files.length} more changed files are available in Changes.`);
-  const excluded = new Set(changes.filter(file => file.status === 'deleted' || file.status === 'conflicted').map(file => file.path));
-  const seeds = new Set(files.filter(file => isSource(file.path) && !excluded.has(file.path)).map(file => file.path));
-  if (!seeds.size) return { files, edges: [], notices };
-  if (!namesOpenFiles()) return { files, edges: [], notices: [...notices, 'Import evidence requires verified file reads on Linux.'] };
+type SourceInventory = { paths: string[]; read(path: string, bytes: number): Promise<{ path: string; text: string }> };
 
-  let inventory: string[];
+async function rootAlias(inventory: SourceInventory, paths: ReadonlySet<string>): Promise<string | undefined> {
+  if (!paths.has('tsconfig.json')) return;
   try {
-    inventory = await listGitFilePaths(root);
-  } catch {
-    return { files, edges: [], notices: [...notices, 'Could not list Git source paths within the review limits. Refresh to retry.'] };
+    const { text } = await inventory.read('tsconfig.json', 32 * 1024);
+    const { config, error } = ts.parseConfigFileTextToJson('tsconfig.json', text);
+    const options = config?.compilerOptions;
+    const mappings = options?.paths;
+    const targets = mappings?.['@/*'];
+    if (error || config?.extends || (options?.baseUrl !== undefined && options.baseUrl !== '.')
+      || options?.moduleSuffixes || !Array.isArray(targets) || targets.length !== 1 || Object.keys(mappings).length !== 1) return;
+    const target: unknown = targets[0];
+    if (typeof target === 'string' && /^(?:\.\/)(?:[\w-]+\/)+\*$/.test(target)) return target.slice(2, -1);
+  } catch { /* A config that cannot be proved contributes no alias evidence. */ }
+}
+
+function usesRootAlias(file: string, paths: ReadonlySet<string>): boolean {
+  if (!/\.[cm]?tsx?$/.test(file)) return false;
+  for (let end = file.lastIndexOf('/'); end > 0; end = file.lastIndexOf('/', end - 1)) {
+    const prefix = file.slice(0, end + 1);
+    if (paths.has(prefix + 'tsconfig.json') || paths.has(prefix + 'jsconfig.json')) return false;
   }
-  const paths = new Set(inventory);
-  const hiddenChanges = new Set(changes.slice(MAX_CHANGES).map(file => file.path));
+  return true;
+}
+
+/** The complete Git inventory is independent of the optional, bounded import scan. */
+export async function readGitChangeGraph(root: string, options: { baseRef?: string; summary?: boolean; comparison?: GitReviewComparison } = {}): Promise<GitChangeGraph> {
+  const comparison = options.comparison ?? (options.baseRef === undefined ? undefined : await resolveGitReviewComparison(root, options.baseRef));
+  const changes = comparison ? await readGitBranchFiles(root, comparison) : (await readGitIndexStatus(root)).files;
+  const files = changes.filter((file, index) => index === 0 || file.path !== changes[index - 1].path);
+  const graph: GitChangeGraph = { files, edges: [], notices: [], ...(comparison ? { comparison } : {}) };
+  if (options.summary) return graph;
+
+  const excluded = new Set(files.filter(file => file.status === 'deleted' || file.status === 'conflicted').map(file => file.path));
+  const seeds = new Set(files.filter(file => isSource(file.path) && !excluded.has(file.path)).map(file => file.path));
+  if (!seeds.size) return graph;
+  if (!comparison && !namesOpenFiles()) {
+    graph.notices.push('Working-tree import evidence requires verified file reads on Linux.');
+    return graph;
+  }
+
+  let inventory: SourceInventory;
+  try {
+    inventory = comparison ? await readGitReviewTree(root, comparison.head) : {
+      paths: await listGitFilePaths(root),
+      read: (file, bytes) => readRepositoryFile(root, file, bytes),
+    };
+  } catch {
+    graph.notices.push('Could not list source paths within the review limits. Refresh to retry.');
+    return graph;
+  }
+  const paths = new Set(inventory.paths);
+  const alias = await rootAlias(inventory, paths);
+  const changed = new Set(files.map(file => file.path));
   const candidates = [
     ...[...seeds].filter(file => paths.has(file)),
-    ...inventory.filter(file => isSource(file) && !seeds.has(file) && !excluded.has(file) && !hiddenChanges.has(file)),
+    ...inventory.paths.filter(file => isSource(file) && !seeds.has(file) && !excluded.has(file)),
   ];
   const readable = new Set<string>();
-  const edges = new Map<string, GitImportEdge>();
+  const changedEdges = new Map<string, GitImportEdge>();
+  const contextEdges = new Map<string, GitImportEdge>();
   const deadline = Date.now() + SCAN_MS;
   let bytes = 0;
   let skipped = 0;
@@ -92,7 +131,7 @@ export async function readGitChangeGraph(root: string): Promise<GitChangeGraph> 
   const maxCandidates = Math.min(candidates.length, MAX_SOURCES);
   for (; offset < maxCandidates && Date.now() < deadline && bytes < TOTAL_SOURCE_BYTES; offset += 8) {
     const batch = await Promise.allSettled(candidates.slice(offset, Math.min(offset + 8, maxCandidates))
-      .map(file => readRepositoryFile(root, file, MAX_SOURCE_BYTES)));
+      .map(file => inventory.read(file, MAX_SOURCE_BYTES)));
     for (const result of batch) {
       if (result.status === 'rejected') { skipped++; continue; }
       const { path: from, text } = result.value;
@@ -107,17 +146,19 @@ export async function readGitChangeGraph(root: string): Promise<GitChangeGraph> 
         continue;
       }
       readable.add(from);
-      for (const edge of imports(source, from, paths)) {
-        if (!(seeds.has(from) || seeds.has(edge.to)) || hiddenChanges.has(edge.to)) continue;
+      for (const edge of imports(source, from, paths, alias && usesRootAlias(from, paths) ? alias : undefined)) {
+        if (!seeds.has(from) && !seeds.has(edge.to)) continue;
+        const edges = changed.has(from) && changed.has(edge.to) ? changedEdges : contextEdges;
         const key = JSON.stringify([from, edge.to]);
         if (edges.has(key)) continue;
-        if (edges.size === MAX_EDGES) { cappedEdges = true; break; }
+        if (edges.size === MAX_EDGES) { cappedEdges = true; continue; }
         edges.set(key, edge);
       }
     }
   }
-  if (skipped) notices.push(`${skipped} source ${skipped === 1 ? 'file' : 'files'} skipped (unreadable, unparseable, non-text, linked, or larger than 96 KiB).`);
-  if (offset < candidates.length || bytes > TOTAL_SOURCE_BYTES) notices.push('Import scan reached its limit. More relationships may exist.');
-  if (cappedEdges) notices.push(`Showing up to ${MAX_EDGES} import relationships.`);
-  return { files, edges: [...edges.values()].filter(edge => readable.has(edge.to)), notices };
+  if (skipped) graph.notices.push(`${skipped} source ${skipped === 1 ? 'file' : 'files'} skipped (unreadable, unparseable, non-text, linked, or larger than 96 KiB).`);
+  if (offset < candidates.length || bytes > TOTAL_SOURCE_BYTES) graph.notices.push('Import scan reached its limit. More relationships may exist.');
+  if (cappedEdges) graph.notices.push(`The scan shows up to ${MAX_EDGES} changed-file links and ${MAX_EDGES} unchanged-context links.`);
+  graph.edges = [...changedEdges.values(), ...contextEdges.values()].filter(edge => readable.has(edge.to));
+  return graph;
 }

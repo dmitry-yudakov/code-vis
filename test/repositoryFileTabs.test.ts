@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openTab, closeTab, resolveTab, type FileTabs } from '@/features/repository/repositoryFileTabs';
+import { openTab, closeTab, resolveTab, tabFileContext, type FileTabs, type FileTarget } from '@/features/repository/repositoryFileTabs';
 
 const empty: FileTabs = { tabs: [] };
 const file = (path: string, line?: number) => ({ kind: 'file' as const, checkoutId: 'alpha', link: { path, line } });
@@ -15,6 +15,21 @@ describe('repository file tabs', () => {
     expect(state.tabs[0]).toMatchObject({ navigation: 4, link: { line: 20 } });
     state = openTab(state, file('a.ts'), 5);
     expect(state.tabs[0].navigation).toBe(4);
+  });
+
+  it('keeps pinned comparisons separate from each other and from working-tree patches', () => {
+    const diff: Extract<FileTarget, { kind: 'diff' }> = {
+      kind: 'diff', checkoutId: 'alpha', file: { path: 'a.ts', status: 'modified', staged: false, unstaged: true },
+    };
+    const comparison = { baseRef: 'main', base: 'a'.repeat(40), head: 'b'.repeat(40) };
+    let state = openTab(empty, diff, 1);
+    state = openTab(state, { ...diff, comparison }, 2);
+    state = openTab(state, { ...diff, comparison: { ...comparison, head: 'c'.repeat(40) } }, 3);
+    state = openTab(state, { ...diff, comparison }, 4);
+    expect(state.tabs).toHaveLength(3);
+    expect(state.activeId).toBe(2);
+    expect(tabFileContext(state.tabs[0])).toEqual({ checkoutId: 'alpha', path: 'a.ts', view: 'diff' });
+    expect(tabFileContext(state.tabs[1])).toBeUndefined();
   });
 
   it('keeps checkout identities separate and merges absolute/relative aliases after resolution', () => {
