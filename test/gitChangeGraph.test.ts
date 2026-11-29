@@ -1,0 +1,81 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { readGitChangeGraph } from '@/server/repository/gitChangeGraph';
+import { readFileDiff } from '@/server/repository/gitRepository';
+
+let root: string;
+const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+const write = (file: string, text: string) => writeFileSync(path.join(root, file), text);
+const commit = () => {
+  git('add', '.');
+  git('-c', 'user.name=Review Test', '-c', 'user.email=review@example.invalid', 'commit', '-qm', 'base');
+};
+beforeEach(() => {
+  root = mkdtempSync(path.join(os.tmpdir(), 'codeai-change-graph-'));
+  git('init', '-q');
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+it('keeps disconnected changes and reports only directed, evidenced one-hop source edges', async () => {
+  write('changed.ts', "import { value } from './helper';\nexport const total = value;\n");
+  write('helper.ts', "export { third } from './third';\nexport const value = 1;\n");
+  write('importer.ts', "// evidence is on line 2\nexport { total } from './changed';\n");
+  write('third.ts', 'export const third = 3;\n');
+  write('dupe.ts', '');
+  write('dupe.js', '');
+  write('deep.ts', 'export const value = ' + '('.repeat(2000) + '0' + ')'.repeat(2000));
+  write('disconnected.txt', 'old\n');
+  write('.gitignore', 'ignored.ts\n');
+  commit();
+  write('changed.ts', [
+    "import { value } from './helper';",
+    "// import fake from './third';",
+    "const text = \"import fake from './third'\";",
+    "import './dupe';",
+    "import './dupe.js';",
+    "import '@/third';",
+    "void import('./third');",
+    'export const total = value + 1;',
+  ].join('\n'));
+  write('disconnected.txt', 'new\n');
+  write('ignored.ts', "import './changed';\n");
+  symlinkSync(path.join(root, 'importer.ts'), path.join(root, 'linked.ts'));
+  const graph = await readGitChangeGraph(root);
+  expect(graph.files.map(file => file.path)).toEqual(['changed.ts', 'disconnected.txt', 'linked.ts']);
+  expect(graph.edges).toEqual([
+    { from: 'changed.ts', to: 'helper.ts', line: 1, specifier: './helper' },
+    { from: 'importer.ts', to: 'changed.ts', line: 2, specifier: './changed' },
+  ]);
+  expect(graph.notices.join(' ')).toContain('2 source files skipped');
+});
+
+it('keeps deleted and renamed Git paths and opens actual removal and rename patches', async () => {
+  write('removed.ts', "import './helper';\nexport const removed = 42;\n");
+  write('helper.ts', 'export const helper = 1;\n');
+  write('renamed-from.ts', "import './helper';\nexport const moved = 1;\n");
+  write('importer.ts', "import './removed';\n");
+  commit();
+  git('rm', 'removed.ts');
+  git('mv', 'renamed-from.ts', 'renamed-to.ts');
+
+  const graph = await readGitChangeGraph(root);
+  expect(graph.files).toEqual([
+    expect.objectContaining({ path: 'removed.ts', status: 'deleted' }),
+    expect.objectContaining({ path: 'renamed-to.ts', previousPath: 'renamed-from.ts', status: 'renamed' }),
+  ]);
+  expect(graph.edges).toEqual([{ from: 'renamed-to.ts', to: 'helper.ts', line: 1, specifier: './helper' }]);
+  expect((await readFileDiff(root, graph.files[0])).staged).toContain('-export const removed = 42;');
+  expect((await readFileDiff(root, graph.files[1])).staged).toContain('rename from renamed-from.ts\nrename to renamed-to.ts');
+});
+
+it('returns an empty graph for a clean checkout and reports changes beyond the display bound', async () => {
+  expect(await readGitChangeGraph(root)).toEqual({ files: [], edges: [], notices: [] });
+  for (let i = 0; i < 40; i++) write(`changed-${i}.md`, 'change\n');
+  const graph = await readGitChangeGraph(root);
+  expect(graph.files).toHaveLength(32);
+  expect(graph.edges).toEqual([]);
+  expect(graph.notices.join(' ')).toContain('8 more changed files');
+});

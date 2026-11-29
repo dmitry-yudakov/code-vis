@@ -1,5 +1,6 @@
 import { getConfig } from '@/server/config';
-import { findChangedFile, readFileDiff, readWorkingTree } from '@/server/repository/gitRepository';
+import { findChangedFile, readFileDiff } from '@/server/repository/gitRepository';
+import { readGitIndexStatus } from '@/server/repository/gitIndex';
 import { getCheckoutRegistry } from '@/server/repository/checkoutRegistry';
 import { publicError, safeJsonResponse } from '@/shared/protocol';
 import { authorizeDeviceRequest } from '@/server/devices/deviceAuthorization';
@@ -20,7 +21,7 @@ export async function GET(request: Request): Promise<Response> {
 
     const config = getConfig();
     const checkout = await getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth).resolve(checkoutId);
-    const tree = await readWorkingTree(checkout.realPath);
+    const tree = await readGitIndexStatus(checkout.realPath);
     const file = findChangedFile(tree, requestedPath);
     if (!file) return safeJsonResponse({ error: 'That file is not in the current change set.' }, { status: 404 });
     return safeJsonResponse({ diff: await readFileDiff(checkout.realPath, file) });

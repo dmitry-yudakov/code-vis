@@ -59,6 +59,7 @@
     "remark-gfm": "^4.0.1",
     "three": "^0.185.1",
     "tsx": "^4.23.12",
+    "typescript": "^5.9.3",
     "zod": "^4.1.11"
   },
   "devDependencies": {
@@ -67,7 +68,6 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@types/three": "^0.185.4",
-    "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   }
 }

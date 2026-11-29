@@ -46,6 +46,7 @@ export const XR_PERMISSIONS_POLICY = 'xr-spatial-tracking=(self)';
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  serverExternalPackages: ['typescript'],
   // TypeScript 5.9 still exposes the compiler API. Using it avoids the CLI capture path, whose
   // cross-spawn child can close before its --showConfig stdout is delivered on newer Node hosts.
   experimental: { useTypeScriptCli: false },
