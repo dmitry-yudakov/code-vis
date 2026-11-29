@@ -51,6 +51,21 @@ afterEach(async () => {
 });
 
 describe('48-hour conversation auto archive', () => {
+  it('keeps deferred work off the active list and out of the archive until explicitly resumed', async () => {
+    const original = await seed(AGE + 1);
+    const benched = await store.setSessionBenched(original.id, original.revision, true);
+    await autoArchiveSessions(config, Date.parse(benched.updatedAt) + 10 * AGE);
+    expect(await store.listSessions()).toEqual([]);
+    expect(await store.listSessionSummaries()).toEqual([]);
+    expect(await store.listArchivedSessions()).toEqual([]);
+    expect(await store.listSessionSummaries({ includeBenched: true })).toMatchObject([{ id: original.id, benchedAt: benched.benchedAt }]);
+    await expect(store.archiveSession(original.id, benched.revision)).rejects.toThrow(/benched/i);
+    await expect(store.setSessionBenched(original.id, original.revision, false)).rejects.toMatchObject({ code: 'conflict' });
+    const resumed = await store.setSessionBenched(original.id, benched.revision, false);
+    expect(resumed.benchedAt).toBeUndefined();
+    expect(resumed).toMatchObject({ id: original.id, revision: original.revision + 2, participants: original.participants, messages: original.messages });
+    expect(await store.listSessionSummaries()).toMatchObject([{ id: original.id }]);
+  });
   it('retains suspended work indefinitely and cancels it only on explicit archive', async () => {
     const session = await seed(AGE + 1);
     const messageId = crypto.randomUUID();
@@ -60,6 +75,7 @@ describe('48-hour conversation auto archive', () => {
       status: 'sending', diagramAttachments: [], turn: createTurn(crypto.randomUUID(), messageId, session.primaryAgentId, new Date(NOW - AGE).toISOString()) });
     await store.suspendUserMessage(session.id, messageId);
     const suspended = await store.getSession(session.id);
+    await expect(store.setSessionBenched(session.id, suspended.revision, true)).rejects.toMatchObject({ code: 'conflict' });
     await writeFile(path.join(store.sessionsDirectory, `${session.id}.json`), JSON.stringify({ ...suspended, updatedAt: session.updatedAt }));
     await autoArchiveSessions(config, NOW);
     expect((await store.getSession(session.id)).messages[0]).toMatchObject({ status: 'sending', turn: { lifecycle: 'suspended' } });

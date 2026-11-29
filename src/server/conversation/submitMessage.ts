@@ -314,7 +314,7 @@ export async function submitMessage(
   }
   if (!reservation.accepted) {
     if (reservation.reason === 'session-archiving') {
-      return safeJsonResponse({ error: 'This session is being archived. Restore it from the Arena archive to continue.' }, { status: 409 });
+      return safeJsonResponse({ error: 'The session is changing state. Check its status in Arena and try again.' }, { status: 409 });
     }
     if (reservation.reason === 'maintenance') {
       return safeJsonResponse({

@@ -18,8 +18,8 @@ export async function sessionQueueBlockers(
     const repository = primaryRepository(earlier);
     if (earlier.id === session.id || !earlier.lastActivity || repository?.hostId !== primary.hostId) continue;
     // Recovery sees later saved conversations too. A newer follow-up in an earlier conversation
-    // still blocks; a conversation's first accepted message determines whether it preceded us.
-    if (acceptedAt && earlier.firstAcceptedAt && earlier.firstAcceptedAt > acceptedAt) continue;
+    // still blocks. A conversation resumed after our acceptance already released us when benched.
+    if (acceptedAt && earlier.queuePredecessorSince && earlier.queuePredecessorSince > acceptedAt) continue;
     if (repository.checkoutId === checkout.id) { blockers.push(earlier.id); continue; }
     paths ??= new Map((await registry.refresh()).filter(item => !item.unavailableReason).map(item => [item.id, item.realPath]));
     const otherPath = paths.get(repository.checkoutId);

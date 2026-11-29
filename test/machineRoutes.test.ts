@@ -30,11 +30,12 @@ import { GET as GET_SNAPSHOT } from '@/app/api/machine/snapshot/route';
 import { GET as GET_RUNS } from '@/app/api/agent/runs/route';
 import { POST as POST_CANCEL } from '@/app/api/agent/cancel/route';
 import { POST as POST_RUN_NOW } from '@/app/api/agent/run-now/route';
+import { POST as POST_BENCH } from '@/app/api/sessions/[sessionId]/bench/route';
 import { GET as GET_ARENA } from '@/app/api/arena/route';
 import { MachineAuthStore } from '@/server/machines/machineAuthStore';
 import { getSessionStore } from '@/server/storage/sessionStore';
 import { runRegistry } from '@/server/runs/runRegistry';
-import { RUN_NOW_CAPABILITY_HEADER, WORKSPACE_STREAM_TYPE } from '@/shared/workspaceStream';
+import { BENCH_CAPABILITY_HEADER, RUN_NOW_CAPABILITY_HEADER, WORKSPACE_STREAM_TYPE } from '@/shared/workspaceStream';
 
 const MARKER = 'machine-route-marker';
 const HOME = { id: '11111111-1111-4111-8111-111111111111', label: 'Home desktop' };
@@ -95,6 +96,27 @@ describe.sequential('execution machine route authorization', () => {
       body: JSON.stringify({ code: challenge.code, machine: local }),
     }));
     expect(response.status).toBe(409);
+  });
+
+  it('lets a paired home bench and resume, while older homes see just active sessions', async () => {
+    const challenge = await new MachineAuthStore(routeState.dataDir).issuePairingCode();
+    const paired = await PAIR_MACHINE(secure('/api/machine/pair', {
+      method: 'POST', body: JSON.stringify({ code: challenge.code, machine: HOME }),
+    }));
+    const { credential } = await paired.json();
+    const session = await getSessionStore(routeState.dataDir).createSession({ provider: 'codex' });
+    const change = (expectedRevision: number, benched: boolean, auth?: string) => POST_BENCH(
+      secure(`/api/sessions/${session.id}/bench`, { method: 'POST', body: JSON.stringify({ expectedRevision, benched }) }, auth),
+      { params: Promise.resolve({ sessionId: session.id }) },
+    );
+    expect((await change(session.revision, true)).status).toBe(403);
+    expect((await change(session.revision, true, credential)).status).toBe(200);
+    const older = await (await GET_SNAPSHOT(secure('/api/machine/snapshot', {}, credential))).json();
+    expect(older.sessions).toEqual([]);
+    expect(older).not.toHaveProperty('benchedSessions');
+    const current = await (await GET_SNAPSHOT(secure('/api/machine/snapshot', { headers: { [BENCH_CAPABILITY_HEADER]: 'true' } }, credential))).json();
+    expect(current.benchedSessions).toMatchObject([{ id: session.id }]);
+    expect((await change(current.benchedSessions[0].revision, false, credential)).status).toBe(200);
   });
 
   it('advertises Run now to compatible homes and accepts the action from the paired home', async () => {

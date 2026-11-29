@@ -21,11 +21,12 @@ export function useArena() {
   const [connected, setConnected] = useState(false);
   const [snapshot, setSnapshot] = useState<ArenaSnapshot>();
   const machines = snapshot?.machines ?? NO_MACHINES;
+  const machinesRef = useRef(machines);
   const [refreshError, setRefreshError] = useState<string>();
   const [deviceState, setDeviceState] = useState<DeviceArenaState>(EMPTY_DEVICE_ARENA_STATE);
   const [deviceReady, setDeviceReady] = useState(false);
   const attentionMachines = useMemo(() => machines.map(machine => ({
-    ...machine, sessions: [...machine.sessions, ...machine.archivedSessions],
+    ...machine, sessions: [...machine.sessions, ...machine.archivedSessions, ...(machine.benchedSessions ?? [])],
   })), [machines]);
   const subscription = useRef<ReturnType<typeof subscribeArena> | undefined>(undefined);
   const activeOrder = useRef(new Map<string, ArenaActiveOrder>());
@@ -62,10 +63,11 @@ export function useArena() {
   useEffect(() => {
     const owner = subscribeArena({
       snapshot: (snapshot: ArenaSnapshot) => {
+        machinesRef.current = snapshot.machines;
         for (const machine of snapshot.machines) {
           const order = activeOrder.current.get(machine.machine.id) ?? loadProjectOrder(machine.machine.id);
           rememberArenaActiveOrder(order, groupArenaSessions(
-            machine.projects, machine.sessions, machine.runs, machine.machine.state === 'online', true, true,
+            machine.projects, [...machine.sessions, ...(machine.benchedSessions ?? [])], machine.runs, machine.machine.state === 'online', true, true,
           ));
           activeOrder.current.set(machine.machine.id, order);
         }
@@ -121,6 +123,7 @@ export function useArena() {
 
   return {
     hasSnapshot: snapshot !== undefined,
+    machinesRef,
     machines: machines.map((entry) => ({ ...entry, snapshotFresh: connected && !refreshError })),
     activeOrder: activeOrder.current,
     moveProject,

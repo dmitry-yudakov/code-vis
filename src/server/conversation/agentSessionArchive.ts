@@ -119,7 +119,7 @@ ${data}`,
     try {
       const current = await input.sessionStore.getSession(session.id);
       await input.sessionStore.archiveSession(current.id, current.revision, checkId);
-      registry.sessionArchived(current.id);
+      registry.releaseSessionBlockers(current.id);
     } finally { releaseArchive(); }
   } catch {
     // Invalid/stale decisions never close a conversation or replace its canonical final reply.

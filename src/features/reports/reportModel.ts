@@ -48,7 +48,7 @@ export function reportCaptureLabel(
   if (!context?.projectId && !context?.sessionId) return 'Captured with no session selected';
   const machine = machines.find((entry) => entry.machine.id === context.machineId);
   const project = machine?.projects.find((entry) => entry.id === context.projectId);
-  const session = [...machine?.sessions || [], ...machine?.archivedSessions || []]
+  const session = [...machine?.sessions || [], ...machine?.benchedSessions || [], ...machine?.archivedSessions || []]
     .find((entry) => entry.id === context.sessionId);
   if (context.projectId && !project) return 'Captured in a project that is no longer available';
   if (!context.projectId) return session ? `Captured in ${session.title}, outside any project` : 'Captured outside any project';

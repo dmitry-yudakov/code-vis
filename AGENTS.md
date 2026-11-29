@@ -30,12 +30,15 @@ Prefer a concise, functional UI that makes the next action clear. Avoid walls of
 
 ## Now
 
-Updated 2026-11-23. When a story ships, change the line that names it; each story file keeps its own
+Updated 2026-11-29. When a story ships, change the line that names it; each story file keeps its own
 `Status:`, so nothing here duplicates it.
 
 - **Development queue:** [docs/development-queue.md](docs/development-queue.md) — ordered work for
   agent sessions, with stable item IDs, completion criteria, and source stories. Use it when asked
   for the next ready item.
+- **Shipped:** [Story 158](stories/STORY-20261128-bench-sessions.md) — the three-dot menu beside the
+  conversation title offers Bench, Archive and Export. Benched work stays under its Arena project.
+  Resume opens the same conversation with its device-local draft.
 - **In flight:** [Story 155](stories/STORY-20261126-electron-desktop-client.md) — a Forge desktop
   client connects to an existing server and puts native window controls in CodeAI’s header.
   The November 27 follow-up restores the connection form after a stalled load and adds Cancel.

@@ -70,9 +70,9 @@ export async function executionChoices(config: AppConfig, snapshot: ExecutorSnap
   const [claude, codex] = await Promise.all([adapters.claude.checkHealth(), adapters.codex.checkHealth()]);
   return { local: { enabled: true, providers: publicProviders(snapshot.providers) }, docker: { enabled: config.dockerEnabled, providers: publicProviders({ claude, codex }) } };
 }
-export async function loadSession(config: AppConfig, id: string, archived = false): Promise<DurableSession> {
+export async function loadSession(config: AppConfig, id: string, archived = false, includeBenched = false): Promise<DurableSession> {
   const store = getSessionStore(config.dataDir, config.hostLabel);
-  try { return await store.getSession(id); }
+  try { return await store.getSession(id, { includeBenched }); }
   catch (error) {
     if (sessionStoreErrorCode(error) !== 'unknown') throw error;
     try {

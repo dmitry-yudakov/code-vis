@@ -272,7 +272,8 @@ export const chatMessageSchema = z.discriminatedUnion('role', [userMessageSchema
 
 /** The newest session format this build reads. A higher version belongs to a newer CodeAI. */
 export const RESIZED_TEXT_SESSION_VERSION = 20;
-export const MAX_READABLE_SESSION_VERSION = RESIZED_TEXT_SESSION_VERSION;
+export const BENCHED_SESSION_VERSION = 21;
+export const MAX_READABLE_SESSION_VERSION = BENCHED_SESSION_VERSION;
 export const STEERED_MESSAGE_SESSION_VERSION = 19;
 export const MCP_SESSION_VERSION = 18;
 export const SUSPENDED_TURN_SESSION_VERSION = 17;
@@ -328,7 +329,7 @@ const sessionBase = {
     z.literal(CONTEXT_USAGE_SESSION_VERSION),
     z.literal(AGENT_ARCHIVE_SESSION_VERSION),
     z.literal(ACTIVE_FILE_SESSION_VERSION), z.literal(SUSPENDED_TURN_SESSION_VERSION), z.literal(MCP_SESSION_VERSION), z.literal(STEERED_MESSAGE_SESSION_VERSION),
-    z.literal(RESIZED_TEXT_SESSION_VERSION),
+    z.literal(RESIZED_TEXT_SESSION_VERSION), z.literal(BENCHED_SESSION_VERSION),
   ]),
   allowAgentArchive: z.boolean().optional(),
   agentArchiveCheck: agentArchiveCheckSchema.optional(),
@@ -340,6 +341,7 @@ const sessionBase = {
   id: z.string().uuid(),
   title: z.string().trim().min(1).max(200),
   archivedAt: dateTime.optional(),
+  benchedAt: dateTime.optional(),
   projectId: z.string().uuid().optional(),
   repositories: z.array(repositoryBindingSchema).max(32),
   createdAt: dateTime,
@@ -354,6 +356,9 @@ const sessionBase = {
 function validateSession(
   value: {
     version: z.infer<typeof sessionBase.version>;
+    archivedAt?: string;
+    benchedAt?: string;
+    lastResumedAt?: string;
     allowAgentArchive?: boolean;
     agentArchiveCheck?: { messageId: string };
     creationReceipt?: { mcpLaunchFingerprint?: string };
@@ -375,6 +380,12 @@ function validateSession(
   },
   ctx: z.RefinementCtx,
 ): void {
+  if ((value.benchedAt || value.lastResumedAt) && value.version < BENCHED_SESSION_VERSION) {
+    ctx.addIssue({ code: 'custom', message: 'Session bench state requires format 21.', path: ['version'] });
+  }
+  if (value.benchedAt && value.archivedAt) {
+    ctx.addIssue({ code: 'custom', message: 'A benched session cannot also be archived.', path: ['benchedAt'] });
+  }
   if (value.version < AGENT_ARCHIVE_SESSION_VERSION && (value.allowAgentArchive !== undefined || value.agentArchiveCheck !== undefined)) {
     ctx.addIssue({ code: 'custom', message: 'Agent archiving requires format 15.', path: ['allowAgentArchive'] });
   }
@@ -529,6 +540,7 @@ function validateSession(
 }
 
 export const durableSessionSchema = z.object({
+  lastResumedAt: dateTime.optional(),
   creationReceipt: z.object({ requestId: z.string().uuid(), fingerprint: z.string().regex(/^[0-9a-f]{64}$/), mcpLaunchFingerprint: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict().optional(),
   ...sessionBase,
   participants: z.array(serverParticipantSchema).min(2).max(32),

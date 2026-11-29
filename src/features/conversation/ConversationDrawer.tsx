@@ -60,12 +60,13 @@ export function ConversationDrawer({
   status, composer, mode, unsupportedModes, modelChoices, modelSelection, attached, reports, images, files, onRemoveFile, markCounts, onSelectDiagram, onRetry,
   agentChoice, onAgentChoiceChange, onComposer, onModeChange, onModelSelectionChange, onSelectAgent, onMakePrimary, onAddAgent, onHandoff, onSend, onCancel, onRemoveAttachment, onRemoveReport,
   onAddImages, onRemoveImage, onOpenImage, onDecidePermission, onExecutePlan, onEditQueuedMessage, onSteer, onRemoveQueued,
-  onArchiveAllowedChange,
+  onArchiveAllowedChange, sessionActions,
   continuing, continuationUnavailable, instructions, repositoryContext, securityLevel, recovery, onContinue, onNewChat, onArchive, archiveDisabledReason, onToggleAttachment, onOpenHistory, onNewSketch, onOpenReports, paneControl,
 }: {
   open: boolean;
   visible?: boolean;
   paneControl?: ReactNode;
+  sessionActions?: ReactNode;
   turn?: TurnRecord;
   liveMessageId?: string;
   onEditQueuedMessage?(messageId: string, text: string, expectedText: string): Promise<void>;
@@ -326,7 +327,10 @@ export function ConversationDrawer({
     <Paper component="aside" square variant="elevation" elevation={0} className="conversation-drawer" aria-label="Conversation">
       <header>
         <div>
-          <strong>{session?.title || 'New session'}</strong>
+          <div className="conversation-title">
+            <strong title={session?.title}>{session?.title || 'New session'}</strong>
+            {visible && sessionActions}
+          </div>
           {repositoryContext && <p className="conversation-repository-context">{repositoryContext}</p>}
         </div>
         <div className="pane-header-actions">

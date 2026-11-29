@@ -9,7 +9,7 @@ import { machineAuthorization } from '@/server/machines/machineClient';
 import { executorSnapshotSchema } from '@/shared/machineSchema';
 import type { ArenaMachineSnapshot, ArenaSnapshot, ExecutorSnapshot, ProviderHealth } from '@/shared/types';
 import {
-  EXECUTOR_SNAPSHOT_BYTES, RUN_NOW_CAPABILITY_HEADER, WORKSPACE_STALE_MS, WORKSPACE_STREAM_TYPE, readWorkspaceStream,
+  BENCH_CAPABILITY_HEADER, EXECUTOR_SNAPSHOT_BYTES, RUN_NOW_CAPABILITY_HEADER, WORKSPACE_STALE_MS, WORKSPACE_STREAM_TYPE, readWorkspaceStream,
 } from '@/shared/workspaceStream';
 import { SnapshotFeed } from './snapshotFeed';
 import { subscribeWorkspaceChanges } from './workspaceChanges';
@@ -27,6 +27,7 @@ export function remoteProjection(connection: MachineConnection, snapshot: Execut
     ...(cached?.securityLevel === 'native' ? { securityLevel: 'native' as const } : {}),
     providers: online && cached ? cached.providers : { claude: unavailable, codex: unavailable },
     sessions: cached?.sessions ?? [], archivedSessions: cached?.archivedSessions ?? [],
+    benchedSessions: cached?.benchedSessions,
     runs: online && cached ? cached.runs : { active: [], recent: [] },
     ...(cached?.worktrees ? { worktrees: cached.worktrees } : {}),
   };
@@ -67,7 +68,7 @@ function subscribePeer(connection: MachineConnection, config: AppConfig, changed
     };
     try {
       const response = await fetch(`${connection.origin}/api/machine/snapshot`, {
-        headers: { Authorization: machineAuthorization(connection.credential), Accept: WORKSPACE_STREAM_TYPE, [RUN_NOW_CAPABILITY_HEADER]: 'true' },
+        headers: { Authorization: machineAuthorization(connection.credential), Accept: WORKSPACE_STREAM_TYPE, [RUN_NOW_CAPABILITY_HEADER]: 'true', [BENCH_CAPABILITY_HEADER]: 'true' },
         redirect: 'error', cache: 'no-store', signal: controller.signal,
       });
       if (!response.ok || !response.headers.get('content-type')?.includes(WORKSPACE_STREAM_TYPE)) {

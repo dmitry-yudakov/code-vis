@@ -26,6 +26,7 @@ type SourceFilter = ActivityActor['source'] | '';
 function ActivityRow({ entry, machine, onClose }: { entry: ActivityEntry; machine?: ArenaMachineSnapshot; onClose(): void }) {
   const session = machine?.sessions.find(item => item.id === entry.sessionId);
   const archived = machine?.archivedSessions.find(item => item.id === entry.sessionId);
+  const benched = machine?.benchedSessions?.find(item => item.id === entry.sessionId);
   const project = machine?.projects.find(item => item.id === entry.projectId);
   const mcp = entry.action === 'mcp.call' ? entry : undefined;
   const details = [
@@ -48,7 +49,7 @@ function ActivityRow({ entry, machine, onClose }: { entry: ActivityEntry; machin
     {(project || entry.sessionId) && <Typography variant="body2">
       {project?.name}{project && entry.sessionId && ' · '}
       {session ? <MuiLink component={Link} href={`/?session=${session.id}`} prefetch={false} onClick={onClose}>{session.title}</MuiLink>
-        : archived ? `${archived.title} · Archived` : entry.sessionId && `Session ${entry.sessionId.slice(0, 8)}`}
+        : benched ? `${benched.title} · Benched` : archived ? `${archived.title} · Archived` : entry.sessionId && `Session ${entry.sessionId.slice(0, 8)}`}
     </Typography>}
     {details.length > 0 && <Box component="details" sx={{ mt: 0.5, typography: 'body2' }}>
       <Box component="summary" sx={{ cursor: 'pointer', color: 'text.secondary', width: 'fit-content' }}>Details</Box>

@@ -31,8 +31,11 @@ export async function GET(request: Request): Promise<Response> {
     await autoArchiveSessions(config);
     const store = getSessionStore(config.dataDir, config.hostLabel);
     if (query.get('view') === 'summary') {
-      const sessions = (await store.listSessionSummaries()).filter(session => loose ? !session.projectId : !projectId || session.projectId === projectId);
-      return safeJsonResponse({ sessions: sessions.map(({ repositories: _repositories, firstAcceptedAt: _first, ...summary }) => summary) });
+      const sessions = (await store.listSessionSummaries({ includeBenched: true })).filter(session => loose ? !session.projectId : !projectId || session.projectId === projectId);
+      return safeJsonResponse({
+        sessions: sessions.filter(session => !session.benchedAt).map(({ repositories: _repositories, queuePredecessorSince: _first, ...summary }) => summary),
+        benchedSessionIds: sessions.filter(session => session.benchedAt).map(session => session.id),
+      });
     }
     const sessions = await store.listSessions({ projectId, loose });
     return safeJsonResponse({ sessions: sessions.map(publicSession) });

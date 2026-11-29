@@ -28,6 +28,7 @@ export interface ArenaProjectGroup {
   id: string;
   name: string;
   sessions: ArenaSessionCard[];
+  benchedSessions: ArenaSessionSummary[];
   updatedAt: string;
 }
 
@@ -191,13 +192,15 @@ export function groupArenaSessions(
     const groupId = session.projectId || 'none';
     const projectName = session.projectId ? projectNames.get(session.projectId) || 'Unknown project' : 'No project';
     const run = active.get(session.id);
-    const group = grouped.get(groupId) || {
+    const group: ArenaProjectGroup = grouped.get(groupId) || {
       id: groupId,
       name: projectName,
       sessions: [],
+      benchedSessions: [],
       updatedAt: lifecycleAt(session),
     };
-    group.sessions.push({
+    if (session.benchedAt) group.benchedSessions.push(session);
+    else group.sessions.push({
       session,
       projectName,
       state: machineOnline ? fresh && executionUnavailable(session, discovery) ? 'needs-you' : arenaSessionState(session, run, now) : 'offline',
@@ -211,7 +214,7 @@ export function groupArenaSessions(
   if (includeEmptyProjects) {
     for (const project of projects) {
       if (!grouped.has(project.id)) grouped.set(project.id, {
-        id: project.id, name: project.name, sessions: [], updatedAt: project.updatedAt,
+        id: project.id, name: project.name, sessions: [], benchedSessions: [], updatedAt: project.updatedAt,
       });
     }
   }

@@ -113,8 +113,8 @@ export function useWorkspaceViews(projectId?: string, machineId?: string) {
   const ensure = useCallback((sessionId: string) => {
     commit((current) => ensureWorkspaceView(current, scopeId, sessionId));
   }, [commit, scopeId]);
-  const reconcile = useCallback((sessionIds: readonly string[]) => {
-    const next = commit((current) => reconcileWorkspaceScope(current, scopeId, sessionIds));
+  const reconcile = useCallback((sessionIds: readonly string[], benchedIds?: readonly string[]) => {
+    const next = commit((current) => reconcileWorkspaceScope(current, scopeId, sessionIds, benchedIds));
     return getWorkspaceViewIds(next);
   }, [commit, scopeId]);
   const updateView = useCallback((sessionId: string, update: (current: DeviceViewState) => DeviceViewState) => {

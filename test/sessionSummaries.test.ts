@@ -20,6 +20,19 @@ afterEach(async () => {
 });
 
 describe('stat-validated session summaries', () => {
+  it('keeps a benched session discoverable under No project when its project is deleted', async () => {
+    const project = await store.createProject('Later');
+    const session = await store.createSession({ provider: 'claude', projectId: project.id });
+    await store.setSessionBenched(session.id, session.revision, true);
+    expect(await store.deleteProject(project.id, project.revision)).toEqual({ detachedSessionCount: 1 });
+    const [loose] = await store.listSessionSummaries({ includeBenched: true });
+    expect(loose).toMatchObject({ id: session.id, benchedAt: expect.any(String) });
+    expect(loose.projectId).toBeUndefined();
+    const resumed = await store.setSessionBenched(session.id, loose.revision, false);
+    expect(resumed.participants).toEqual(session.participants);
+    expect(resumed.projectId).toBeUndefined();
+  });
+
   it('refreshes participant context in compact summaries and preserves it after archive and restore', async () => {
     const session = await store.createSession({ provider: 'claude' });
     const roster = await store.addAgent(session.id, 'codex', 'reviewer', crypto.randomUUID());

@@ -191,11 +191,13 @@ export interface DurableSession {
    * version 7 plus images on user messages, written by the first message that carries one.
    * Version 9 adds Native writing modes and levels, only when a message needs them.
    */
-  version: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20;
+  version: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21;
   allowAgentArchive?: boolean;
   agentArchiveCheck?: AgentArchiveCheck;
   /** Server-only receipt; never included in public sessions. */
   creationReceipt?: { requestId: string; fingerprint: string; mcpLaunchFingerprint?: string };
+  /** Queue recovery must preserve the release of earlier waiters across Bench and Resume. */
+  lastResumedAt?: string;
   worktree?: SessionWorktree;
   /** Required from version 4; absent in version 3, whose execution is always local. */
   execution?: AgentExecution;
@@ -206,6 +208,7 @@ export interface DurableSession {
   title: string;
   /** Present only while the record lives in the host's archived-sessions directory. */
   archivedAt?: string;
+  benchedAt?: string;
   projectId?: string;
   repositories: RepositoryBinding[];
   createdAt: string;
@@ -567,6 +570,7 @@ export interface PublicSession {
   id: string;
   title: string;
   archivedAt?: string;
+  benchedAt?: string;
   projectId?: string;
   repositories: RepositoryBinding[];
   createdAt: string;
@@ -592,6 +596,7 @@ export interface ArenaSessionSummary {
   revision: number;
   title: string;
   archivedAt?: string;
+  benchedAt?: string;
   projectId?: string;
   repositoryCheckoutIds: string[];
   agents: Array<Pick<AgentParticipant, 'id' | 'displayName' | 'provider' | 'role' | 'contextUsage'>>;
@@ -766,6 +771,8 @@ export interface ExecutorSnapshot {
   providers: Record<AgentProvider, ProviderHealth>;
   sessions: ArenaSessionSummary[];
   archivedSessions: ArenaSessionSummary[];
+  /** Absent on executors that predate session benching. */
+  benchedSessions?: ArenaSessionSummary[];
   runs: RunDiscovery;
 }
 

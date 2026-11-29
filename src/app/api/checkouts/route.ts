@@ -16,7 +16,7 @@ export async function GET(request: Request): Promise<Response> {
     const store = getSessionStore(config.dataDir, config.hostLabel);
     const [checkouts, sessions, host] = await Promise.all([
       getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth).list(),
-      store.listSessionSummaries(),
+      store.listSessionSummaries({ includeBenched: true }),
       store.host(),
     ]);
     return safeJsonResponse({

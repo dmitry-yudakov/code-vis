@@ -95,7 +95,7 @@ export function ChatMessage({ message, theme, participants, activeDiagramId, det
           <div className="message-state">
             <span>{message.steeredRunId ? 'Steered active turn' : liveState === 'queued' ? 'Queued' : liveState === 'needs-you' ? 'Needs approval' : liveState ? 'Working' : message.status === 'sending' ? 'Checking delivery' : message.status}{message.delivery === 'possibly-sent' ? ' · delivery uncertain' : ''}</span>
             {liveState === 'queued' && !editing && <div className="message-state-actions">
-              {onRunNow && <Button type="button" disabled={runningNow} title="Skip the wait for earlier sessions to be archived."
+              {onRunNow && <Button type="button" disabled={runningNow} title="Skip the wait for earlier sessions to be benched or archived."
                 onClick={() => void runNow(onRunNow)}>{runningNow ? 'Starting…' : 'Run now'}</Button>}
               {onEditQueuedMessage && <Button type="button" aria-label="Edit message" disabled={runningNow} onClick={() => setEditing(true)}>Edit</Button>}
             </div>}

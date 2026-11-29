@@ -155,7 +155,7 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
         Queue requires the current checkout.
       </Typography>}
       {settings.waitForCheckout && (launcher.submitFailed || launcher.frozen) && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-        Starts after earlier sessions on this repository are archived.
+        Starts after earlier sessions on this repository are benched or archived.
       </Typography>}
       <Collapse in={settingsOpen} id={settingsId}>
         <div className="session-setup-fields">
@@ -212,14 +212,14 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
     <DialogActions sx={{ rowGap: 0.5 }}>
       {launcher.busy || !draft ? <Button autoFocus onClick={launcher.close}>Close</Button> : <>
         {activeProjectSessions > 0 && <Tooltip describeChild
-          title="Unarchived conversations in this project. Queue waits for earlier conversations on the same repository to be archived.">
+          title="Active conversations in this project. Queue waits for earlier conversations on the same repository to be benched or archived.">
           <Typography variant="caption" color="text.secondary" tabIndex={0} sx={{ mr: 'auto', width: { xs: '100%', sm: 'auto' } }}>
             {activeProjectSessions} active {activeProjectSessions === 1 ? 'session' : 'sessions'} in this project
           </Typography>
         </Tooltip>}
         {queueOffered && <Tooltip describeChild
-          title={queueRequested ? 'Enter. Starts after earlier sessions on this repository are archived.'
-            : 'Ctrl/Cmd+Enter. Starts after earlier sessions on this repository are archived.'}>
+          title={queueRequested ? 'Enter. Starts after earlier sessions on this repository are benched or archived.'
+            : 'Ctrl/Cmd+Enter. Starts after earlier sessions on this repository are benched or archived.'}>
           <span><Button variant={queueRequested ? 'contained' : 'outlined'} disabled={!canQueue}
             aria-keyshortcuts={queueRequested ? 'Enter Control+Enter Meta+Enter' : 'Control+Enter Meta+Enter'}
             onClick={() => void launcher.submit({ waitForCheckout: true })}>Queue session</Button></span>

@@ -784,7 +784,7 @@ Docker controls, and global-instructions defaults available. Available Docker pr
 appear as a count on the More gear, including while a conversation is open.
 Each project heading has a three-dot menu with **Rename project** and **Delete project**; these
 actions are also available in the workspace's project picker. Deleting a project keeps repository
-files and moves its active and archived conversations to **No project**. Deletion waits for active
+files and moves its active, benched, and archived conversations to **No project**. Deletion waits for active
 conversations to finish.
 Cards show Idle, Running, Needs you, Queued, or Failed state plus their repositories, agents, and
 latest activity. An inactive session can be archived from its card, or from inside it with
@@ -792,6 +792,14 @@ latest activity. An inactive session can be archived from its card, or from insi
 the toast offers **Undo archive** for ten seconds, and the **Archived** view lets you restore it
 intact later. A session with a reserved, queued, executing, or permission-blocked turn cannot be
 archived.
+
+To set an idle conversation aside for later, open it, click **⋯** beside its title, and choose
+**Bench session**. This **Session actions** menu also offers **Archive session** and
+**Export session**. Benching removes the conversation from the active list and the session tabs.
+In Arena, expand **Benched (count)** under the project and choose
+**Resume** to reopen the conversation with its history and this browser tab’s draft. Benched sessions
+stay there until resumed. Benching releases queued work that was waiting behind the session.
+
 **Allow agent to archive** in new-session **Settings** or **Session settings** (the horizontal
 three-dot button beside the chat input's model selector, which reveals the checkbox inline) enables
 a separate completion check after each successful reply. It defaults off for every session. The
@@ -804,7 +812,7 @@ decision archives the conversation and releases eligible queued work; uncertaint
 keep it open. Turning the checkbox off prevents pending decisions. Session settings show the check
 status. Checks run automatically after successful replies; **Archived by agent** entries retain the
 final reply and existing Restore.
-Conversations automatically move to **Archived** after more than **48 hours without saved activity**.
+Active conversations automatically move to **Archived** after more than **48 hours without saved activity**.
 Messages, canvas changes, and other saved session changes restart that clock; viewing or keeping a
 tab open does not. The workspace subscription schedules the next archive deadline on its owning
 machine; conversation loading also catches up after downtime. Restore preserves the complete conversation
@@ -1475,7 +1483,7 @@ instruction composer.
 The activity bar at the left edge picks the side panel's view: **Files**, **Repository** (with the working
 tree's change count), **History** for canvases, and, in CodeAI's own project, **Reports**. Pressing the shown
 view closes the panel. **Arena** and **Inbox** follow, and the gear at the bottom holds **More**:
-the theme, Export session, Archive session, and Build & restart where offered. The header ends with
+the theme, Export session, Bench session, Archive session, and Build & restart where offered. The header ends with
 three layout icons. **File view** shows the open file tabs. **Conversation** opens and closes the conversation and, while it is closed,
 carries pending approvals or unread replies as a badge. **Canvas** hides the canvas so the
 conversation takes the width, centred for reading; closing the conversation brings the canvas

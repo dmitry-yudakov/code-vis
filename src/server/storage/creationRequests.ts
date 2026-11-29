@@ -65,7 +65,7 @@ export async function inspectSessionCreation(request: SessionCreationRequest, co
       throw new SessionStoreError('conflict', 'Creation request id was already used with different choices.');
     }
     if (record.state === 'ready') {
-      try { return { session: await store.getSession(record.session.id) }; }
+      try { return { session: await store.getSession(record.session.id, { includeBenched: true }) }; }
       catch (error) {
         if (sessionStoreErrorCode(error) !== 'unknown') throw error;
         return { session: await store.getArchivedSession(record.session.id) };

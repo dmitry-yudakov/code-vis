@@ -16,6 +16,8 @@ export const automaticActivityActor: ActivityActor = { source: 'automatic' };
 export const activityLabels = {
   'session.create': 'Session created',
   'session.archive': 'Session archived',
+  'session.bench': 'Session benched',
+  'session.resume': 'Session resumed from bench',
   'session.archive.completed': 'Session auto-archived after completion',
   'session.archive.inactive': 'Session auto-archived after inactivity',
   'session.autoclose.enable': 'Automatic completion archive enabled',

@@ -299,6 +299,7 @@ export function reconcileWorkspaceScope(
   workspace: DeviceWorkspace,
   scopeId: string,
   availableSessionIds: readonly string[],
+  benchedSessionIds: readonly string[] = [],
 ): DeviceWorkspace {
   const current = getWorkspaceScope(workspace, scopeId);
   const available = new Set(availableSessionIds);
@@ -308,7 +309,8 @@ export function reconcileWorkspaceScope(
   const focusedSessionId = current.focusedSessionId && openSessionIds.includes(current.focusedSessionId)
     ? current.focusedSessionId
     : openSessionIds[0];
-  const views = Object.fromEntries(Object.entries(current.views).filter(([id]) => available.has(id)));
+  const retained = new Set([...available, ...benchedSessionIds]);
+  const views = Object.fromEntries(Object.entries(current.views).filter(([id]) => retained.has(id)));
   for (const id of openSessionIds) views[id] ||= emptyDeviceView();
   return {
     ...workspace,

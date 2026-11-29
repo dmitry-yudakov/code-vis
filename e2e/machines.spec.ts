@@ -171,7 +171,15 @@ test(`opens a ${securityLevel} executor session, streams, and preserves its offl
     expect(new URL(route.request().url()).pathname).toBe('/api/codeai-lifecycle');
     return route.fulfill({ json: { available: true, phase: 'idle', releaseId: 'home-release' } });
   });
+  await conversation.getByRole('button', { name: 'Session actions' }).click();
+  const headerBench = page.getByRole('menuitem', { name: 'Bench session' });
+  await expect(headerBench).toBeDisabled();
+  await expect(headerBench).toHaveAccessibleDescription('Update CodeAI on the execution machine to enable benching.');
+  await page.keyboard.press('Escape');
   await page.locator('.more-menu > button').click();
+  const bench = page.getByRole('button', { name: 'Bench session', exact: true });
+  await expect(bench).toBeDisabled();
+  await expect(bench).toHaveAccessibleDescription('Update CodeAI on the execution machine to enable benching.');
   await page.getByRole('button', { name: 'Build & restart CodeAI' }).click();
   const restart = page.getByRole('dialog', { name: 'Build and restart CodeAI?' });
   await expect(restart).toContainText('installed CodeAI checkout');

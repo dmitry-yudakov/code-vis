@@ -50,6 +50,7 @@ const arenaSessionSummarySchema = z.object({
   revision: z.number().int().nonnegative(),
   title: z.string().trim().min(1).max(200),
   archivedAt: dateTime.optional(),
+  benchedAt: dateTime.optional(),
   projectId: z.string().uuid().optional(),
   repositoryCheckoutIds: z.array(z.string().trim().min(1).max(128)).max(32),
   agents: z.array(z.object({
@@ -109,6 +110,7 @@ export const executorSnapshotSchema = z.object({
   providers: z.object({ claude: providerHealthSchema, codex: providerHealthSchema }).strict(),
   sessions: z.array(arenaSessionSummarySchema).max(1_000),
   archivedSessions: z.array(arenaSessionSummarySchema).max(1_000),
+  benchedSessions: z.array(arenaSessionSummarySchema).max(1_000).optional(),
   runs: z.object({
     active: z.array(runDescriptorSchema).max(40),
     recent: z.array(runDescriptorSchema).max(200),

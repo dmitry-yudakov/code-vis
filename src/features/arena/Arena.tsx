@@ -1,6 +1,10 @@
 'use client';
 
 import Button from '@mui/material/Button';
+import Box from '@mui/material/Box';
+import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
+import ListItemText from '@mui/material/ListItemText';
 import ButtonBase from '@mui/material/ButtonBase';
 import IconButton from '@mui/material/IconButton';
 import Alert from '@mui/material/Alert';
@@ -106,6 +110,7 @@ export function Arena({
   onManageProject,
   onArchiveSession,
   onRestoreSession,
+  onResumeSession,
   onRunNow,
   onDecidePermission,
   onAcknowledge,
@@ -126,6 +131,7 @@ export function Arena({
   onManageProject(machineId: string, project: DurableProject, action: ProjectAction): void;
   onArchiveSession(machineId: string, session: ArenaSessionSummary): Promise<boolean>;
   onRestoreSession(machineId: string, session: ArenaSessionSummary): Promise<boolean>;
+  onResumeSession(machine: ArenaMachineSnapshot, session: ArenaSessionSummary): Promise<void>;
   onRunNow(machineId: string, runId: string): Promise<void>;
   onDecidePermission(machineId: string, runId: string, requestId: string, decision: 'allow' | 'deny'): Promise<void>;
   onAcknowledge(itemIds: string[]): void;
@@ -141,6 +147,7 @@ export function Arena({
   const [deciding, setDeciding] = useState<string>();
   const [archiving, setArchiving] = useState<string>();
   const [restoring, setRestoring] = useState<string>();
+  const [resuming, setResuming] = useState<string>();
   const [starting, setStarting] = useState<string[]>([]);
   const [archiveLimit, setArchiveLimit] = useState(ARENA_ARCHIVE_PAGE_SIZE);
   const [projectDrag, setProjectDrag] = useState<{ machineId: string; projectId: string; targetId?: string }>();
@@ -205,11 +212,11 @@ export function Arena({
       {section === 'sessions' ? (
         <div className={`arena-groups ${tiles ? 'arena-tiles' : ''}`} role="tabpanel">
           <span className="sr-only" role="status">{moveAnnouncement}</span>
-          {!sessions.length && !machines.some(machine => machine.projects.length) && <div className="arena-empty"><h2>No active sessions</h2><p>Create a project or start a new session.</p></div>}
+          {!sessions.length && !machines.some(machine => machine.projects.length || machine.benchedSessions?.length) && <div className="arena-empty"><h2>No active sessions</h2><p>Create a project or start a new session.</p></div>}
           {machines.map((machine) => {
             const machineId = machine.machine.id;
             const online = machine.machine.state === 'online';
-            const groups = groupArenaSessions(machine.projects, machine.sessions, machine.runs, online, machine.snapshotFresh !== false, true, activeOrder.get(machineId), now);
+            const groups = groupArenaSessions(machine.projects, [...machine.sessions, ...(machine.benchedSessions ?? [])], machine.runs, online, machine.snapshotFresh !== false, true, activeOrder.get(machineId), now);
             const projectsById = new Map(machine.projects.map(project => [project.id, project]));
             const orderedProjects = groups.filter(group => projectsById.has(group.id));
             const drag = projectDrag?.machineId === machineId ? projectDrag : undefined;
@@ -326,7 +333,7 @@ export function Arena({
                               </ListItemButton>
                             </Tooltip>
                             {runNowId ? <Button type="button" className="arena-card-run-now" size="small" loading={starting.includes(key)}
-                              title="Skip the wait for earlier sessions to be archived."
+                              title="Skip the wait for earlier sessions to be benched or archived."
                               onClick={() => {
                                 setStarting(value => [...value, key]);
                                 void onRunNow(machine.machine.id, runNowId).finally(() => setStarting(value => value.filter(item => item !== key)));
@@ -343,6 +350,21 @@ export function Arena({
                         );
                       })}
                     </div>
+                    {group.benchedSessions.length > 0 && <Box component="details" sx={{ mt: 1, typography: 'body2' }}>
+                      <Box component="summary" sx={{ cursor: 'pointer', color: 'text.secondary', py: 0.5 }}>
+                        Benched ({group.benchedSessions.length})
+                      </Box>
+                      <List dense disablePadding>
+                        {group.benchedSessions.map(item => <ListItem key={item.id} disableGutters sx={{ gap: 1 }}>
+                          <ListItemText primary={item.title} sx={{ overflowWrap: 'anywhere' }} />
+                          <Button size="small" aria-label={`Resume ${item.title}`} disabled={!online || Boolean(resuming)}
+                            loading={resuming === actionKey(machineId, item.id)} onClick={() => {
+                              setResuming(actionKey(machineId, item.id));
+                              void onResumeSession(machine, item).finally(() => setResuming(undefined));
+                            }}>Resume</Button>
+                        </ListItem>)}
+                      </List>
+                    </Box>}
                   </Paper>
                   );
                 })}

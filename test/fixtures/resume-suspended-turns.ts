@@ -12,7 +12,7 @@ async function main() {
       const store = getSessionStore(getConfig().dataDir);
       const session = await store.getSession(sessionId);
       await store.archiveSession(sessionId, session.revision);
-      runRegistry.sessionArchived(sessionId);
+      runRegistry.releaseSessionBlockers(sessionId);
     }
     if (process.env.CODEAI_TEST_LEAVE_QUEUED !== '1') {
       await Promise.all(runRegistry.currentRuns.map(run => runRegistry.wait(run.runId)));

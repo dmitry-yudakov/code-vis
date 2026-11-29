@@ -53,9 +53,9 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
       await expect.poll(() => messages).toBe(1);
       await expect(dialog).toBeHidden();
       await expect(notices.getByText('Queueing session…', { exact: true })).toBeVisible();
-      await expect(notices.getByText('Session queued. It will start after earlier sessions are archived.', { exact: true })).toHaveCount(0);
+      await expect(notices.getByText('Session queued. It will start after earlier sessions are benched or archived.', { exact: true })).toHaveCount(0);
       releaseMessage();
-      await expect(page.getByText('Session queued. It will start after earlier sessions are archived.', { exact: true })).toBeVisible();
+      await expect(page.getByText('Session queued. It will start after earlier sessions are benched or archived.', { exact: true })).toBeVisible();
       await expect(notices.getByText('Queueing session…', { exact: true })).toHaveCount(0);
       await expect(page).toHaveURL(/\/arena$/);
       expect(creations).toBe(1);
@@ -114,7 +114,7 @@ for (const recovery of ['rejected', 'uncertain'] as const) {
       if (recovery === 'uncertain') await expect(dialog.getByRole('textbox')).toBeDisabled();
       await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
       await expect(dialog).toBeHidden();
-      await expect(page.getByText('Session queued. It will start after earlier sessions are archived.', { exact: true })).toBeVisible();
+      await expect(page.getByText('Session queued. It will start after earlier sessions are benched or archived.', { exact: true })).toBeVisible();
       expect(creations).toHaveLength(2);
       for (const creation of creations) expect(creation).toMatchObject({ allowAgentArchive: true });
       if (recovery === 'uncertain') expect(creations[1]).toEqual(creations[0]);
@@ -228,6 +228,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     machine.sessions.push(session);
     machine.sessions.push({ ...session, id: crypto.randomUUID(), projectId: otherProject.id });
     machine.archivedSessions.push({ ...session, id: crypto.randomUUID(), archivedAt: new Date().toISOString() });
+    machine.benchedSessions = [{ ...session, id: crypto.randomUUID(), benchedAt: new Date().toISOString() }];
     await page.route('**/api/arena', route => fulfillArenaSnapshot(route, { json: snapshot }));
     await page.goto('/arena');
     await page.getByRole('button', { name: `New session in ${project.name}`, exact: true }).click();
@@ -237,7 +238,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     await dialog.getByRole('button', { name: 'Settings', exact: true }).focus();
     await page.keyboard.press('Tab');
     await expect(actions.getByText('1 active session in this project', { exact: true })).toBeFocused();
-    await expect(page.getByRole('tooltip', { name: /^Unarchived conversations/ })).toBeVisible();
+    await expect(page.getByRole('tooltip', { name: /^Active conversations in this project/ })).toBeVisible();
     await dialog.getByRole('textbox').fill('Next task');
     await dialog.getByRole('button', { name: 'Queue session', exact: true }).hover();
     await expect(page.getByRole('tooltip', { name: /^Ctrl\/Cmd\+Enter/ })).toBeVisible();
@@ -305,7 +306,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     await expect(queue).toBeEnabled();
     await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeEnabled();
     await queue.hover();
-    await expect(page.getByRole('tooltip')).toHaveText('Ctrl/Cmd+Enter. Starts after earlier sessions on this repository are archived.');
+    await expect(page.getByRole('tooltip')).toHaveText('Ctrl/Cmd+Enter. Starts after earlier sessions on this repository are benched or archived.');
     await message.focus();
     await message.fill('');
     await expect(queue).toBeDisabled();
@@ -372,7 +373,7 @@ for (const recovery of ['rejected', 'uncertain', 'edit-and-send'] as const) {
       await expect(dialog.getByRole('button', { name: 'Queue session', exact: true })).toBeDisabled();
       await expect(dialog.getByRole('button', { name: 'Create and open', exact: true })).toBeEnabled();
       await message.fill('Start the edited task now');
-      await expect(dialog.getByText('Starts after earlier sessions on this repository are archived.', { exact: true })).toHaveCount(0);
+      await expect(dialog.getByText('Starts after earlier sessions on this repository are benched or archived.', { exact: true })).toHaveCount(0);
       await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeEnabled();
       await message.press('Enter');
     } else await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
@@ -422,7 +423,7 @@ test('a task queued inside an open conversation remains idle across reload and f
     expect(await response.headerValue('X-CodeAI-Run-State')).toBe('queued');
     activeRunIds.push((await response.headerValue('X-CodeAI-Run-Id'))!);
     await expect(dialog).toBeHidden();
-    await expect(page.getByText('Session queued. It will start after earlier sessions are archived.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Session queued. It will start after earlier sessions are benched or archived.', { exact: true })).toBeVisible();
     await expect(page).toHaveURL(`/?session=${current.id}`);
     await expect(composer).toHaveValue('Keep this conversation draft');
     await page.reload();

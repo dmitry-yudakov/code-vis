@@ -16,10 +16,11 @@ export async function localExecutorSnapshot(config = getConfig()): Promise<Execu
     store.host(),
     store.listProjects(),
     getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth).list(),
-    store.listSessionSummaries(),
+    store.listSessionSummaries({ includeBenched: true }),
     store.listSessionSummaries({ archived: true }),
     cachedLocalProviderHealth(config),
   ]);
+  const summaries = sessions.map(({ repositories, queuePredecessorSince, ...summary }) => summary);
   return {
     worktrees: await worktreeCapability(config),
     machine,
@@ -28,8 +29,9 @@ export async function localExecutorSnapshot(config = getConfig()): Promise<Execu
     checkouts,
     recentCheckoutIds: recentCheckoutIds(checkouts, sessions, machine.id),
     providers,
-    sessions: sessions.map(({ repositories, firstAcceptedAt, ...summary }) => summary),
-    archivedSessions: archivedSessions.map(({ repositories, firstAcceptedAt, ...summary }) => summary),
+    sessions: summaries.filter(session => !session.benchedAt),
+    benchedSessions: summaries.filter(session => session.benchedAt),
+    archivedSessions: archivedSessions.map(({ repositories, queuePredecessorSince, ...summary }) => summary),
     runs: runRegistry.list(),
   };
 }

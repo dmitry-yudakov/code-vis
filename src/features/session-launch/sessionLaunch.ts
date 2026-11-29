@@ -90,6 +90,7 @@ export async function launchSession(attempt: LaunchAttempt<AgentMode>, localMach
   }
   const session = attempt.session;
   if (session.archivedAt) throw new LaunchFailure('This session is archived. Open it in Archived to restore it, or clear setup.', true);
+  if (session.benchedAt) throw new LaunchFailure('This session is benched. Resume it from Arena, or clear setup.', true);
   const text = launchText(content);
   if (!text) return { session, started: false };
   if (!session.repositories.some((binding) => binding.role === 'primary')) {

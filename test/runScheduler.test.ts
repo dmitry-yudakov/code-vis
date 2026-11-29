@@ -127,7 +127,7 @@ describe('machine run scheduler', () => {
     const saving = registry.runNow(selected.runId);
     await scheduled();
     const cancelling = registry.cancel(selected.runId, true);
-    registry.sessionArchived('earlier');
+    registry.releaseSessionBlockers('earlier');
     expect(selected.cancelQueued).not.toHaveBeenCalled();
     finishSave();
     await saving;
@@ -157,12 +157,12 @@ describe('machine run scheduler', () => {
     registry.finish(later.runId); await scheduled();
     expect(followup.execute).toHaveBeenCalledOnce();
     registry.finish(followup.runId);
-    registry.sessionArchived(currentId); await scheduled();
+    registry.releaseSessionBlockers(currentId); await scheduled();
     expect(first.execute).toHaveBeenCalledOnce();
     expect(second.execute).not.toHaveBeenCalled();
     registry.finish(first.runId); await scheduled();
     expect(second.execute).not.toHaveBeenCalled();
-    registry.sessionArchived(firstId); await scheduled();
+    registry.releaseSessionBlockers(firstId); await scheduled();
     expect(second.execute).toHaveBeenCalledOnce();
     registry.finish(second.runId); await scheduled();
   });
@@ -183,7 +183,7 @@ describe('machine run scheduler', () => {
     expect(registry.list().active.find(run => run.runId === runId)).toMatchObject({ state: 'queued', mode: 'ask' });
     registry.finish(current.runId); await scheduled();
     expect(execute).not.toHaveBeenCalled();
-    registry.sessionArchived(sessionId); await scheduled();
+    registry.releaseSessionBlockers(sessionId); await scheduled();
     expect(execute).toHaveBeenCalledOnce();
   });
 
@@ -198,7 +198,7 @@ describe('machine run scheduler', () => {
       access: 'read', waitForCheckout: true, blockedBySessions: [idle], cancel: vi.fn() });
     registry.activate(runId, { execute, cancelQueued: async () => undefined, editQueued });
     const saving = registry.editQueuedMessage(runId, 'Revised idea', 'Original idea');
-    registry.sessionArchived(idle); await scheduled();
+    registry.releaseSessionBlockers(idle); await scheduled();
     expect(execute).not.toHaveBeenCalled();
     expect(await registry.editQueuedMessage(runId, 'Other device', 'Original idea')).toMatchObject({ ok: false, status: 409 });
     finishEdit();
@@ -229,7 +229,7 @@ describe('machine run scheduler', () => {
     settle();
     await saved;
     await scheduled();
-    registry.sessionArchived('idle'); await scheduled();
+    registry.releaseSessionBlockers('idle'); await scheduled();
     expect(execute).not.toHaveBeenCalled();
     finishCancel();
     expect(await cancelling).toBe('accepted');
@@ -257,7 +257,7 @@ describe('machine run scheduler', () => {
     const later = turn(registry, { checkoutId: 'a', waitForCheckout: true, blockedBySessions: ['saved-session'] });
     registry.release('failed-followup'); await scheduled();
     expect(later.execute).not.toHaveBeenCalled();
-    registry.sessionArchived('saved-session'); await scheduled();
+    registry.releaseSessionBlockers('saved-session'); await scheduled();
     expect(later.execute).toHaveBeenCalledOnce();
   });
 
@@ -297,7 +297,7 @@ describe('machine run scheduler', () => {
     const idea = turn(registry, { checkoutPath: '/repos/a', waitForCheckout: true, blockedBySessions: ['idle'] });
     const recover = registry.acquireCheckoutWrite('/repos/a');
     expect(recover).toBeTypeOf('function');
-    registry.sessionArchived('idle'); await scheduled();
+    registry.releaseSessionBlockers('idle'); await scheduled();
     expect(idea.execute).not.toHaveBeenCalled();
     recover!(); await scheduled();
     expect(idea.execute).toHaveBeenCalledOnce(); registry.finish(idea.runId);
@@ -305,7 +305,7 @@ describe('machine run scheduler', () => {
     const admission = registry.acquireWorktreeCreation();
     if (!admission.acquired) throw new Error('Creation refused');
     expect(admission.lease.acquireScopes(['/repos/a'])).toEqual({ acquired: true });
-    registry.sessionArchived('other'); await scheduled();
+    registry.releaseSessionBlockers('other'); await scheduled();
     expect(parked.execute).not.toHaveBeenCalled();
     admission.lease.release(); await scheduled();
     expect(parked.execute).toHaveBeenCalledOnce();

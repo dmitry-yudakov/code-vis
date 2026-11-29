@@ -65,6 +65,7 @@ import { ARENA_SECTION_PATHS, arenaSectionForPathname } from '@/features/arena/r
 import { useArena } from '@/features/arena/useArena';
 import { useArenaReplies, type ArenaReplyOptions } from '@/features/arena/useArenaReplies';
 import { ConversationDrawer } from '@/features/conversation/ConversationDrawer';
+import { SessionActionsMenu } from '@/features/conversation/SessionActionsMenu';
 import { DiagramNavigator } from '@/features/diagram/components/DiagramNavigator';
 import { CanvasWorkspace, type CanvasSnapshot } from '@/features/diagram/components/CanvasWorkspace';
 import { prepareImageForSend } from '@/features/diagram/annotations/imageCanvas';
@@ -216,8 +217,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [refreshingArena, setRefreshingArena] = useState(false);
   const [creatingArenaProject, setCreatingArenaProject] = useState(false);
   useEffect(() => { if (!arenaOpen) setCreatingArenaProject(false); }, [arenaOpen]);
-  const arenaMachinesRef = useRef(arena.machines);
-  arenaMachinesRef.current = arena.machines;
+  const arenaMachinesRef = arena.machinesRef;
   const apiPath = useCallback(
     (path: string) => machineApiPath(path, machineId, localMachineId),
     [localMachineId, machineId],
@@ -229,13 +229,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const selectedProject = useMemo(() => projects.find((project) => project.id === projectId), [projectId, projects]);
   const projectWorkspace = !sessionId && Boolean(selectedProject);
   const projectScope = JSON.stringify([machineId, projectId]);
-  const reconciledArchiveRevisions = useRef(new Map<string, number>());
+  const lifecycleRevisions = useRef(new Map<string, { revision: number; active: boolean }>());
+  const lifecycleGeneration = useRef(0);
+  const recordLifecycleRevision = useCallback((key: string, revision: number, active: boolean) => {
+    if ((lifecycleRevisions.current.get(key)?.revision ?? -1) >= revision) return;
+    lifecycleRevisions.current.set(key, { revision, active });
+    lifecycleGeneration.current++;
+  }, []);
   const sessionChoicesRef = useRef<ArenaSessionSummary[]>([]);
   const sessionChoicesScope = useRef<string | undefined>(undefined);
   const sessionChoices = useMemo(() => {
     const choices = new Map((sessionList.scope === projectScope ? sessionList.items : []).map(item => [item.id, item]));
     for (const summary of arena.machines.find(item => item.machine.id === machineId)?.sessions || []) {
-      const archivedRevision = reconciledArchiveRevisions.current.get(JSON.stringify([machineId, summary.id])) ?? -1;
+      const archivedRevision = lifecycleRevisions.current.get(JSON.stringify([machineId, summary.id]))?.revision ?? -1;
       if (summary.projectId === projectId && summary.revision >= archivedRevision
         && summary.revision >= (choices.get(summary.id)?.revision ?? -1)) choices.set(summary.id, summary);
     }
@@ -285,7 +291,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   // Kept apart from health, which a remote machine's catalog replaces; the count is this machine's.
   const [newerFormatSessions, setNewerFormatSessions] = useState(0);
   const [newerFormatNoticeDismissed, setNewerFormatNoticeDismissed] = useState(false);
-  const [archivingSessionIds, setArchivingSessionIds] = useState<string[]>([]);
+  const [closingSessionIds, setClosingSessionIds] = useState<string[]>([]);
   const [inlineSetupRequest, setInlineSetupRequest] = useState<{ machineId: string; projectId: string; sessionId: string }>();
   const [participantBusy, setParticipantBusy] = useState(false);
   const [preparingSends, setPreparingSends] = useState<string[]>([]);
@@ -574,7 +580,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (prior && prior.machineId === sourceMachineId && snapshot.revision < prior.revision) return prior;
     const hydrated = { ...(history ? mergeSessionPage({ session: snapshot, history }, prior, workspace.getView(snapshot.id))
       : hydrateSession(snapshot, prior, workspace.getView(snapshot.id))), machineId: sourceMachineId };
-    const archivedRevision = reconciledArchiveRevisions.current.get(JSON.stringify([sourceMachineId, snapshot.id]));
+    const archivedRevision = lifecycleRevisions.current.get(JSON.stringify([sourceMachineId, snapshot.id]))?.revision;
     // Restore also records its revision here: an active snapshot at that revision is current.
     if (archivedRevision !== undefined && snapshot.revision < archivedRevision) return hydrated;
     if (sourceMachineId !== machineIdRef.current || snapshot.projectId !== projectIdRef.current) return hydrated;
@@ -867,6 +873,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             : data.error || 'Could not load this conversation.');
         }
         saved = data.session;
+        if (saved.revision < (lifecycleRevisions.current.get(JSON.stringify([targetMachineId, saved.id]))?.revision ?? -1)) {
+          setNavigationRetry(value => value + 1);
+          return;
+        }
         history = data.history;
         targetProjectId = saved.projectId;
       } else {
@@ -921,80 +931,91 @@ export function AppShell({ children }: { children: ReactNode }) {
     let current = true;
     if (!sessionsRef.current.some(item => item.id === focusedSessionIdRef.current)) setLoading(true);
     const query = projectId ? `projectId=${encodeURIComponent(projectId)}` : 'loose=true';
-    void fetch(apiPath(`/api/sessions?${query}&view=summary`), { cache: 'no-store' })
-      .then(async response => {
-        const data = await response.json() as { sessions?: ArenaSessionSummary[]; error?: string };
+    const read = async () => {
+      while (current) {
+        const generation = lifecycleGeneration.current;
+        const response = await fetch(apiPath(`/api/sessions?${query}&view=summary`), { cache: 'no-store' });
+        const data = await response.json() as { sessions?: ArenaSessionSummary[]; benchedSessionIds?: string[]; error?: string };
         if (!response.ok) throw new Error(data.error || 'Could not load sessions.');
-        return data.sessions || [];
-      })
-      .then(summaries => {
+        // Reconciliation can prune drafts. A listing captured before Bench or Resume is obsolete.
+        if (generation !== lifecycleGeneration.current) continue;
         if (!current) return;
-        const active = summaries.filter(item => item.revision >= (reconciledArchiveRevisions.current.get(JSON.stringify([machineId, item.id])) ?? -1));
+        const active = (data.sessions ?? []).filter(item => item.revision >= (lifecycleRevisions.current.get(JSON.stringify([machineId, item.id]))?.revision ?? -1));
         setSessionList({ scope: JSON.stringify([machineId, projectId]), items: active });
         const ids = new Set(active.map(item => item.id));
         // Retain content already loaded by the URL resolver; the list contains no transcripts.
         const retained = sessionsRef.current.filter(item => ids.has(item.id) && item.machineId === machineId && item.projectId === projectId);
         sessionsRef.current = retained;
         setSessions(retained);
-        panelLayout.reconcile(workspace.reconcile([...ids]));
+        panelLayout.reconcile(workspace.reconcile([...ids], data.benchedSessionIds));
         supersede('sessions-load');
         setLoading(false);
-      })
-      .catch((error: unknown) => {
-        if (!current) return;
-        notifyError(error, 'Sessions could not be loaded.', 'sessions-load');
-        setLoading(false);
-      });
+        return;
+      }
+    };
+    void read().catch((error: unknown) => {
+      if (!current) return;
+      notifyError(error, 'Sessions could not be loaded.', 'sessions-load');
+      setLoading(false);
+    });
     return () => { current = false; };
   }, [apiPath, catalogReady, machineId, navigationReady, panelLayout.reconcile, projectId, workspace.ready, workspace.reconcile]);
 
   useEffect(() => {
     if (!localMachineId || !workspace.ready) return;
-    let archivedFocus: { machineId: string; projectId?: string; sessionId: string } | undefined;
+    let closedFocus: { machineId: string; projectId?: string; sessionId: string; benched: boolean } | undefined;
     for (const owner of arena.machines) {
-      // Offline projections are cached evidence and cannot confirm a conversation is still archived.
+      // Offline projections are cached evidence and cannot confirm a conversation is still closed.
       if (owner.machine.state !== 'online') continue;
-      for (const archived of owner.archivedSessions) {
-        const key = JSON.stringify([owner.machine.id, archived.id]);
-        const loaded = sessionsRef.current.find((item) => item.machineId === owner.machine.id && item.id === archived.id);
-        const reconciledRevision = reconciledArchiveRevisions.current.get(key) || 0;
+      for (const active of owner.sessions) {
+        const key = JSON.stringify([owner.machine.id, active.id]);
+        if (lifecycleRevisions.current.get(key)?.active === false) recordLifecycleRevision(key, active.revision, true);
+      }
+      for (const closed of [...owner.archivedSessions, ...(owner.benchedSessions ?? [])]) {
+        const key = JSON.stringify([owner.machine.id, closed.id]);
+        const loaded = sessionsRef.current.find((item) => item.machineId === owner.machine.id && item.id === closed.id);
+        const reconciledRevision = lifecycleRevisions.current.get(key)?.revision || 0;
         // A poll started before Restore may finish after its newer response.
-        if ((loaded?.revision || 0) > archived.revision
-          || reconciledRevision > archived.revision) continue;
-        if (reconciledRevision === archived.revision && !loaded) continue;
-        reconciledArchiveRevisions.current.set(key, archived.revision);
-        workspace.closeInProject(archived.projectId, archived.id,
+        if ((loaded?.revision || 0) > closed.revision
+          || reconciledRevision > closed.revision) continue;
+        if (reconciledRevision === closed.revision && !loaded) continue;
+        recordLifecycleRevision(key, closed.revision, false);
+        workspace.closeInProject(closed.projectId, closed.id,
           owner.machine.id === localMachineId ? undefined : owner.machine.id);
-        if (loaded && archived.agentArchiveCheck?.status === 'archived') {
-          notify({ key: `archive:${archived.id}`, tone: 'success', message: `Archived by agent: “${archived.title}”.`,
-            actions: [{ label: 'Restore', onSelect: () => void restoreSessionRef.current(owner.machine.id, archived) }] });
+        if (loaded && closed.agentArchiveCheck?.status === 'archived') {
+          notify({ key: `archive:${closed.id}`, tone: 'success', message: `Archived by agent: “${closed.title}”.`,
+            actions: [{ label: 'Restore', onSelect: () => void restoreSessionRef.current(owner.machine.id, closed) }] });
         }
-        if (loaded && owner.machine.id === machineId && focusedSessionIdRef.current === archived.id && navigationKeyRef.current.startsWith('/?')) {
-          archivedFocus = { machineId: owner.machine.id, projectId: archived.projectId, sessionId: archived.id };
+        if (loaded && owner.machine.id === machineId && focusedSessionIdRef.current === closed.id && navigationKeyRef.current.startsWith('/?')) {
+          closedFocus = { machineId: owner.machine.id, projectId: closed.projectId, sessionId: closed.id, benched: Boolean(closed.benchedAt) };
         }
-        if (owner.machine.id === machineId && archived.projectId === projectId) {
-          setSessionList(current => current.items.some(item => item.id === archived.id)
-            ? { ...current, items: current.items.filter(item => item.id !== archived.id) } : current);
+        if (owner.machine.id === machineId && closed.projectId === projectId) {
+          setSessionList(current => current.items.some(item => item.id === closed.id)
+            ? { ...current, items: current.items.filter(item => item.id !== closed.id) } : current);
         }
-        if (owner.machine.id === machineId && archived.projectId === projectId && loaded) {
-          const next = sessionsRef.current.filter((item) => item.id !== archived.id);
+        if (owner.machine.id === machineId && closed.projectId === projectId && loaded) {
+          const next = sessionsRef.current.filter((item) => item.id !== closed.id);
           sessionsRef.current = next;
           setSessions(next);
-          if (focusedSessionIdRef.current === archived.id) setRepositoryTree(undefined);
+          if (focusedSessionIdRef.current === closed.id) setRepositoryTree(undefined);
         }
-        runControllers.current.get(archived.id)?.abort();
-        removeRun(archived.id);
-        setRunOutcome(archived.id);
+        runControllers.current.get(closed.id)?.abort();
+        removeRun(closed.id);
+        setRunOutcome(closed.id);
       }
     }
-    if (archivedFocus) {
+    if (closedFocus) {
       // One snapshot can archive several tabs; choose focus only after reconciling all of them.
-      const nextFocus = workspace.getScopeInProject(archivedFocus.projectId,
-        archivedFocus.machineId === localMachineId ? undefined : archivedFocus.machineId)?.focusedSessionId;
-      navigateWorkspace({ sessionId: nextFocus, projectId: archivedFocus.projectId, machineId: archivedFocus.machineId }, true);
-      if (archivedFocus.projectId && !sessionsRef.current.length) setInlineSetupRequest({ ...archivedFocus, projectId: archivedFocus.projectId });
+      const scope = closedFocus;
+      const nextFocus = workspace.getScopeInProject(scope.projectId,
+        scope.machineId === localMachineId ? undefined : scope.machineId)?.focusedSessionId
+        ?? (scope.benched ? arena.machines.find(owner => owner.machine.id === scope.machineId)
+          ?.sessions.find(item => item.projectId === scope.projectId)?.id : undefined);
+      if (closedFocus.benched && !nextFocus) { router.replace(ARENA_SECTION_PATHS.sessions); return; }
+      navigateWorkspace({ sessionId: nextFocus, projectId: closedFocus.projectId, machineId: closedFocus.machineId }, true);
+      if (!closedFocus.benched && closedFocus.projectId && !sessionsRef.current.length) setInlineSetupRequest({ ...closedFocus, projectId: closedFocus.projectId });
     }
-  }, [arena.machines, localMachineId, machineId, projectId, removeRun, setRunOutcome, workspace.closeInProject, workspace.getScopeInProject, workspace.ready, notify, navigateWorkspace]);
+  }, [arena.machines, localMachineId, machineId, projectId, recordLifecycleRevision, removeRun, setRunOutcome, workspace.closeInProject, workspace.getScopeInProject, workspace.ready, notify, navigateWorkspace, router]);
 
   useEffect(() => {
     const current = sessionsRef.current;
@@ -2399,7 +2420,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const arenaInbox = buildMultiMachineInbox(arena.machines, arena.deviceState);
   const arenaUnread = unreadArenaAttention(arenaInbox);
   const arenaReplies = useArenaReplies(localMachineId, lifecycle.busy ? 'CodeAI is restarting. Your draft is kept.' : undefined, {
-    archive: (targetMachineId, target) => archiveArenaSession(targetMachineId, target),
+    archive: (targetMachineId, target) => removeActiveSession(targetMachineId, target),
     newChat: async (targetMachineId, target, options) => {
       const agent = findAgentParticipant(target.participants, target.primaryAgentId);
       if (!agent) return false;
@@ -2453,7 +2474,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const launchNavigation = useRef('');
   launchNavigation.current = JSON.stringify([pathname, machineId, projectId, sessionId]);
   const announceLaunch = (result: import('@/features/session-launch/sessionLaunch').LaunchResult, settings: LaunchSettings) => notify({
-    key: `launch:${result.session.id}`, tone: 'success', message: result.queued ? 'Session queued. It will start after earlier sessions are archived.'
+    key: `launch:${result.session.id}`, tone: 'success', message: result.queued ? 'Session queued. It will start after earlier sessions are benched or archived.'
       : result.started && settings.waitForCheckout && result.queued === undefined ? 'Session submitted. Open it to check progress.'
       : result.started ? 'Session started in the background.' : 'Session created.',
     actions: [{ label: 'Open session', onSelect: () => { void openLaunchedSession(result.session, settings); } }],
@@ -2462,6 +2483,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     try {
       const target = arena.machines.find((entry) => entry.machine.id === settings.machineId);
       if (!target || target.machine.state !== 'online') throw new Error('The session’s machine is offline. Find it in Arena when it reconnects.');
+      if (saved.benchedAt) { router.push(ARENA_SECTION_PATHS.sessions); return; }
       if (saved.archivedAt) { router.push('/arena/archived'); return; }
       const api = (path: string) => machineApiPath(path, settings.machineId, localMachineId);
       const [sessionResponse, projectsResponse, checkoutsResponse] = await Promise.all([
@@ -2555,26 +2577,27 @@ export function AppShell({ children }: { children: ReactNode }) {
     setImmersiveActive(active);
   }, [launcher.invalidateCapture]);
 
-  const archiveArenaSession = useCallback(async (
+  const removeActiveSession = useCallback(async (
     targetMachineId: string, target: Pick<ArenaSessionSummary, 'id' | 'revision' | 'title' | 'projectId'>,
+    action: 'archive' | 'bench' = 'archive',
   ): Promise<boolean> => {
     try {
-      const response = await fetch(machineApiPath(`/api/sessions/${encodeURIComponent(target.id)}/archive`, targetMachineId, localMachineId), {
+      const response = await fetch(machineApiPath(`/api/sessions/${encodeURIComponent(target.id)}/${action}`, targetMachineId, localMachineId), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ expectedRevision: target.revision }),
+        body: JSON.stringify({ expectedRevision: target.revision, ...(action === 'bench' ? { benched: true } : {}) }),
       });
       const data = await response.json().catch(() => ({})) as { session?: ArenaSessionSummary; error?: string };
       if (!response.ok || !data.session) {
         await arena.refresh();
-        throw new Error(data.error || 'Could not archive the session.');
+        throw new Error(data.error || `Could not ${action} the session.`);
       }
       const archiveKey = JSON.stringify([targetMachineId, target.id]);
-      const latestRevision = Math.max(reconciledArchiveRevisions.current.get(archiveKey) ?? 0,
+      const latestRevision = Math.max(lifecycleRevisions.current.get(archiveKey)?.revision ?? 0,
         sessionsRef.current.find(item => item.machineId === targetMachineId && item.id === target.id)?.revision ?? 0);
-      // A Restore on another view may already have superseded a delayed archive response.
+      // A Restore or Resume on another view may already have superseded a delayed archive response.
       if (data.session.revision < latestRevision) { await arena.refresh(); return true; }
-      reconciledArchiveRevisions.current.set(archiveKey, data.session.revision);
+      recordLifecycleRevision(archiveKey, data.session.revision, false);
       const targetWorkspaceMachineId = targetMachineId !== localMachineId ? targetMachineId : undefined;
       workspace.closeInProject(target.projectId, target.id, targetWorkspaceMachineId);
       if (targetMachineId === machineIdRef.current && target.id === focusedSessionIdRef.current && navigationKeyRef.current.startsWith('/?')) {
@@ -2584,11 +2607,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         const remaining = choices.filter(item => item.id !== target.id);
         const nextFocus = remaining[Math.min(Math.max(index, 0), remaining.length - 1)]?.id;
         if (nextFocus) workspace.openInProject(target.projectId, nextFocus, undefined, targetWorkspaceMachineId);
-        navigateWorkspace({ sessionId: nextFocus, projectId: target.projectId, machineId: targetMachineId }, true);
+        if (!nextFocus && action === 'bench') router.replace(ARENA_SECTION_PATHS.sessions);
+        else navigateWorkspace({ sessionId: nextFocus, projectId: target.projectId, machineId: targetMachineId }, true);
       }
       if (targetMachineId === machineIdRef.current && target.projectId === projectIdRef.current) {
         const next = sessionsRef.current.filter((item) => item.id !== target.id);
-        if (!next.length && target.projectId && focusedSessionIdRef.current === target.id && navigationKeyRef.current.startsWith('/?')) {
+        if (action === 'archive' && !next.length && target.projectId && focusedSessionIdRef.current === target.id && navigationKeyRef.current.startsWith('/?')) {
           setInlineSetupRequest({ machineId: targetMachineId, projectId: target.projectId, sessionId: target.id });
         }
         sessionsRef.current = next;
@@ -2599,7 +2623,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       removeRun(target.id);
       setRunOutcome(target.id);
       const archived = { ...data.session, machineId: targetMachineId };
-      notify({
+      if (action === 'bench') notify({ tone: 'success', message: `Benched “${target.title}”.` });
+      else notify({
         key: `archive:${target.id}`,
         tone: 'success',
         message: `Archived “${target.title}”. You can restore it from the Arena archive.`,
@@ -2608,33 +2633,40 @@ export function AppShell({ children }: { children: ReactNode }) {
       await arena.refresh();
       return true;
     } catch (error) {
-      notifyError(error, 'Could not archive the session.');
+      notifyError(error, `Could not ${action} the session.`);
       return false;
     }
-  }, [arena.refresh, localMachineId, machineId, navigateWorkspace, projectId, removeRun, setRunOutcome, workspace.closeInProject, workspace.openInProject]);
+  }, [arena.refresh, localMachineId, machineId, navigateWorkspace, projectId, recordLifecycleRevision, removeRun, router, setRunOutcome, workspace.closeInProject, workspace.openInProject]);
 
   const restoreArenaSession = useCallback(async (targetMachineId: string, target: ArenaSessionSummary): Promise<boolean> => {
+    const resume = Boolean(target.benchedAt);
+    const action = resume ? 'resume' : 'restore';
     try {
-      const response = await fetch(machineApiPath(`/api/sessions/${encodeURIComponent(target.id)}/restore`, targetMachineId, localMachineId), {
+      const response = await fetch(machineApiPath(`/api/sessions/${encodeURIComponent(target.id)}/${resume ? 'bench' : 'restore'}`, targetMachineId, localMachineId), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ expectedRevision: target.revision }),
+        body: JSON.stringify({ expectedRevision: target.revision, ...(resume ? { benched: false } : {}) }),
       });
       const data = await response.json().catch(() => ({})) as { session?: ArenaSessionSummary; error?: string };
       if (!response.ok || !data.session) {
         await arena.refresh();
-        throw new Error(data.error || 'Could not restore the session.');
+        throw new Error(data.error || `Could not ${action} the session.`);
       }
-      reconciledArchiveRevisions.current.set(JSON.stringify([targetMachineId, data.session.id]), data.session.revision);
-      if (targetMachineId === machineId && data.session.projectId === projectId) await refreshSession(data.session.id);
-      notify({ key: `archive:${target.id}`, tone: 'success', message: `Restored “${data.session.title}”.` });
+      const key = JSON.stringify([targetMachineId, data.session.id]);
+      if (data.session.revision < (lifecycleRevisions.current.get(key)?.revision ?? -1)) { await arena.refresh(); return false; }
+      recordLifecycleRevision(key, data.session.revision, true);
+      if (!resume && targetMachineId === machineId && data.session.projectId === projectId) await refreshSession(data.session.id);
+      if (!resume) notify({ key: `archive:${target.id}`, tone: 'success', message: `Restored “${data.session.title}”.` });
       await arena.refresh();
-      return true;
+      // The refresh can observe a later Bench or Archive before React reconciles the new snapshot.
+      const owner = arenaMachinesRef.current.find(machine => machine.machine.id === targetMachineId);
+      const closed = owner?.benchedSessions?.find(item => item.id === target.id) ?? owner?.archivedSessions.find(item => item.id === target.id);
+      return lifecycleRevisions.current.get(key)?.active === true && (!closed || closed.revision < data.session.revision);
     } catch (error) {
-      notifyError(error, 'Could not restore the session.');
+      notifyError(error, `Could not ${action} the session.`);
       return false;
     }
-  }, [arena.refresh, localMachineId, machineId, projectId, refreshSession]);
+  }, [arena.refresh, arenaMachinesRef, localMachineId, machineId, projectId, recordLifecycleRevision, refreshSession]);
   // Undo runs seconds after the archive, so it reaches the restore of that moment, not of the archive's.
   const restoreSessionRef = useRef(restoreArenaSession);
   restoreSessionRef.current = restoreArenaSession;
@@ -2974,7 +3006,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     const live = Boolean(runsBySession[item.id]) || preparingSends.includes(item.id) || reconnectingSends.includes(item.id)
       || immersiveMachine?.runs.active.some(run => run.sessionId === item.id);
     const reason = live ? 'Wait for this turn to finish.'
-      : archivingSessionIds.includes(item.id) ? 'Archiving this session…' : undefined;
+      : closingSessionIds.includes(item.id) ? 'Saving session status…' : undefined;
     return reason ? [[item.id, reason]] : [];
   }));
   const archiveSessionDisabledReasons = Object.fromEntries(sessionChoices.flatMap(item => {
@@ -2984,19 +3016,24 @@ export function AppShell({ children }: { children: ReactNode }) {
   }));
   const archiveSessionDisabledReason = sessionId ? archiveSessionDisabledReasons[sessionId] : undefined;
   const canArchiveSession = Boolean(session) && !archiveSessionDisabledReason;
-  const archiveOpenSession = async (targetSessionId = sessionId) => {
+  const benchDisabledReason = !immersiveMachine ? 'Waiting for session status.'
+    : archiveSessionDisabledReason || (!immersiveMachine.benchedSessions
+      ? 'Update CodeAI on the execution machine to enable benching.' : undefined);
+  const closeActiveSession = async (targetSessionId = sessionId, action: 'archive' | 'bench' = 'archive') => {
     const target = sessionChoices.find(item => item.id === targetSessionId);
     const targetMachineId = machineId || localMachineId;
     if (!target || !targetMachineId || archiveSessionDisabledReasons[target.id]) return false;
     // Nothing refetches an open session that another device changed; the Arena poll carries its newer revision.
     const revision = Math.max(target.revision, immersiveMachine?.sessions.find((item) => item.id === target.id)?.revision ?? 0);
-    setArchivingSessionIds(current => [...current, target.id]);
+    setClosingSessionIds(current => [...current, target.id]);
     try {
-      return await archiveArenaSession(targetMachineId, { ...target, revision });
+      return await removeActiveSession(targetMachineId, { ...target, revision }, action);
     } finally {
-      setArchivingSessionIds(current => current.filter(id => id !== target.id));
+      setClosingSessionIds(current => current.filter(id => id !== target.id));
     }
   };
+  const archiveOpenSession = (id = sessionId) => closeActiveSession(id);
+  const benchOpenSession = () => closeActiveSession(session?.id, 'bench');
   // Only the session workspace has a canvas to hide; the Arena and the welcome screen keep the frame.
   const canvasHidden = !loading && !arenaOpen && Boolean(session || projectWorkspace) && panelLayout.canvasHidden;
   const reportsOffered = Boolean(reports.available && reports.projectId);
@@ -3270,7 +3307,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               } : undefined,
               onOpen: (choice) => { clearImmersiveAttentionRoute(); openImmersiveSession(choice); },
               onInspect: inspectImmersiveAttention,
-              onArchive: archiveArenaSession,
+              onArchive: removeActiveSession,
               onRestore: restoreArenaSession,
               onAcknowledge: arena.acknowledge,
               onRefresh: arena.refresh,
@@ -3404,6 +3441,20 @@ export function AppShell({ children }: { children: ReactNode }) {
             else panelLayout.toggleSide(view, sideView);
           }}
           more={<>
+            {!arenaOpen && session && <>
+              <Button type="button" variant="text" color="inherit" disabled={Boolean(benchDisabledReason)}
+                aria-describedby={benchDisabledReason ? 'bench-disabled-reason' : undefined} onClick={() => {
+                  moreMenuRef.current?.close();
+                  void benchOpenSession();
+                }}>Bench session</Button>
+              {benchDisabledReason && <p id="bench-disabled-reason">{benchDisabledReason}</p>}
+              <Button type="button" variant="text" color="inherit" disabled={!canArchiveSession} title={archiveSessionDisabledReason} onClick={() => {
+                moreMenuRef.current?.close();
+                void archiveOpenSession();
+              }}>Archive session</Button>
+              <Button type="button" variant="text" color="inherit" onClick={() => void exportCompleteSession()}>Export session</Button>
+              <Divider />
+            </>}
             <Button onClick={() => { moreMenuRef.current?.close(); setObserverOpen(true); }}>Observer</Button>
             {compact && <>
               <DeviceMenu />
@@ -3435,15 +3486,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {Object.entries(LIGHT_THEMES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </NativeSelect>
             </FormControl>}
-            {!arenaOpen && session && <Button type="button" variant="text" color="inherit" onClick={() => void exportCompleteSession()}>Export session</Button>}
-            {!arenaOpen && session && (
-              <Button
-                type="button" variant="text" color="inherit" disabled={!canArchiveSession} title={archiveSessionDisabledReason} onClick={() => {
-                  moreMenuRef.current?.close();
-                  void archiveOpenSession();
-                }}
-              >Archive session</Button>
-            )}
             {!compact && vrUnavailable && <><Divider /><p><strong>VR unavailable</strong>{vrUnavailable}</p></>}
             {lifecycle.available && <CodeAiLifecycleMenu lifecycle={lifecycle} onRequest={() => {
               moreMenuRef.current?.close();
@@ -3577,8 +3619,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           onNewProjectSession={launcher.openForProject}
           onProjectLogo={(machineId, project) => setProjectLogoTarget({ machineId, project })}
           onManageProject={(machineId, project, action) => setProjectManagementTarget({ machineId, project, action })}
-          onArchiveSession={archiveArenaSession}
+          onArchiveSession={removeActiveSession}
           onRestoreSession={restoreArenaSession}
+          onResumeSession={async (owner, target) => {
+            if (await restoreArenaSession(owner.machine.id, target) && navigationKeyRef.current === navigationKey) openArenaSession(owner, target);
+          }}
           onRunNow={runQueuedSession}
           onDecidePermission={decideArenaPermission}
           onAcknowledge={arena.acknowledge}
@@ -3671,6 +3716,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               open={panelLayout.conversationOpen || maximized === 'conversation'}
               visible={panelLayout.conversationShown}
               paneControl={paneControl('conversation', 'Conversation')}
+              sessionActions={<SessionActionsMenu key={`${machineId}:${session.id}`}
+                onBench={benchOpenSession} onArchive={() => archiveOpenSession()} onExport={exportCompleteSession}
+                benchDisabledReason={benchDisabledReason} archiveDisabledReason={archiveSessionDisabledReason} />}
               session={session}
               onLoadEarlier={loadEarlierMessages}
               onLoadMessage={loadMessageDetails}

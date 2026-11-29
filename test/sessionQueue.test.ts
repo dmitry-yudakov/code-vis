@@ -18,7 +18,9 @@ function message(session: DurableSession): UserMessage {
 
 describe('queued session storage and scope', () => {
   it('rebuilds predecessors from first acceptance, retaining newer follow-ups and conservative timestamp ties', async () => {
-    const store = new SessionStore(await mkdtemp(path.join(os.tmpdir(), 'codeai-queue-order-')));
+    const store = new SessionStore(await mkdtemp(path.join(os.tmpdir(), 'codeai-queue-order-')), {
+      now: () => new Date('2026-11-18T13:00:00.000Z'),
+    });
     try {
       const project = await store.createProject('Main', ['main']);
       const target = await store.createSession({ projectId: project.id, provider: 'claude' });
@@ -35,12 +37,18 @@ describe('queued session storage and scope', () => {
       const followup = { ...message(earlier), createdAt: '2026-11-18T12:00:03.000Z' };
       await store.appendUserMessage(earlier.id, followup);
       const sessions = await store.listSessionSummaries();
-      expect(sessions.find(session => session.id === earlier.id)?.firstAcceptedAt).toBe('2026-11-18T12:00:00.000Z');
+      expect(sessions.find(session => session.id === earlier.id)?.queuePredecessorSince).toBe('2026-11-18T12:00:00.000Z');
       const checkout = { id: 'main', name: 'Main', relativePath: 'main', realPath: '/repos/main' };
       const registry = { refresh: async () => [] };
       expect((await sessionQueueBlockers(sessions, target, checkout, registry, cutoff)).sort()).toEqual([earlier.id, sameTime.id].sort());
       // Ordinary admission still uses every currently saved conversation.
       expect(await sessionQueueBlockers(sessions, target, checkout, registry)).toHaveLength(3);
+      const prior = await store.getSession(earlier.id);
+      const parked = await store.setSessionBenched(prior.id, prior.revision, true);
+      await store.setSessionBenched(prior.id, parked.revision, false);
+      const resumed = await store.listSessionSummaries();
+      expect(await sessionQueueBlockers(resumed, target, checkout, registry, cutoff)).toEqual([sameTime.id]);
+      expect(await sessionQueueBlockers(resumed, target, checkout, registry)).toHaveLength(3);
     } finally { await store.close(); }
   });
 

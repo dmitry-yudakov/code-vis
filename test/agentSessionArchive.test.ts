@@ -114,6 +114,21 @@ describe('agent session archive permission', () => {
     expect(saved.agentArchiveCheck).toBeUndefined();
   });
 
+  it('discards an outstanding completion decision after Bench and Resume', async () => {
+    const { store, session, input } = await fixture();
+    mocks.run.mockImplementationOnce(async () => {
+      const checking = await store.getSession(session.id);
+      const parked = await store.setSessionBenched(session.id, checking.revision, true);
+      await store.setSessionBenched(session.id, parked.revision, false);
+      return { finalText: 'ARCHIVE' };
+    });
+    await checkSessionCompletion(input);
+    const saved = await store.getSession(session.id);
+    expect(saved.agentArchiveCheck).toBeUndefined();
+    expect(saved.allowAgentArchive).toBe(true);
+    expect(saved.messages).toEqual(session.messages);
+  });
+
   it('retains cross-device permission/check metadata ahead of an older full snapshot', async () => {
     const { session } = await fixture();
     const snapshot = publicSession(session);
@@ -130,7 +145,7 @@ describe('agent session archive permission', () => {
 describe('separate session completion inference', () => {
   it.each(['claude', 'codex'] as const)('archives a completed %s session with a fresh isolated request and restores the final answer', async provider => {
     const { store, session, reply, registry, input } = await fixture(provider);
-    const notify = vi.spyOn(registry, 'sessionArchived');
+    const notify = vi.spyOn(registry, 'releaseSessionBlockers');
     await checkSessionCompletion(input);
     const saved = await store.getArchivedSession(session.id);
     expect(saved.messages).toEqual(session.messages);
@@ -238,7 +253,7 @@ describe('separate session completion inference', () => {
 
   it('leaves an archive write failure recoverable and releases its lease for retry', async () => {
     const { store, session, registry, input } = await fixture();
-    const notify = vi.spyOn(registry, 'sessionArchived');
+    const notify = vi.spyOn(registry, 'releaseSessionBlockers');
     vi.spyOn(store, 'archiveSession').mockRejectedValueOnce(new Error('disk unavailable'));
     await checkSessionCompletion(input);
     const kept = await store.getSession(session.id);

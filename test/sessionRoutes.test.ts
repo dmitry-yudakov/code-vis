@@ -86,6 +86,7 @@ import { PUT as PUT_ANNOTATION } from '@/app/api/sessions/[sessionId]/annotation
 import { PUT as PUT_PINS } from '@/app/api/sessions/[sessionId]/pins/route';
 import { PUT as PUT_REPOSITORIES } from '@/app/api/sessions/[sessionId]/repositories/route';
 import { POST as ARCHIVE_SESSION } from '@/app/api/sessions/[sessionId]/archive/route';
+import { POST as BENCH_SESSION } from '@/app/api/sessions/[sessionId]/bench/route';
 import { POST as RESTORE_SESSION } from '@/app/api/sessions/[sessionId]/restore/route';
 import { POST as POST_MESSAGE } from '@/app/api/agent/message/route';
 import { SessionStore, publicSession, serverAgent } from '@/server/storage/sessionStore';
@@ -185,7 +186,7 @@ describe('session snapshot and mutation routes', () => {
     expect(summaries).toHaveLength(1);
     expect(summaries[0]).not.toHaveProperty('messages');
     expect(summaries[0]).not.toHaveProperty('repositories');
-    expect(summaries[0]).not.toHaveProperty('firstAcceptedAt');
+    expect(summaries[0]).not.toHaveProperty('queuePredecessorSince');
     const recent = await (await read('?view=recent')).json();
     expect(recent.session.messages).toHaveLength(20);
     expect(recent.history.before).toBe(stored.messages[30].id);
@@ -292,12 +293,44 @@ describe('session snapshot and mutation routes', () => {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody(session)),
       }));
       expect(response.status).toBe(409);
-      expect((await response.json()).error).toContain('being archived');
+      expect((await response.json()).error).toContain('Check its status in Arena');
       expect(routeState.runnersCreated).toBe(0);
       expect((await (await GET_SESSION(new Request('http://localhost'), context(session.id))).json()).session.messages).toEqual([]);
     } finally {
       release();
     }
+  });
+
+  it('releases queue dependencies only after an idle session has been successfully benched', async () => {
+    const session = await createViaRoute('checkout-a');
+    const bench = (expectedRevision: number, benched: boolean) => BENCH_SESSION(new Request('http://localhost', {
+      method: 'POST', body: JSON.stringify({ expectedRevision, benched }),
+    }), context(session.id));
+    const waiter = crypto.randomUUID();
+    const execute = vi.fn(() => new Promise<void>(() => undefined));
+    expect(runRegistry.reserve({ runId: waiter, sessionId: crypto.randomUUID(), participantId: 'agent', providerKey: waiter,
+      checkoutId: 'checkout-a', access: 'read', waitForCheckout: true, blockedBySessions: [session.id], cancel() {} }).accepted).toBe(true);
+    runRegistry.activate(waiter, { execute, cancelQueued: async () => undefined });
+    try {
+      expect((await bench(session.revision + 1, true)).status).toBe(409);
+      const busy = crypto.randomUUID();
+      expect(runRegistry.reserve({ runId: busy, sessionId: session.id, participantId: session.primaryAgentId,
+        providerKey: busy, checkoutId: 'checkout-a', access: 'read', cancel() {} }).accepted).toBe(true);
+      try { expect((await bench(session.revision, true)).status).toBe(409); }
+      finally { runRegistry.release(busy); }
+      expect(execute).not.toHaveBeenCalled();
+      const response = await bench(session.revision, true);
+      expect(response.status).toBe(200);
+      const parked = (await response.json()).session;
+      expect(execute).toHaveBeenCalledOnce();
+      const rejected = await POST_MESSAGE(new Request('http://localhost/api/agent/message', {
+        method: 'POST', body: JSON.stringify(requestBody(session)),
+      }));
+      expect(rejected.status).toBe(409);
+      expect((await rejected.json()).error).toContain('Resume it from Arena');
+      expect((await bench(parked.revision, false)).status).toBe(200);
+      expect((await readActivity(routeState.dataDir))?.entries.map(entry => entry.action)).toEqual(['session.resume', 'session.bench', 'session.create']);
+    } finally { runRegistry.finish(waiter, false); }
   });
 
   it.each([3, 4] as const)('lists and hydrates version %i public snapshots, then applies revisioned canvas operations', async (version) => {

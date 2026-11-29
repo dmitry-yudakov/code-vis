@@ -176,6 +176,10 @@ describe('scoped running-server MCP bridge', () => {
       expect(retry.body).toMatchObject({ sessionId: launched.body.sessionId, runId: launched.body.runId });
       const saved = await getSessionStore(config.dataDir).getSession(retry.body.sessionId);
       expect(saved.messages).toHaveLength(1);
+      await getSessionStore(config.dataDir).setSessionBenched(saved.id, saved.revision, true);
+      expect((await secureCall('create_session', input)).body).toMatchObject({
+        accepted: true, sessionId: saved.id, runId: launched.body.runId, benchedAt: expect.any(String),
+      });
       expect(mocks.submissions).toBe(1);
 
       const partialInput = { ...input, creationRequestId: randomUUID(), firstMessage: { ...input.firstMessage, messageId: randomUUID() } };
@@ -311,6 +315,10 @@ describe('scoped running-server MCP bridge', () => {
     expect((await call('send_message', send)).body.runId).toBe(accepted.body.runId); expect(mocks.submissions).toBe(1);
     for (const patch of [{ effort: 'low' }, { participantId: session.primaryAgentId }, { text: 'Changed' }]) expect((await call('send_message', { ...send, ...patch })).status).toBe(409);
     saved = await store.getSession(session.id); expect(saved.participants).toHaveLength(3);
+    await store.setSessionBenched(saved.id, saved.revision, true);
+    expect((await call('send_message', send)).body.runId).toBe(accepted.body.runId);
+    expect((await call('send_message', { ...send, messageId: randomUUID() })).status).toBe(409);
+    expect(mocks.submissions).toBe(1);
   });
   it('reclaims revoked polling-only listings before admitting another grant', async () => {
     const store = getSessionStore(getConfig().dataDir);

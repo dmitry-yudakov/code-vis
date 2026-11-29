@@ -35,7 +35,7 @@ async function sweep(store: SessionStore, config: AppConfig, now: number): Promi
       const current = await store.getSession(session.id);
       if (current.messages.some(message => message.role === 'user' && message.turn?.lifecycle === 'suspended')) continue;
       await store.archiveSession(session.id, session.revision, undefined, undefined, automaticActivityActor);
-      runRegistry.sessionArchived(session.id);
+      runRegistry.releaseSessionBlockers(session.id);
     } catch (error) {
       const code = sessionStoreErrorCode(error);
       // A newer saved change or another completed sweep wins; reconsider on the next request.

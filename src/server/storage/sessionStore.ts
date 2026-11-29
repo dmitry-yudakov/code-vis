@@ -17,7 +17,7 @@ import {
   NATIVE_MODE_SESSION_VERSION, REPORT_EVIDENCE_SESSION_VERSION, SESSION_SETUP_VERSION, durableProjectSchema, durableSessionSchema,
   legacyDurableSessionSchema, previousDurableSessionSchema, publicSessionSchema, agentContextUsageSchema, CONTEXT_USAGE_SESSION_VERSION,
   projectLogoSchema, repositoryBindingSchema, AGENT_ARCHIVE_SESSION_VERSION, ACTIVE_FILE_SESSION_VERSION, SUSPENDED_TURN_SESSION_VERSION, MCP_SESSION_VERSION, STEERED_MESSAGE_SESSION_VERSION,
-  hasSizedText, RESIZED_TEXT_SESSION_VERSION,
+  hasSizedText, RESIZED_TEXT_SESSION_VERSION, BENCHED_SESSION_VERSION,
 } from '@/shared/sessionSchema';
 import { LOCAL_CODEX_ISOLATION_MESSAGE, isolatesLocalCodex } from '@/shared/globalInstructions';
 import { isNativeMessage } from '@/shared/agentModes';
@@ -226,6 +226,7 @@ export function publicSession(session: DurableSession): PublicSession {
     participants: publicParticipants(session),
   };
   delete snapshot.creationReceipt;
+  delete snapshot.lastResumedAt;
   for (const message of snapshot.messages) {
     if (message.role === 'user') delete message.mcpFingerprint;
     if (message.role === 'user' && message.turn) message.turn = repairClaudeActivity(message.turn);
@@ -248,6 +249,7 @@ export function arenaSessionSummary(session: DurableSession): ArenaSessionSummar
     revision: session.revision,
     title: session.title,
     ...(session.archivedAt ? { archivedAt: session.archivedAt } : {}),
+    ...(session.benchedAt ? { benchedAt: session.benchedAt } : {}),
     ...(session.projectId ? { projectId: session.projectId } : {}),
     repositoryCheckoutIds: session.repositories.map((repository) => repository.checkoutId),
     agents: session.participants.flatMap((participant) => participant.kind === 'agent' ? [{
@@ -278,7 +280,7 @@ export function arenaSessionSummary(session: DurableSession): ArenaSessionSummar
 }
 
 /** Repository bindings stay server-local for recent-checkout ordering. Only the bounded excerpt is retained. */
-type StoredSessionSummary = ArenaSessionSummary & Pick<DurableSession, 'repositories'> & { firstAcceptedAt?: string };
+type StoredSessionSummary = ArenaSessionSummary & Pick<DurableSession, 'repositories'> & { queuePredecessorSince?: string };
 
 export function serverAgent(
   session: DurableSession,
@@ -467,7 +469,7 @@ export class SessionStore {
         );
       }
       const [activeSessions, archivedSessions] = await Promise.all([
-        this.listSessions(),
+        this.listSessions({ includeBenched: true }),
         this.listArchivedSessions(),
       ]);
       const sessions = [...activeSessions, ...archivedSessions].filter((session) => session.projectId === id);
@@ -491,10 +493,11 @@ export class SessionStore {
     });
   }
 
-  async listSessions(filter: { projectId?: string; loose?: boolean } = {}): Promise<DurableSession[]> {
+  async listSessions(filter: { projectId?: string; loose?: boolean; includeBenched?: boolean } = {}): Promise<DurableSession[]> {
     await this.openStore();
     const sessions = await this.listSessionDirectory(this.sessionsDirectory, false);
     return sessions
+      .filter(session => filter.includeBenched || !session.benchedAt)
       .filter((session) => (
         filter.loose ? !session.projectId : !filter.projectId || session.projectId === filter.projectId
       ))
@@ -514,7 +517,7 @@ export class SessionStore {
   }
 
   /** Each poll stats files, reading and validating only changed histories. Concurrent polls share reads. */
-  async listSessionSummaries({ archived = false } = {}): Promise<StoredSessionSummary[]> {
+  async listSessionSummaries({ archived = false, includeBenched = false } = {}): Promise<StoredSessionSummary[]> {
     await this.openStore();
     const directory = archived ? this.archivedSessionsDirectory : this.sessionsDirectory;
     const names = await this.boundedSessionFileNames(directory);
@@ -530,8 +533,10 @@ export class SessionStore {
         if (cached?.stamp !== stamp) {
           const value = this.readSessionFile(file).then(session => {
             const first = session.messages.find(message => message.role === 'user');
+            const firstAcceptedAt = first?.turn?.acceptedAt ?? first?.createdAt;
             return { ...arenaSessionSummary(session), repositories: session.repositories,
-              firstAcceptedAt: first?.turn?.acceptedAt ?? first?.createdAt };
+              queuePredecessorSince: session.lastResumedAt && firstAcceptedAt && session.lastResumedAt > firstAcceptedAt
+                ? session.lastResumedAt : firstAcceptedAt };
           }).catch(skipNewerFormat).catch(error => {
             // Do not let one failed read poison retries, or evict a newer in-flight version.
             if (this.sessionSummaries.get(file)?.value === value) this.sessionSummaries.delete(file);
@@ -548,7 +553,7 @@ export class SessionStore {
       }
     }));
     return structuredClone(summaries.filter((session): session is StoredSessionSummary => (
-      session !== undefined && Boolean(session.archivedAt) === archived
+      session !== undefined && Boolean(session.archivedAt) === archived && (includeBenched || !session.benchedAt)
     )).sort((left, right) => (
       (right.archivedAt || right.updatedAt).localeCompare(left.archivedAt || left.updatedAt)
     )));
@@ -564,12 +569,13 @@ export class SessionStore {
     return scans.reduce((total, scan) => total + scan.newerFormat, 0);
   }
 
-  async getSession(id: string): Promise<DurableSession> {
+  async getSession(id: string, { includeBenched = false } = {}): Promise<DurableSession> {
     if (!/^[0-9a-f-]{36}$/i.test(id)) throw new SessionStoreError('unknown', 'Unknown session');
     await this.openStore();
     try {
       const session = await this.readSessionFile(this.sessionPath(id));
       if (session.archivedAt) throw new SessionStoreError('unknown', 'Unknown session');
+      if (session.benchedAt && !includeBenched) throw new SessionStoreError('conflict', 'This session is benched. Resume it from Arena.');
       return session;
     } catch (error) {
       if (isMissing(error)) throw new SessionStoreError('unknown', 'Unknown session');
@@ -629,6 +635,26 @@ export class SessionStore {
         requestId: agentCheckId });
       return structuredClone(archived);
     });
+  }
+
+  async setSessionBenched(id: string, expectedRevision: number, benched: boolean, actor?: ActivityActor): Promise<DurableSession> {
+    return this.mutate(id, session => {
+      this.expectRevision(session, expectedRevision);
+      if (Boolean(session.benchedAt) === benched) return { result: session, changed: false };
+      if (benched) {
+        if (session.messages.some(message => message.role === 'user' && message.turn?.lifecycle === 'suspended')) {
+          throw new SessionStoreError('conflict', 'Wait for the suspended turn to finish before benching this session.');
+        }
+        upgradeSession(session, BENCHED_SESSION_VERSION);
+        session.benchedAt = this.now().toISOString();
+        delete session.agentArchiveCheck;
+      } else {
+        delete session.benchedAt;
+        session.lastResumedAt = this.now().toISOString();
+      }
+      return { result: session, changed: true, activity: actor && { actor, sessionId: id, projectId: session.projectId,
+        action: benched ? 'session.bench' : 'session.resume' } };
+    }, { includeBenched: true });
   }
 
   /** Admission sees a settled snapshot and reserves before any archive/restore can change it. */
@@ -818,7 +844,7 @@ export class SessionStore {
     return this.enqueue(async () => {
       await this.openStore();
       let existing: DurableSession | undefined;
-      try { existing = await this.getSession(prepared.id); }
+      try { existing = await this.getSession(prepared.id, { includeBenched: true }); }
       catch (error) { if (sessionStoreErrorCode(error) !== 'unknown') throw error; }
       if (!existing) {
         try { existing = await this.getArchivedSession(prepared.id); }
@@ -1428,9 +1454,10 @@ export class SessionStore {
   private async mutate<T>(
     id: string,
     operation: (session: DurableSession) => MutationResult<T> | Promise<MutationResult<T>>,
+    options?: { includeBenched: boolean },
   ): Promise<T> {
     return this.enqueue(async () => {
-      const session = await this.getSession(id);
+      const session = await this.getSession(id, options);
       const outcome = await operation(session);
       if (outcome.changed) {
         if (!outcome.preserveRevision) session.revision += 1;

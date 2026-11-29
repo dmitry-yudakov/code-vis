@@ -772,8 +772,8 @@ export class RunRegistry implements MaintenanceLease {
     return [...active, ...(followUps ?? [])];
   }
 
-  /** Called only after an archive is durable. */
-  sessionArchived(sessionId: string): void {
+  /** Called after archiving or benching is durable. */
+  releaseSessionBlockers(sessionId: string): void {
     for (const run of this.liveByRunId.values()) {
       if (run.blockedBySessions.delete(sessionId)) run.lastQueuePosition = undefined;
       run.provisionalBlockers.delete(sessionId);
@@ -923,7 +923,7 @@ export class RunRegistry implements MaintenanceLease {
         phase: 'queued',
         label: run.cancelBlocked
           ? `Queued · position ${position} · cancellation must be retried`
-          : `Queued · position ${position}${run.blockedBySessions.size ? ' · waiting for earlier sessions to be archived' : run.skipArchiveWait ? ' · waiting for checkout or capacity' : ''}`,
+          : `Queued · position ${position}${run.blockedBySessions.size ? ' · waiting for earlier sessions to be benched or archived' : run.skipArchiveWait ? ' · waiting for checkout or capacity' : ''}`,
       });
     });
   }

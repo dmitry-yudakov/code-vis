@@ -17,6 +17,7 @@ type Input<K extends McpBridgeRequest['operation']> = Extract<McpBridgeRequest, 
 type MutationAccess = { authorize(): Promise<void>; actor: ActivityActor; validateSession?(session: Readonly<DurableSession>): void };
 function launchResult(session: DurableSession) {
   return { sessionId: session.id, link: `/?session=${session.id}`, revision: session.revision, archivedAt: session.archivedAt ?? null,
+    ...(session.benchedAt ? { benchedAt: session.benchedAt } : {}),
     execution: session.execution ?? 'local', primaryAgentId: session.primaryAgentId,
     checkoutIds: session.repositories.map(r => r.checkoutId), worktree: session.worktree ?? null };
 }
@@ -30,10 +31,11 @@ function acceptance(session: DurableSession, id: string, fingerprint: string) {
     state: live?.state ?? prior.turn?.lifecycle ?? prior.status, outcome: live?.outcome ?? prior.status, archived: Boolean(session.archivedAt) };
 }
 export async function sendMessage(input: Input<'send_message'>, config: AppConfig, access: MutationAccess, waitForCheckout = false) {
-  const session = await loadSession(config, input.sessionId, true);
+  const session = await loadSession(config, input.sessionId, true, true);
   const fingerprint = digest({ ...input, waitForCheckout });
   const prior = acceptance(session, input.messageId, fingerprint);
   if (prior) return prior;
+  if (session.benchedAt) throw new McpError('rejected', 'Resume this benched session in Arena before sending.', 409);
   if (session.archivedAt) throw new McpError('archived', 'Cannot send to an archived session.', 409);
   if (!serverAgent(session, input.participantId)) throw new McpError('invalid_participant', 'The participant does not belong to this session.', 400);
   try { access.validateSession?.(session); }
@@ -46,7 +48,7 @@ export async function sendMessage(input: Input<'send_message'>, config: AppConfi
       undefined, new Set(), { fingerprint, ...access });
   } catch { /* Reconcile durable acceptance even when submission lost its response. */ }
   let saved: DurableSession;
-  try { saved = await loadSession(config, session.id, true); }
+  try { saved = await loadSession(config, session.id, true, true); }
   catch { throw new McpError('unknown', 'Message outcome is unknown. Keep the exact request and retry after CodeAI storage recovers.', 503, true); }
   const result = acceptance(saved, input.messageId, fingerprint);
   if (result) return result;
@@ -81,6 +83,7 @@ export async function createSession(input: Input<'create_session'>, config: AppC
   }
   const resolved = { provider: input.provider, execution: input.execution, checkoutMode: input.checkoutMode, launch,
     ...(firstMessage ? { mode: firstMessage.mode, model: firstMessage.model ?? null, effort: firstMessage.effort ?? null } : {}) };
+  if (session.benchedAt && !firstMessage) return { ...launchResult(session), resolved, state: 'benched', accepted: false };
   if (session.archivedAt || !firstMessage) return { ...launchResult(session), resolved, state: session.archivedAt ? 'archived' : 'empty', accepted: false };
   // The initially created agent remains the launch recipient even if the main agent later changes.
   const participantId = session.participants.find(p => p.kind === 'agent')!.id;
