@@ -77,6 +77,8 @@ export function TurnActivity({ turn, agentName, permissions, onReview, renderFin
         </Disclosure>
       </article>;
     })}
-    {turn.history === 'unsaved' && <small className="history-state" role="status">Saving activity… history may be incomplete</small>}
+    {/* Live snapshots are routinely unsaved until their batched write lands; only a settled turn's failed write is news. */}
+    {turn.history === 'unsaved' && turn.lifecycle !== 'queued' && turn.lifecycle !== 'running'
+      && <small className="history-state" role="status">Activity could not be saved; history may be incomplete</small>}
   </div>;
 }

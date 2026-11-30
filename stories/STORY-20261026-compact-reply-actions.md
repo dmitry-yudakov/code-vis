@@ -128,3 +128,21 @@ checks pass. Browser checks cover archive failure/retry, pending/offline/live gu
 Undo, exact Markdown copying, New chat, and 40px borderless actions separated by 4px at 320/390px
 in both themes. Desktop/phone light/dark screenshots were inspected; independent review found no
 actionable issues. Physical-device testing was not run. The running app was not restarted.
+
+## Follow-up — November 29, 2026: no saving notice during live turns
+
+Every live activity update is unsaved until its batched write lands about a second later, so the
+"Saving activity…" line appeared and disappeared repeatedly, shifting the whole conversation. The
+notice now appears only on a settled turn whose final history write failed, reading "Activity could
+not be saved; history may be incomplete". A write failure in the middle of a turn is shown once the
+turn settles, if the final write fails too.
+
+Where the code is: `src/features/conversation/TurnActivity.tsx:80` owns the notice;
+`src/server/conversation/turnHistoryWriter.ts:36` publishes the unsaved state after a failed write.
+
+- [x] Queued and running turns show no saving notice for routine batched writes.
+- [x] A settled turn whose final history write failed keeps a stable, accessible notice.
+
+Verification: the new presentation assertion first failed against the old condition; a conversation
+test pins the failed-final-write event. 137 focused unit tests and TypeScript pass. No browser run;
+the running application has not been rebuilt or restarted.

@@ -29,8 +29,19 @@ describe('chronological conversation presentation', () => {
     expect(saved).not.toContain('Activity history details');
     expect(saved).not.toContain('Some activity details were shortened');
     expect(saved).not.toContain('history-info');
-    const unsaved = renderToStaticMarkup(createElement(TurnActivity, { ...props, turn: { ...turn, history: 'unsaved' } }));
-    expect(unsaved).toContain('Saving activity… history may be incomplete');
+    const unsaved = renderToStaticMarkup(createElement(TurnActivity, { ...props, turn: { ...turn, lifecycle: 'failed', history: 'unsaved' } }));
+    expect(unsaved).toContain('Activity could not be saved; history may be incomplete');
+  });
+
+  it('does not toggle a saving notice during routine live writes', () => {
+    const props = { agentName: 'Codex', permissions: [], onReview: () => {}, renderFinal: () => null };
+    // Every live update is unsaved until its batched write lands about a second later.
+    for (const lifecycle of ['queued', 'running'] as const) {
+      const live = updateActivity({ ...createTurn('run', 'message', 'a', ''), lifecycle }, 1, { kind: 'assistant', key: 'a', text: 'Working' });
+      expect(live.history).toBe('unsaved');
+      const html = renderToStaticMarkup(createElement(TurnActivity, { ...props, turn: live }));
+      expect(html).not.toContain('history-state');
+    }
   });
 
   it('retains specific omission reasons without a general warning', () => {

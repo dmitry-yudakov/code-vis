@@ -53,6 +53,18 @@ describe('conversation history lifecycle', () => {
     } finally { await close(); }
   });
 
+  it('settles a turn as unsaved when its final history write fails', async () => {
+    const { input, store, events, close } = await fixture();
+    vi.spyOn(store, 'saveTurnActivity').mockRejectedValue(new Error('disk'));
+    const runner: AgentProcessRunner = { async run() { throw new AgentRunError('process-failed', 'Provider stopped.'); } };
+    try {
+      await expect(runConversation({ ...input, runner })).rejects.toThrow('Provider stopped.');
+      // The conversation shows its unsaved-history notice only for such a settled turn.
+      expect(events.filter(event => event.type === 'turn-activity').at(-1))
+        .toMatchObject({ turn: { lifecycle: 'failed', history: 'unsaved', incomplete: true } });
+    } finally { vi.restoreAllMocks(); await close(); }
+  });
+
   it('streams a large provider burst through completion and retains the same final answer after reload', async () => {
     const { input, store, close } = await fixture();
     const registry = new RunRegistry();
