@@ -103,7 +103,7 @@ test('real historical comparison keeps read positions, all paths, and an overflo
     await architecture.getByRole('button', { name: /Run now → registry/ }).click();
     await pinFrom(mapped, registry);
     await expect(pinPanel(shelf, registry)).toContainText('async runNow(runId: string)');
-    await expect(shelf.getByRole('status')).toHaveText('3 pinned');
+    await expect(shelf.locator(':scope > header').getByRole('status')).toHaveText('3 pinned');
     expect([await architecture.boundingBox(), await first.boundingBox(), await second.boundingBox()]).toEqual(geometry);
     expect([await top(firstScroll), await top(secondScroll)]).toEqual(positions);
     if (process.env.CODEAI_ATLAS_DEMO_BASE) {
@@ -118,7 +118,7 @@ test('real historical comparison keeps read positions, all paths, and an overflo
     await architecture.getByRole('button', { name: /Run scheduler/ }).click();
     await pinFrom(mapped, scheduler);
     await expect(pinPanel(shelf, scheduler)).toContainText('toEqual({ ok: true, queued: true })');
-    await expect(shelf.getByRole('status')).toHaveText('4 pinned · 1 outside view');
+    await expect(shelf.locator(':scope > header').getByRole('status')).toHaveText('4 pinned · 1 outside view');
     expect(await first.boundingBox()).toEqual(geometry[1]);
     expect(await top(firstScroll)).toBe(positions[0]);
     await shelf.getByRole('button', { name: 'Show next pins' }).click();
@@ -142,7 +142,7 @@ test('real historical comparison keeps read positions, all paths, and an overflo
     await dialog.getByRole('textbox', { name: 'Head ref' }).fill(historical.head);
     await dialog.getByRole('button', { name: 'Compare' }).click();
     await expect(overlay).toContainText('No committed changes in this comparison.');
-    await expect(shelf.getByRole('status')).toHaveText('0 pinned');
+    await expect(shelf.locator(':scope > header').getByRole('status')).toHaveText('0 pinned');
     expect(await git(cwd, 'status', '--porcelain')).toBe('');
 
     await dialog.getByRole('textbox', { name: 'Base ref' }).fill(historical.base);
@@ -187,7 +187,7 @@ test('captures the actual topic delta and verified source at both ends of its HT
     const api = 'src/app/api/repository/atlas/route.ts';
     const reader = 'src/server/repository/gitAtlas.ts';
     for (const file of [ui, api, reader]) await pinFrom(all, file);
-    await expect(shelf.getByRole('status')).toHaveText('3 pinned');
+    await expect(shelf.locator(':scope > header').getByRole('status')).toHaveText('3 pinned');
     await scrollToLine(pinPanel(shelf, ui), 'async function atlasRead');
     await scrollToLine(pinPanel(shelf, api), 'export async function GET');
     await scrollToLine(pinPanel(shelf, reader), 'export async function readAtlasComparison');
