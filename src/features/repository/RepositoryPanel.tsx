@@ -18,11 +18,12 @@ import type { SideTab } from '@/features/shell/panelLayout';
 import type { useRepositoryChanges } from './useRepositoryChanges';
 import { RepositoryFilesView } from './RepositoryFilesView';
 import { RepositoryBranchPicker } from './RepositoryBranchPicker';
+import { ArchitectureAtlas } from './atlas/ArchitectureAtlas';
 
 /**
  * Repository-view composition point; each view owns its data controller.
  */
-export function RepositoryPanel({ checkoutId, repositoryName, manager, history, reports, changes, open, visible = open, tab, onPush, paneControl, apiBase = '/api' }: {
+export function RepositoryPanel({ checkoutId, repositoryName, manager, history, reports, changes, open, visible = open, tab, onPush, paneControl, atlasEnabled, apiBase = '/api' }: {
   checkoutId?: string;
   repositoryName: string;
   manager?: ReactNode;
@@ -34,6 +35,7 @@ export function RepositoryPanel({ checkoutId, repositoryName, manager, history, 
   tab: SideTab;
   paneControl?: ReactNode;
   apiBase?: string;
+  atlasEnabled?: boolean;
   onPush?(): void;
 }) {
   const [view, setView] = useState<'changes' | 'history'>('changes');
@@ -59,7 +61,10 @@ export function RepositoryPanel({ checkoutId, repositoryName, manager, history, 
       paneControl={paneControl}
       actions={tab === 'files'
         ? <IconButton type="button" aria-label="Refresh files" title="Refresh files" onClick={() => setFilesRevision(value => value + 1)}><ShellIcon name="refresh" /></IconButton>
-        : <IconButton className="repository-refresh-button" type="button" aria-label="Refresh Git status" title="Refresh repository" disabled={changes.loading || gitHistory.loading} onClick={changes.refresh}><ShellIcon name="refresh" /></IconButton>}
+        : <>
+          {atlasEnabled && checkoutId && <ArchitectureAtlas key={apiBase + ':' + checkoutId}
+            checkoutId={checkoutId} repositoryName={repositoryName} apiBase={apiBase} />}
+          <IconButton className="repository-refresh-button" type="button" aria-label="Refresh Git status" title="Refresh repository" disabled={changes.loading || gitHistory.loading} onClick={changes.refresh}><ShellIcon name="refresh" /></IconButton></>}
 
     >
       {checkoutId ? (

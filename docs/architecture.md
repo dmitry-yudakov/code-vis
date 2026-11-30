@@ -145,6 +145,8 @@ route domain operations (src/app/api/**)
 `src/shared/` holds everything that crosses the boundary — wire schemas, limits, participant
 helpers, plan delimiters, and types. It must stay free of Node and DOM dependencies.
 
+The [desktop change atlas](architecture-change-atlas.md) overlays immutable Git comparisons on a reviewed CodeAI component map.
+
 ## Client/server split
 
 The browser owns presentation and device selection. The server owns session content and

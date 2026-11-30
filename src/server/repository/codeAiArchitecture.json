@@ -1,0 +1,236 @@
+{
+  "components": [
+    {
+      "id": "workbench",
+      "name": "Workbench",
+      "role": "Projects, conversations and the desktop shell",
+      "spans": [
+        {"path": "src/features/shell/AppShell.tsx", "blob": "1e567ae4b3f0391890aff3beffad515951cf2a6c", "start": 2650, "end": 2659},
+        {"path": "src/features/shell/AppShell.tsx", "blob": "1e567ae4b3f0391890aff3beffad515951cf2a6c", "start": 3555, "end": 3555},
+        {"path": "src/features/shell/AppShell.tsx", "blob": "1e567ae4b3f0391890aff3beffad515951cf2a6c", "start": 3657, "end": 3658},
+        {"path": "src/features/shell/AppShell.tsx", "blob": "1e216b884c5b92fa7875fb4848f0d34ee38a3be5", "start": 3446, "end": 3451}
+      ]
+    },
+    {
+      "id": "canvas",
+      "name": "Canvas & spatial",
+      "role": "Diagram history, marks and spatial views"
+    },
+    {
+      "id": "review",
+      "name": "Repository review",
+      "role": "Changes, History, Files and patch reading",
+      "spans": [
+        {"path": "src/features/repository/atlas/ArchitectureAtlas.tsx", "blob": "839b68649e3aab5039af79fcb17445337ed6a0a4", "start": 48, "end": 72},
+        {"path": "src/features/repository/atlas/AtlasOverview.tsx", "blob": "9e35e924153b1e88bd68d2cf3e709768a8ca382a", "start": 29, "end": 90},
+        {"path": "src/features/repository/RepositoryPanel.tsx", "blob": "59a84a28e26d2d809847aa9beeecf56a64c078fe", "start": 49, "end": 71}
+      ]
+    },
+    {
+      "id": "api",
+      "name": "HTTP handlers",
+      "role": "Next.js route entry points and request validation",
+      "spans": [
+        {"path": "src/app/api/agent/run-now/route.ts", "blob": "4a864c3130cefc283f28c8bfbce6afe1b33fff15", "start": 10, "end": 24},
+        {"path": "src/app/api/repository/atlas/route.ts", "blob": "56bf4087fc018efe3a4cd7e53d168db0adcc7e7c", "start": 11, "end": 38}
+      ]
+    },
+    {
+      "id": "devices",
+      "name": "Device access",
+      "role": "Pairing and request authorization",
+      "spans": [
+        {"path": "src/app/api/repository/atlas/route.ts", "blob": "56bf4087fc018efe3a4cd7e53d168db0adcc7e7c", "start": 11, "end": 16}
+      ]
+    },
+    {
+      "id": "machines",
+      "name": "Machine gateway",
+      "role": "Routes requests to attached executors",
+      "spans": [
+        {"path": "src/server/machines/machineRoutePolicy.ts", "blob": "7741f5dcb1c8ce7b27b7410c024aaadeda97237c", "start": 6, "end": 11},
+        {"path": "src/server/machines/machineRoutePolicy.ts", "blob": "d17e83954f529bfe34d1c25dfe6a6a1ffc13d168", "start": 10, "end": 13}
+      ]
+    },
+    {
+      "id": "runs",
+      "name": "Run scheduler",
+      "role": "Admits, queues and dispatches agent turns",
+      "spans": [
+        {"path": "src/server/runs/runRegistry.ts", "blob": "2ef83372ac952e176bba3e6fe9eaf07db4bd787a", "start": 780, "end": 807},
+        {"path": "test/runScheduler.test.ts", "blob": "60bf691f20a8d6d3f661cde42bd17f94b48f28cb", "start": 96, "end": 108},
+        {"path": "src/server/runs/runRegistry.ts", "blob": "2ef83372ac952e176bba3e6fe9eaf07db4bd787a", "start": 881, "end": 894}
+      ]
+    },
+    {
+      "id": "atlas",
+      "name": "Repository analysis",
+      "role": "Committed comparisons and source evidence",
+      "spans": [
+        {"path": "src/server/repository/gitAtlas.ts", "blob": "979dc60997a2192c07ddceebf63436411ef5d5fa", "start": 126, "end": 205},
+        {"path": "src/features/repository/atlas/AtlasOverview.tsx", "blob": "9e35e924153b1e88bd68d2cf3e709768a8ca382a", "start": 95, "end": 198},
+        {"path": "src/shared/architectureAtlas.ts", "blob": "61c97489b3a65f71ed2cdc9827c80be101a0bc0f", "start": 3, "end": 86}
+      ]
+    },
+    {
+      "id": "feeds",
+      "name": "Workspace feeds",
+      "role": "Live session, run and machine snapshots",
+      "spans": [
+        {"path": "src/server/workspace/workspaceFeed.ts", "blob": "bee13eecc269b7a7e77e00883eec9276cd251e2d", "start": 14, "end": 195},
+        {"path": "src/server/runs/runRegistry.ts", "blob": "2ef83372ac952e176bba3e6fe9eaf07db4bd787a", "start": 939, "end": 939}
+      ]
+    },
+    {
+      "id": "providers",
+      "name": "Agent providers",
+      "role": "Claude and Codex process execution"
+    },
+    {
+      "id": "git",
+      "name": "Git & checkouts",
+      "role": "Checkout ownership and bounded Git reads",
+      "spans": [
+        {"path": "src/server/repository/gitAtlas.ts", "blob": "979dc60997a2192c07ddceebf63436411ef5d5fa", "start": 87, "end": 123},
+        {"path": "src/server/repository/gitAtlas.ts", "blob": "979dc60997a2192c07ddceebf63436411ef5d5fa", "start": 231, "end": 245}
+      ]
+    },
+    {
+      "id": "storage",
+      "name": "Session storage",
+      "role": "Durable transcripts, evidence and settings"
+    }
+  ],
+  "edges": [
+    {
+      "id": "run-now-http",
+      "from": "workbench",
+      "to": "api",
+      "kind": "http",
+      "method": "POST",
+      "route": "/api/agent/run-now",
+      "proofs": [
+        {
+          "source": {"path": "src/features/shell/AppShell.tsx", "blob": "1e567ae4b3f0391890aff3beffad515951cf2a6c", "start": 2650, "end": 2659},
+          "target": {"path": "src/app/api/agent/run-now/route.ts", "blob": "4a864c3130cefc283f28c8bfbce6afe1b33fff15", "start": 10, "end": 24},
+          "routing": {"path": "src/features/machines/routes.ts", "blob": "18282e122003aa8a480710e2775074997f8b54f6", "start": 1, "end": 10}
+        },
+        {
+          "source": {"path": "src/features/shell/AppShell.tsx", "blob": "7d406c3882e2920ea1baa92eb88521fd0327cb28", "start": 2651, "end": 2660},
+          "target": {"path": "src/app/api/agent/run-now/route.ts", "blob": "4a864c3130cefc283f28c8bfbce6afe1b33fff15", "start": 10, "end": 24},
+          "routing": {"path": "src/features/machines/routes.ts", "blob": "18282e122003aa8a480710e2775074997f8b54f6", "start": 1, "end": 10}
+        },
+        {
+          "source": {"path": "src/features/shell/AppShell.tsx", "blob": "1e216b884c5b92fa7875fb4848f0d34ee38a3be5", "start": 2651, "end": 2660},
+          "target": {"path": "src/app/api/agent/run-now/route.ts", "blob": "4a864c3130cefc283f28c8bfbce6afe1b33fff15", "start": 10, "end": 24},
+          "routing": {"path": "src/features/machines/routes.ts", "blob": "18282e122003aa8a480710e2775074997f8b54f6", "start": 1, "end": 10}
+        }
+      ]
+    },
+    {
+      "id": "atlas-http",
+      "from": "review",
+      "to": "api",
+      "kind": "http",
+      "method": "GET",
+      "route": "/api/repository/atlas",
+      "proofs": [
+        {
+          "source": {"path": "src/features/repository/atlas/ArchitectureAtlas.tsx", "blob": "839b68649e3aab5039af79fcb17445337ed6a0a4", "start": 48, "end": 73},
+          "target": {"path": "src/app/api/repository/atlas/route.ts", "blob": "56bf4087fc018efe3a4cd7e53d168db0adcc7e7c", "start": 11, "end": 38},
+          "routing": {"path": "src/features/machines/routes.ts", "blob": "18282e122003aa8a480710e2775074997f8b54f6", "start": 1, "end": 10}
+        }
+      ]
+    },
+    {
+      "id": "authorize",
+      "from": "api",
+      "to": "devices",
+      "kind": "call",
+      "role": "Authorize requests",
+      "proofs": [
+        {
+          "source": {"path": "src/app/api/repository/atlas/route.ts", "blob": "56bf4087fc018efe3a4cd7e53d168db0adcc7e7c", "start": 11, "end": 16},
+          "target": {"path": "src/server/devices/deviceAuthorization.ts", "blob": "e57229a90c8c4ff5204f90c84cece54275a324f4", "start": 135, "end": 154}
+        }
+      ]
+    },
+    {
+      "id": "run-now-dispatch",
+      "from": "api",
+      "to": "runs",
+      "kind": "call",
+      "role": "Run now → registry",
+      "proofs": [
+        {
+          "source": {"path": "src/app/api/agent/run-now/route.ts", "blob": "4a864c3130cefc283f28c8bfbce6afe1b33fff15", "start": 18, "end": 24},
+          "target": {"path": "src/server/runs/runRegistry.ts", "blob": "2ef83372ac952e176bba3e6fe9eaf07db4bd787a", "start": 780, "end": 807}
+        }
+      ]
+    },
+    {
+      "id": "run-snapshots",
+      "from": "runs",
+      "to": "feeds",
+      "kind": "stream",
+      "role": "Run state snapshots",
+      "proofs": [
+        {
+          "source": {"path": "src/server/runs/runRegistry.ts", "blob": "2ef83372ac952e176bba3e6fe9eaf07db4bd787a", "start": 160, "end": 175},
+          "target": {"path": "src/server/workspace/workspaceFeed.ts", "blob": "bee13eecc269b7a7e77e00883eec9276cd251e2d", "start": 138, "end": 146}
+        },
+        {
+          "source": {"path": "src/server/runs/runRegistry.ts", "blob": "2ef83372ac952e176bba3e6fe9eaf07db4bd787a", "start": 160, "end": 175},
+          "target": {"path": "src/server/workspace/workspaceFeed.ts", "blob": "bee13eecc269b7a7e77e00883eec9276cd251e2d", "start": 138, "end": 146}
+        }
+      ]
+    },
+    {
+      "id": "compare",
+      "from": "api",
+      "to": "atlas",
+      "kind": "call",
+      "role": "Resolve comparison",
+      "proofs": [
+        {
+          "source": {"path": "src/app/api/repository/atlas/route.ts", "blob": "56bf4087fc018efe3a4cd7e53d168db0adcc7e7c", "start": 18, "end": 33},
+          "target": {"path": "src/server/repository/gitAtlas.ts", "blob": "979dc60997a2192c07ddceebf63436411ef5d5fa", "start": 169, "end": 205}
+        }
+      ]
+    },
+    {
+      "id": "git-objects",
+      "from": "atlas",
+      "to": "git",
+      "kind": "call",
+      "role": "Read Git objects",
+      "proofs": [
+        {
+          "source": {"path": "src/server/repository/gitAtlas.ts", "blob": "979dc60997a2192c07ddceebf63436411ef5d5fa", "start": 87, "end": 97},
+          "target": {"path": "src/server/repository/gitRead.ts", "blob": "296fac503cd32ffad0314e38a6767cc658988fb7", "start": 64, "end": 74}
+        }
+      ]
+    },
+    {
+      "id": "dispatch",
+      "from": "runs",
+      "to": "providers",
+      "kind": "process",
+      "role": "Dispatch agent turns"
+    },
+    {
+      "id": "session-snapshots",
+      "from": "feeds",
+      "to": "storage",
+      "kind": "storage",
+      "role": "Read saved sessions"
+    },
+    {
+      "id": "peer-snapshots",
+      "from": "machines",
+      "to": "feeds",
+      "kind": "stream",
+      "role": "Attached machine feeds"
+    }
+  ]
+}
