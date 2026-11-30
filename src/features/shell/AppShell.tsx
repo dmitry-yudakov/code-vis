@@ -3446,6 +3446,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {!loading && !arenaOpen && (session || projectWorkspace) && (
         <div className="repository-region" hidden={!panelLayout.sideShown}>
           <RepositoryPanel
+            atlasEnabled={!compact && !immersiveActive}
             apiBase={repositoryApiBase}
             checkoutId={selectedCheckout?.id}
             repositoryName={selectedCheckout?.name || 'No repository'}
