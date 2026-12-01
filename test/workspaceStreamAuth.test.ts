@@ -8,10 +8,10 @@ vi.mock('@/server/config', () => ({ getConfig: () => ({ remoteAccess: 'paired', 
   publicOrigins: ['https://codeai.test'], dataDir: state.dataDir, hostLabel: 'Home', repositoriesRoot: '/repositories', repositoryDiscoveryDepth: 1 }) }));
 vi.mock('@/server/workspace/workspaceFeed', () => ({
   workspaceFeeds: () => {
-    const feed = { refresh() {}, subscribe(receive: (value: object) => void) {
-      state.subscriptions(); receive({ machines: [] }); return state.released;
-    } };
-    return { arena: feed, executor: feed };
+    const feed = (snapshot: object) => ({ refresh() {}, subscribe(receive: (value: object) => void) {
+      state.subscriptions(); receive(snapshot); return state.released;
+    } });
+    return { arena: feed({ machines: [] }), executor: feed({ sessions: [], archivedSessions: [], checkouts: [], runs: { active: [], recent: [] } }) };
   }, refreshWorkspaceFeeds() {}, remoteProjection() {},
 }));
 

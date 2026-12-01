@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { sessionGitScopeSchema } from '@/shared/worktreeHandoff';
+import { resolveGitMutation } from '@/server/repository/sessionGitMutation';
 import { getConfig } from '@/server/config';
-import { getCheckoutRegistry } from '@/server/repository/checkoutRegistry';
 import { pushCurrentBranch } from '@/server/repository/gitPush';
 import { authorizeDeviceRequest, requestHasExactOrigin } from '@/server/devices/deviceAuthorization';
 import { webActivityRecorder } from '@/server/devices/activityActor';
@@ -11,7 +12,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const pushRequestSchema = z.object({
-  checkoutId: z.string().min(1).max(128), target: z.string().min(1).max(512),
+  checkoutId: z.string().min(1).max(128), sessionScope: sessionGitScopeSchema.optional(), target: z.string().min(1).max(512),
 }).strict();
 
 export async function POST(request: Request): Promise<Response> {
@@ -28,8 +29,8 @@ export async function POST(request: Request): Promise<Response> {
   if (!parsed.success) return safeJsonResponse({ error: 'Invalid push request.' }, { status: 400 });
   try {
     const record = await webActivityRecorder(request, config.dataDir);
-    const checkout = await getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth).resolve(parsed.data.checkoutId);
-    const target = await pushCurrentBranch(checkout.realPath, parsed.data.target);
+    const { checkout, checkSession } = await resolveGitMutation(config, parsed.data);
+    const target = await pushCurrentBranch(checkout.realPath, parsed.data.target, undefined, checkSession);
     await record({ action: 'git.push', checkoutId: checkout.id });
     return safeJsonResponse({ target });
   } catch (error) {

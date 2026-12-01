@@ -1,3 +1,4 @@
+import { checkoutHandoffSchema, worktreeSwitchSchema } from './worktreeHandoff';
 import { turnRecordSchema } from './turnActivitySchema';
 import { ACTIVITY_LIMITS, serializedBytes, type TurnRecord } from './turnActivity';
 import { z } from 'zod';
@@ -119,6 +120,7 @@ export const providerSessionRefSchema = z.discriminatedUnion('started', [
   z.object({
     provider: agentProvider,
     started: z.literal(true),
+    worktreeTool: z.boolean().optional(),
     sessionId: z.string().trim().min(1).max(1_000),
     hostId: z.string().uuid(),
   }).strict(),
@@ -229,6 +231,7 @@ const assistantBlockSchema = z.discriminatedUnion('kind', [
 ]);
 
 export const userMessageSchema = z.object({
+  worktreeContinuationOf: z.string().uuid().optional(),
   mcpFingerprint: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   steeredRunId: z.string().uuid().optional(),
   turn: turnRecordSchema.optional(),
@@ -274,7 +277,8 @@ export const chatMessageSchema = z.discriminatedUnion('role', [userMessageSchema
 /** The newest session format this build reads. A higher version belongs to a newer CodeAI. */
 export const RESIZED_TEXT_SESSION_VERSION = 20;
 export const BENCHED_SESSION_VERSION = 21;
-export const MAX_READABLE_SESSION_VERSION = BENCHED_SESSION_VERSION;
+export const HANDOFF_SESSION_VERSION = 22;
+export const MAX_READABLE_SESSION_VERSION = HANDOFF_SESSION_VERSION;
 export const STEERED_MESSAGE_SESSION_VERSION = 19;
 export const MCP_SESSION_VERSION = 18;
 export const SUSPENDED_TURN_SESSION_VERSION = 17;
@@ -297,7 +301,8 @@ export const sessionWorktreeSchema = z.object({
   id: z.string().uuid(),
   originCheckoutId: z.string().min(1).max(128),
   baseCommit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
-  branch: z.string().regex(/^codeai\/session-[0-9a-f-]{36}$/),
+  branch: z.string().min(1).max(1024),
+  name: z.string().min(1).max(255).optional(),
 }).strict();
 /**
  * Version 5 is version 4 plus report evidence on user messages. A session is upgraded to it only by
@@ -330,7 +335,7 @@ const sessionBase = {
     z.literal(CONTEXT_USAGE_SESSION_VERSION),
     z.literal(AGENT_ARCHIVE_SESSION_VERSION),
     z.literal(ACTIVE_FILE_SESSION_VERSION), z.literal(SUSPENDED_TURN_SESSION_VERSION), z.literal(MCP_SESSION_VERSION), z.literal(STEERED_MESSAGE_SESSION_VERSION),
-    z.literal(RESIZED_TEXT_SESSION_VERSION), z.literal(BENCHED_SESSION_VERSION),
+    z.literal(RESIZED_TEXT_SESSION_VERSION), z.literal(BENCHED_SESSION_VERSION), z.literal(HANDOFF_SESSION_VERSION),
   ]),
   allowAgentArchive: z.boolean().optional(),
   agentArchiveCheck: agentArchiveCheckSchema.optional(),
@@ -363,15 +368,17 @@ function validateSession(
     allowAgentArchive?: boolean;
     agentArchiveCheck?: { messageId: string };
     creationReceipt?: { mcpLaunchFingerprint?: string };
-    worktree?: unknown;
+    checkoutHandoff?: unknown;
+    worktreeSwitch?: unknown;
+    worktree?: { name?: string; branch: string };
     execution?: 'local' | 'docker';
     instructions?: string;
     id: string;
     repositories: Array<{ id: string; hostId: string; checkoutId: string; role: string }>;
-    participants: Array<{ id: string; kind: string; displayName: string; lastObservedMessageId?: string; contextUsage?: unknown }>;
+    participants: Array<{ id: string; kind: string; displayName: string; lastObservedMessageId?: string; contextUsage?: unknown; session?: { started: boolean; worktreeTool?: boolean } }>;
     primaryAgentId: string;
     messages: Array<{
-      id: string; role: string; authorId: string; addressedParticipantId?: string; mcpFingerprint?: string; steeredRunId?: string;
+      id: string; role: string; authorId: string; addressedParticipantId?: string; worktreeContinuationOf?: string; mcpFingerprint?: string; steeredRunId?: string;
       turn?: TurnRecord; reportAttachments?: unknown; imageAttachments?: unknown; fileAttachments?: unknown; activeFile?: unknown; mode?: string; level?: string;
       diagramAttachments?: Array<{ marksSnapshot: DrawingMark[] }>;
     }>;
@@ -381,6 +388,11 @@ function validateSession(
   },
   ctx: z.RefinementCtx,
 ): void {
+  if (value.version < HANDOFF_SESSION_VERSION && (value.messages.some(message => message.worktreeContinuationOf) || value.checkoutHandoff || value.worktreeSwitch || value.worktree?.name !== undefined
+    || value.worktree && !/^codeai\/session-[0-9a-f-]{36}$/.test(value.worktree.branch)
+    || value.participants.some(person => person.session?.worktreeTool))) {
+    ctx.addIssue({ code: 'custom', message: 'Session worktree handoffs require format 22.', path: ['version'] });
+  }
   if ((value.benchedAt || value.lastResumedAt) && value.version < BENCHED_SESSION_VERSION) {
     ctx.addIssue({ code: 'custom', message: 'Session bench state requires format 21.', path: ['version'] });
   }
@@ -541,6 +553,7 @@ function validateSession(
 }
 
 export const durableSessionSchema = z.object({
+  checkoutHandoff: checkoutHandoffSchema.optional(),
   lastResumedAt: dateTime.optional(),
   creationReceipt: z.object({ requestId: z.string().uuid(), fingerprint: z.string().regex(/^[0-9a-f]{64}$/), mcpLaunchFingerprint: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict().optional(),
   ...sessionBase,
@@ -548,6 +561,7 @@ export const durableSessionSchema = z.object({
 }).strict().superRefine(validateSession);
 
 export const publicSessionSchema = z.object({
+  worktreeSwitch: worktreeSwitchSchema.optional(),
   ...sessionBase,
   participants: z.array(participantSchema).min(2).max(32),
 }).strict().superRefine(validateSession);

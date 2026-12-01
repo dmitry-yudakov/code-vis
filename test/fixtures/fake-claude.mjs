@@ -2,6 +2,7 @@
 
 import { readFileSync, readSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { handoffTurn } from './worktree-handoff.mjs';
 import { spawn } from 'node:child_process';
 
 const args = process.argv.slice(2);
@@ -47,7 +48,12 @@ function readJsonLine() {
   return JSON.parse(Buffer.from(bytes).toString('utf8'));
 }
 
-const firstMessage = streamingInput ? readJsonLine() : undefined;
+let firstMessage = streamingInput ? readJsonLine() : undefined;
+const servers = firstMessage?.request?.sdkMcpServers;
+if (firstMessage?.request?.subtype === 'initialize') {
+  emit({ type: 'control_response', response: { subtype: 'success', request_id: firstMessage.request_id, response: {} } });
+  firstMessage = readJsonLine();
+}
 const content = firstMessage?.message?.content;
 const prompt = streamingInput
   ? (Array.isArray(content) ? content.map((part) => part.text || '').join('') : String(content ?? ''))
@@ -58,6 +64,7 @@ const record = (extra) => {
       args,
       prompt,
       mode,
+      servers,
       // Proves the child inherits the parent environment untouched.
       inheritedEnv: {
         marker: process.env.CODEAI_FAKE_ENV_MARKER ?? null,
@@ -69,6 +76,39 @@ const record = (extra) => {
   }
 };
 record();
+
+if (mode === 'worktree-handoff' && !args.includes('--no-session-persistence')) {
+  const result = handoffTurn({ prompt, fresh: !args.includes('--resume'), offered: servers?.includes('codeai_session'),
+    call(input) {
+      emit({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'handoff', name: 'mcp__codeai_session__use_worktree', input }] } });
+      emit({ type: 'control_request', request_id: 'mcp-handoff', request: { subtype: 'mcp_message', server_name: 'codeai_session',
+        message: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'use_worktree', arguments: input, _meta: { 'claudecode/toolUseId': 'handoff' } } } } });
+      return readJsonLine().response.response.mcp_response.result.content[0].text;
+    },
+  });
+  emit({ type: 'result', subtype: 'success', result, session_id: sessionId });
+  process.exit(0);
+}
+
+if (mode === 'worktree-tool') {
+  const tool = 'mcp__codeai_session__use_worktree';
+  const responses = [];
+  function mcp(message) {
+    emit({ type: 'control_request', request_id: 'mcp-' + message.id, request: {
+      subtype: 'mcp_message', server_name: 'codeai_session', message: { jsonrpc: '2.0', ...message },
+    } });
+    responses.push(readJsonLine().response.response.mcp_response);
+  }
+  mcp({ method: 'tools/list', id: 1 });
+  for (const [id, parent] of [[2, 'subagent'], [3, null]]) {
+    const toolId = 'tool-' + id;
+    emit({ type: 'assistant', parent_tool_use_id: parent, message: { content: [{ type: 'tool_use', id: toolId, name: tool, input: { kind: 'list' } }] } });
+    mcp({ method: 'tools/call', id, params: { name: 'use_worktree', arguments: { kind: 'list' }, _meta: { 'claudecode/toolUseId': toolId } } });
+  }
+  record({ responses });
+  emit({ type: 'result', subtype: 'success', result: 'done', session_id: sessionId });
+  process.exit(0);
+}
 
 if (args.includes('--no-session-persistence')) {
   if (valueAfter('--system-prompt')?.includes("CodeAI's workspace Observer")) {

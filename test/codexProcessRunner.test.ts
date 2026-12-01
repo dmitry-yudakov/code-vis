@@ -18,6 +18,7 @@ import type { AgentMode, AgentProcessEvent, AgentProcessRun } from '@/shared/typ
 const binary = path.resolve('test/fixtures/fake-codex.mjs');
 
 interface RunOptions {
+  useWorktree?: AgentProcessRun['useWorktree'];
   backgroundTask?: 'title' | 'archive-check' | 'observer';
   action?: 'start' | 'resume';
   sessionId?: string;
@@ -64,6 +65,7 @@ describe.sequential('CodexProcessRunner', () => {
       ...(options.execution === 'docker' ? { transport: { spawn: (executable: string, args: string[]) => spawn(executable, args, { stdio: ['pipe', 'pipe', 'pipe'] }) } } : {}),
     });
     const result = await runner.run({
+      useWorktree: options.useWorktree,
       backgroundTask: options.backgroundTask,
       runId: crypto.randomUUID(),
       checkout: { id: 'p', name: 'fixture', relativePath: '.', realPath: process.cwd() },
@@ -117,9 +119,34 @@ describe.sequential('CodexProcessRunner', () => {
       && event.activity.text === 'Completed plan item.' && event.activity.complete)).toBe(true);
   });
 
+  it('serves the advertised worktree tool only for fresh root calls in the active writing turn', async () => {
+    process.env.CODEAI_FAKE_CODEX_MODE = 'worktree-tool';
+    const useWorktree = vi.fn(async () => 'Eligible worktrees');
+    const { invocation } = await run({ mode: 'agent', useWorktree });
+    expect(invocation.requests.find((r: RecordedRequest) => r.method === 'thread/start').params.dynamicTools).toMatchObject([{ type: 'function', name: 'use_worktree' }]);
+    expect(invocation.responses.filter((r: {error?: unknown}) => r.error)).toHaveLength(4);
+    expect(invocation.responses).toContainEqual({ id: 'root', result: { success: true, contentItems: [{ type: 'inputText', text: 'Eligible worktrees' }] } });
+    expect(useWorktree.mock.calls).toEqual([[{ kind: 'list' }]]);
+  });
+
+  it.each([['agent', 'allow'], ['auto', 'deny'], ['full', 'allow']] as const)('uses the %s policy for a worktree mutation', async (mode, choice) => {
+    process.env.CODEAI_FAKE_CODEX_MODE = 'worktree-consent';
+    const permissions = new PermissionBroker(2000);
+    const useWorktree = vi.fn(async () => 'Switch requested');
+    const { invocation, events } = await run({ mode, level: mode === 'full' ? 'native' : 'guarded', useWorktree, permissions,
+      onEvent(event) { if (event.type === 'permission-request') permissions.decide(event.requestId!, choice); },
+    });
+    const requests = events.filter(event => event.type === 'permission-request');
+    expect(requests).toHaveLength(mode === 'full' ? 0 : 1);
+    if (mode !== 'full') expect(requests[0].review).toMatchObject({ completeness: 'complete', text: expect.stringContaining('"name": "feature"') });
+    expect(invocation.responses[0].result.success).toBe(choice === 'allow');
+    expect(useWorktree).toHaveBeenCalledTimes(choice === 'allow' ? 1 : 0);
+  });
+
   it.each(['title', 'archive-check', 'observer'] as const)('restricts a fresh ephemeral %s request without repository tools or inherited instructions', async backgroundTask => {
-    const { invocation } = await run({ backgroundTask });
+    const { invocation } = await run({ backgroundTask, useWorktree: vi.fn() });
     const start = invocation.requests.find((request: RecordedRequest) => request.method === 'thread/start').params;
+    expect(start.dynamicTools).toBeUndefined();
     expect(start).toMatchObject({ ephemeral: true, config: { project_doc_max_bytes: 0,
       features: { shell_tool: false, multi_agent: false, code_mode_host: false, memories: false } } });
     expect(start.baseInstructions).toContain(backgroundTask === 'archive-check' ? 'ARCHIVE or KEEP_OPEN' : backgroundTask === 'observer' ? 'workspace Observer' : 'title');

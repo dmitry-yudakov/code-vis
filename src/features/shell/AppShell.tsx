@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type {
   AgentEvent, AgentExecution, AgentMode, AgentParticipant, AgentProvider, AgentRole, ArenaMachineSnapshot,
   ArenaSessionSummary, AssistantMessage, SessionSnapshot, DiagramArtifact, ExecutionHealth,
-  CheckoutSummary, CheckoutsResponse, DiagramMessageAttachment, DrawingMark, DurableProject, GitWorkingTree,
+  CheckoutSummary, CheckoutsResponse, DiagramMessageAttachment, DrawingMark, DurableProject,
   GlobalInstructionsChoice, MachineInstructions, ModelSelection, ProviderHealth, PublicSession, RepositoryBinding, ReportAttachmentRecord, RunDescriptor, RunDiscovery,
   SecurityLevel, SketchCanvas, UserMessage,
 } from '@/shared/types';
@@ -99,6 +99,7 @@ import { ActivityBar, ARENA_SHORTCUT_HINT } from './ActivityBar';
 import { ShellIcon } from './ShellIcon';
 import { FileViewToggle, LayoutToggles } from './LayoutToggles';
 import { useWorkspaceViews } from './useWorkspaceViews';
+import { projectWorktreeCheckout, sameWorktree, worktreeName } from '@/shared/worktreeDisplay';
 import { parseWorkspaceLocation, workspaceHref, type WorkspaceTarget } from './workspaceLocation';
 import { useDevicePreferences } from './useDevicePreferences';
 import { agentModelSelection, inheritedMode, type LaunchInstructions } from './devicePreferences';
@@ -212,7 +213,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const workspace = useWorkspaceViews(projectId, workspaceMachineId);
   const { preferences, update: updatePreferences } = useDevicePreferences();
   const arena = useArena();
-  const liveProjects = arena.machines.find(entry => entry.machine.id === machineId && entry.machine.state === 'online')?.projects;
+  const liveMachine = arena.machines.find(entry => entry.machine.id === machineId && entry.machine.state === 'online');
+  const liveProjects = liveMachine?.projects;
   const projects = useMemo(() => {
     if (!liveProjects) return catalogProjects;
     const liveById = new Map(liveProjects.map(project => [project.id, project]));
@@ -236,6 +238,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const selectedProject = useMemo(() => projects.find((project) => project.id === projectId), [projectId, projects]);
   const projectWorkspace = !sessionId && Boolean(selectedProject);
   const projectScope = JSON.stringify([machineId, projectId]);
+  const projectWorktreeId = !arenaOpen && location.kind === 'project' ? location.worktreeId : undefined;
+  const projectFileScope = projectWorktreeId ? JSON.stringify([machineId, projectId, projectWorktreeId]) : projectScope;
+  const projectWorktree = projectWorktreeId && resolvedNavigation === navigationKey && !navigationFailure
+    ? projectWorktreeCheckout(checkouts, projectId, projectWorktreeId) : undefined;
+  const projectWorktreeName = projectWorktree?.worktree ? worktreeName(projectWorktree.worktree, projectWorktree.branch) : undefined;
   const lifecycleRevisions = useRef(new Map<string, { revision: number; active: boolean }>());
   const lifecycleGeneration = useRef(0);
   const recordLifecycleRevision = useCallback((key: string, revision: number, active: boolean) => {
@@ -270,12 +277,25 @@ export function AppShell({ children }: { children: ReactNode }) {
   sessionChoicesScope.current = sessionList.scope === projectScope ? projectScope : undefined;
   const panelLayout = usePanelLayout(shellRef, Boolean(sessionId) || projectWorkspace, sessionId,
     session ? (session.history?.canvasIds.length ?? getArtifacts(session).length + getSketches(session).length) > 0 : undefined,
-    projectWorkspace ? { scope: projectScope, sideTab: preferences.projectSideTab } : undefined);
+    projectWorkspace ? { scope: projectFileScope, sideTab: preferences.projectSideTab } : undefined);
   const [projectCheckout, setProjectCheckout] = useState<{ scope: string; id: string }>();
-  const projectCheckouts = useMemo(() => (selectedProject?.repositories || [])
-    .filter(binding => binding.hostId === hostId)
-    .sort((a, b) => Number(b.role === 'primary') - Number(a.role === 'primary'))
-    .flatMap(binding => checkouts.filter(checkout => checkout.id === binding.checkoutId)), [selectedProject, hostId, checkouts]);
+  const bindings = sessionId ? session?.repositories : selectedProject?.repositories;
+  const sessionWorktree = session?.worktree;
+  const workspaceCheckouts = useMemo<CheckoutSummary[]>(() => {
+    if (projectWorktreeId) return projectWorktree ? [projectWorktree] : [];
+    if (sessionWorktree) {
+      const primary = bindings?.find(binding => binding.role === 'primary' && binding.hostId === hostId);
+      if (!primary) return [];
+      // A handoff can publish the binding before discovery sees the new directory. Its ID is authoritative.
+      const current = liveMachine?.checkouts.find(checkout => checkout.id === primary.checkoutId)
+        ?? checkouts.find(checkout => checkout.id === primary.checkoutId);
+      if (current && !sameWorktree(sessionWorktree, current.worktree)) return [];
+      return [current ?? { id: primary.checkoutId, name: worktreeName(sessionWorktree), relativePath: '', worktree: sessionWorktree }];
+    }
+    return (bindings || []).filter(binding => binding.hostId === hostId)
+      .sort((a, b) => Number(b.role === 'primary') - Number(a.role === 'primary'))
+      .flatMap(binding => checkouts.filter(checkout => checkout.id === binding.checkoutId));
+  }, [bindings, hostId, checkouts, liveMachine?.checkouts, projectWorktreeId, projectWorktree, sessionWorktree]);
   const [vrUnavailable, setVrUnavailable] = useState<string>();
   const [vrSettingsTarget, setVrSettingsTarget] = useState<HTMLDivElement | null>(null);
   // The creation forms fall back to an available provider when this one is not.
@@ -287,7 +307,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [immersivePermissionRequest, setImmersivePermissionRequest] = useState<{ machineId: string; sessionId: string; key: string }>();
   const [runsBySession, setRunsBySession] = useState<Record<string, RunPresentation>>({});
   const [runOutcomesBySession, setRunOutcomesBySession] = useState<Record<string, SessionRunOutcome>>({});
-  const [repositoryTree, setRepositoryTree] = useState<GitWorkingTree>();
   const { toasts, latest: latestToast, notify, dismiss: dismissToast, supersede } = useToasts();
   const notifyError = useCallback((error: unknown, fallback: string, key?: string) => {
     notify({ key, tone: 'error', message: error instanceof Error ? error.message : fallback });
@@ -401,8 +420,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     ?? (sessions.find((item) => item.id === sessionId)?.activeDiagramId
       ? [sessions.find((item) => item.id === sessionId)!.activeDiagramId!]
       : []);
-  const selectedCheckoutId = sessionId ? view?.selectedCheckoutId
-    : projectCheckouts.find(checkout => projectCheckout?.scope === projectScope && checkout.id === projectCheckout.id)?.id || projectCheckouts[0]?.id;
+  const viewCheckoutId = sessionId ? view?.selectedCheckoutId
+    : projectCheckout?.scope === projectFileScope ? projectCheckout.id : undefined;
+  const selectedCheckout = workspaceCheckouts.find(checkout => checkout.id === viewCheckoutId)
+    ?? (sessionId ? workspaceCheckouts.find(checkout => checkout.id === savedCheckoutId) : undefined)
+    ?? workspaceCheckouts[0];
+  const selectedCheckoutId = selectedCheckout?.id;
   // Reports are this home machine's; a remote executor's project is never CodeAI's own checkout here.
   const reports = useImmersiveReports(workspaceMachineId ? undefined : projectId);
   // Build & restart always operates the home installation, including from an executor's chat or Arena.
@@ -439,9 +462,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     });
   }, [draftIdentity, sessionId, workspace.updateView]);
   const setSelectedCheckoutId = useCallback((value?: string) => {
-    if (!sessionId) { setProjectCheckout(value ? { scope: projectScope, id: value } : undefined); return; }
+    if (!sessionId) { setProjectCheckout(value ? { scope: projectFileScope, id: value } : undefined); return; }
     workspace.updateView(sessionId, (current) => ({ ...current, selectedCheckoutId: value }));
-  }, [projectScope, sessionId, workspace.updateView]);
+  }, [projectFileScope, sessionId, workspace.updateView]);
 
   // The headset adds reports while the flat shell is open; showing the tab reads the latest list.
   const reportsShown = panelLayout.repositoryOpen && panelLayout.sideTab === 'reports';
@@ -460,7 +483,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const focusedQueue = focusedMachine?.runs.followUps?.filter(run => run.sessionId === sessionId);
   const focusedRunOutcome = sessionId ? runOutcomesBySession[sessionId] : undefined;
   const sessionRunning = Boolean(focusedRun) || Boolean(sessionId && (preparingSends.includes(sessionId) || reconnectingSends.includes(sessionId)));
-  const recovery = useTurnCheckpoint({ sessionId, revision: session?.revision, running: sessionRunning, apiPath,
+  const recovery = useTurnCheckpoint({ sessionId, revision: session?.revision, repositories: session?.repositories, checkouts, running: sessionRunning, apiPath,
     onRestored: () => { repositoryChanges.refresh(); notify({ tone: 'success', message: 'Checkout files restored. The conversation stays.' }); },
   });
   const running = Object.keys(runsBySession).length > 0;
@@ -495,22 +518,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       return leftOrder - rightOrder || left.name.localeCompare(right.name);
     });
   }, [checkouts, recentCheckoutIds]);
-  const selectedCheckout = useMemo(
-    () => checkouts.find((checkout) => checkout.id === selectedCheckoutId),
-    [checkouts, selectedCheckoutId],
-  );
-  const sessionCheckouts = useMemo(() => session?.repositories.flatMap((binding) => {
-    const checkout = checkouts.find((item) => item.id === binding.checkoutId);
-    return checkout ? [{ id: checkout.id, name: checkout.name }] : [];
-  }) || [], [checkouts, session?.repositories]);
-  const fileRepositories = useMemo(() => (session?.repositories || selectedProject?.repositories || []).filter(binding => binding.hostId === hostId)
-    .sort((a, b) => Number(b.role === 'primary') - Number(a.role === 'primary'))
-    .flatMap(binding => checkouts.filter(checkout => checkout.id === binding.checkoutId)
-      .map(({ id, name, worktree }) => ({ id, name, worktree }))), [session?.repositories, selectedProject?.repositories, checkouts, hostId]);
-  const repositoryFiles = useRepositoryFileWorkspace({ scope: session?.id || projectScope,
-    parentScope: session?.projectId ? JSON.stringify([machineId, session.projectId]) : undefined,
-    repositories: fileRepositories, apiBase: repositoryApiBase, docker: session?.execution === 'docker', onOpen: panelLayout.openFiles });
-  const repositoryChanges = useRepositoryChanges(loading ? '' : selectedCheckout?.id || '', setRepositoryTree, repositoryApiBase);
+  const repositoryFiles = useRepositoryFileWorkspace({ scope: session?.id || projectFileScope,
+    parentScope: session?.projectId ? JSON.stringify(session.worktree ? [machineId, session.projectId, session.worktree.id] : [machineId, session.projectId]) : undefined,
+    repositories: workspaceCheckouts, apiBase: repositoryApiBase, docker: session?.execution === 'docker', onOpen: panelLayout.openFiles });
+  const primaryGitCheckout = session?.repositories.find(item => item.role === 'primary')?.checkoutId ?? null;
+  const gitSessionId = session?.id;
+  const gitSessionScope = useMemo(() => gitSessionId ? { sessionId: gitSessionId, primaryCheckoutId: primaryGitCheckout } : undefined,
+    [gitSessionId, primaryGitCheckout]);
+  const repositoryChanges = useRepositoryChanges(loading ? '' : selectedCheckoutId || '', repositoryApiBase, gitSessionScope);
   const repositoryDiff = useRepositoryDiff(loading ? '' : selectedCheckout?.id || '', repositoryChanges.selectedPath, repositoryChanges.revision, repositoryApiBase);
   useRepositoryAutoRefresh(Boolean(!loading && !arenaOpen && !immersiveActive && (session || projectWorkspace) && selectedCheckout && panelLayout.sideShown
     && (panelLayout.sideTab === 'changes' || panelLayout.sideTab === 'reports' && !(reports.available && reports.projectId))), repositoryChanges.refresh);
@@ -528,8 +543,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const activeAgent = findAgentParticipant(agents, session?.addressedAgentId)
     || findAgentParticipant(agents, session?.primaryAgentId);
   const activeProvider = activeAgent?.provider || newProvider;
-  const repositoryContext = session?.worktree
-    ? `Worktree · ${repositoryTree?.branch || selectedCheckout?.branch || 'branch unavailable'} · Source: ${checkouts.find((checkout) => checkout.id === session.worktree!.originCheckoutId)?.name || 'Unavailable source'}. ${selectedCheckout?.unavailableReason || 'New chat shares this worktree.'}`
+  const repositoryContext = session?.worktree && !selectedCheckout ? `${worktreeName(session.worktree)} · Worktree registration unavailable`
+    : session?.worktree ? `Worktree · ${repositoryChanges.tree?.branch || selectedCheckout?.branch || 'branch unavailable'} · Source: ${checkouts.find((checkout) => checkout.id === session.worktree!.originCheckoutId)?.name || 'Unavailable source'}. ${selectedCheckout?.unavailableReason || 'New chat shares this worktree.'}`
     : undefined;
   const continuationExecution = session?.execution === 'docker' ? 'local' : 'docker';
   const continuationHealth = continuationExecution === 'docker' ? health?.executions?.docker.providers[activeProvider]
@@ -595,13 +610,18 @@ export function AppShell({ children }: { children: ReactNode }) {
     setSessions(next);
     const primaryCheckoutId = snapshot.repositories.find((repository) => repository.role === 'primary')?.checkoutId;
     if (primaryCheckoutId) {
+      const previousPrimary = prior?.repositories.find(repository => repository.role === 'primary')?.checkoutId;
+      if (previousPrimary && previousPrimary !== primaryCheckoutId) {
+        workspace.updateView(snapshot.id, current => !current.selectedCheckoutId || current.selectedCheckoutId === previousPrimary
+          ? { ...current, selectedCheckoutId: primaryCheckoutId } : current);
+      }
       setRecentCheckoutIds((current) => [
         primaryCheckoutId,
         ...current.filter((id) => id !== primaryCheckoutId),
       ].slice(0, 5));
     }
     return hydrated;
-  }, [workspace.getView]);
+  }, [workspace.getView, workspace.updateView]);
 
   const refreshSession = useCallback(async (targetSessionId: string): Promise<SessionSnapshot | undefined> => {
     const sourceMachineId = machineId;
@@ -614,6 +634,17 @@ export function AppShell({ children }: { children: ReactNode }) {
       return undefined;
     }
   }, [apiPath, applyServerSnapshot, machineId]);
+
+  const checkoutSummary = focusedMachine?.machine.state === 'online' && focusedMachine.snapshotFresh !== false
+    ? focusedMachine.sessions.find(item => item.id === sessionId) : undefined;
+  useEffect(() => {
+    if (!session || !checkoutSummary || checkoutSummary.revision <= session.revision) return;
+    if (JSON.stringify(checkoutSummary.repositoryCheckoutIds) === JSON.stringify(session.repositories.map(item => item.checkoutId))
+      && checkoutSummary.worktreeSwitch?.requestId === session.worktreeSwitch?.requestId
+      && checkoutSummary.worktreeSwitch?.state === session.worktreeSwitch?.state) return;
+    setCheckouts(focusedMachine!.checkouts);
+    void refreshSession(session.id);
+  }, [session, checkoutSummary, focusedMachine, refreshSession]);
 
   const revisionWithQueue = focusedMachine?.machine.state === 'online'
     && (focusedQueue?.length || focusedHead?.followUp || focusedMachine.runs.recent.some(run => run.sessionId === sessionId && run.followUp)
@@ -868,6 +899,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       let history: SessionRead['history'] | undefined;
       let targetProjectId: string | undefined;
       let prior: SessionSnapshot | undefined;
+      let targetCheckouts: CheckoutSummary[] | undefined;
       if (location.kind === 'session') {
         prior = sessionsRef.current.find(item => item.id === location.sessionId);
         const response = await fetch(targetApi(`/api/sessions/${location.sessionId}?view=recent`), { cache: 'no-store', signal: controller.signal });
@@ -890,19 +922,30 @@ export function AppShell({ children }: { children: ReactNode }) {
           if (!response.ok) throw new Error('Could not load this project.');
           const data = await response.json() as { projects: DurableProject[] };
           if (!data.projects.some(project => project.id === targetProjectId)) throw new Error('This project is no longer available.');
-          if (current() && !catalog) setProjects(data.projects);
+          if (location.worktreeId) {
+            const response = await fetch(targetApi('/api/checkouts'), { cache: 'no-store', signal: controller.signal });
+            if (!response.ok) throw new Error('Could not load this project worktree.');
+            const catalogResponse = await response.json() as CheckoutsResponse;
+            if (catalogResponse.hostId !== targetMachineId) throw new Error('This worktree belongs to another machine.');
+            targetCheckouts = catalogResponse.checkouts;
+            const target = projectWorktreeCheckout(targetCheckouts, targetProjectId, location.worktreeId);
+            if (!target?.worktree) throw new Error('This worktree is unavailable for this project.');
+            if (target.unavailableReason) throw new Error(`${worktreeName(target.worktree, target.branch)}: ${target.unavailableReason}`);
+          }
+          if (catalog) catalog = { ...catalog, projects: data.projects };
+          else if (current()) setProjects(data.projects);
         }
       }
       if (!current()) return;
       const sameScope = targetMachineId === machineIdRef.current && targetProjectId === projectIdRef.current;
       if (catalog) selectMachineCatalog(catalog);
+      if (targetCheckouts) setCheckouts(targetCheckouts);
       if (!sameScope) {
         setLoading(true);
         setProjectId(targetProjectId);
         projectIdRef.current = targetProjectId;
         sessionsRef.current = [];
         setSessions([]);
-        setRepositoryTree(undefined);
       }
       if (saved) {
         workspace.openInProject(targetProjectId, saved.id, undefined, targetMachineId === localMachineId ? undefined : targetMachineId);
@@ -919,7 +962,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       setResolvedNavigation(navigationKey);
       setNavigationReady(true);
       if (location.machineId === localMachineId) {
-        navigateWorkspace({ sessionId: saved?.id, projectId: targetProjectId }, true);
+        navigateWorkspace({ sessionId: saved?.id, projectId: targetProjectId, worktreeId: location.kind === 'project' ? location.worktreeId : undefined }, true);
       }
     })().catch((error: unknown) => {
       if (!current()) return;
@@ -1001,7 +1044,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           const next = sessionsRef.current.filter((item) => item.id !== closed.id);
           sessionsRef.current = next;
           setSessions(next);
-          if (focusedSessionIdRef.current === closed.id) setRepositoryTree(undefined);
         }
         runControllers.current.get(closed.id)?.abort();
         removeRun(closed.id);
@@ -1035,16 +1077,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [sessionId, session?.activeDiagramId]);
 
   useEffect(() => {
-    if (!session || !hostId) return;
-    const local = session.repositories.filter((repository) => (
-      repository.hostId === hostId && checkouts.some((checkout) => checkout.id === repository.checkoutId)
-    ));
-    if (local.some((repository) => repository.checkoutId === selectedCheckoutId)) return;
-    const next = local.some((repository) => repository.checkoutId === savedCheckoutId)
-      ? savedCheckoutId
-      : local.find((repository) => repository.role === 'primary')?.checkoutId || local[0]?.checkoutId;
-    setSelectedCheckoutId(next);
-  }, [checkouts, hostId, savedCheckoutId, selectedCheckoutId, session]);
+    if (session && hostId && viewCheckoutId !== selectedCheckoutId) setSelectedCheckoutId(selectedCheckoutId);
+  }, [session, hostId, viewCheckoutId, selectedCheckoutId, setSelectedCheckoutId]);
 
   useEffect(() => {
     if (!session?.id) return;
@@ -1180,13 +1214,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     machineId?: string; projectId?: string; checkoutId?: string; execution?: AgentExecution;
     checkoutMode?: 'current' | 'worktree'; role?: AgentRole; instructions?: LaunchInstructions;
     mode?: AgentMode; modelSelection?: ModelSelection; allowAgentArchive?: boolean;
-    source?: LaunchSettings['source'];
+    source?: LaunchSettings['source']; existingWorktreeId?: string;
   }, targetProjectId = options.projectId) => {
     const targetMachineId = options.machineId ?? machineId;
     if (!targetMachineId) return false;
     const execution = options.execution ?? 'local';
     return launcher.openConfigured({
-      machineId: targetMachineId, projectId: targetProjectId, checkoutId: options.checkoutId,
+      machineId: targetMachineId, projectId: targetProjectId, checkoutId: options.checkoutId, existingWorktreeId: options.existingWorktreeId,
       execution, checkoutMode: options.checkoutMode ?? 'current', provider, role: options.role ?? preferences.role,
       mode: options.mode ?? inheritedMode(preferences.mode, execution), modelSelection: options.modelSelection ?? preferences.models?.[provider] ?? {},
       instructions: options.instructions === 'default' ? undefined : options.instructions ?? (options.source ? undefined : preferences.instructions),
@@ -1222,7 +1256,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
 
   const switchProject = (next?: string) => {
-    if (next === projectId) return;
+    if (next === projectId) {
+      if (projectWorktreeId) navigateWorkspace({ projectId: next, machineId });
+      return;
+    }
     const remembered = workspace.getScopeInProject(next, workspaceMachineId);
     const focus = remembered?.focusedSessionId ?? (!remembered
       ? arenaMachinesRef.current.find(entry => entry.machine.id === machineId)?.sessions.find(item => item.projectId === next)?.id
@@ -1239,7 +1276,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const closeSessionView = (id: string) => {
     const next = workspace.close(id);
     if (id !== sessionId) return;
-    setRepositoryTree(undefined);
     navigateWorkspace({ sessionId: next, projectId, machineId }, true);
   };
 
@@ -1328,7 +1364,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const selectCheckout = useCallback((checkoutId: string) => {
     setSelectedCheckoutId(checkoutId);
     setSavedCheckoutId(checkoutId);
-    setRepositoryTree(undefined);
     try { saveSelectedCheckoutId(checkoutId, localStorage, workspaceMachineId); } catch { /* Selection still works without persistence. */ }
   }, [setSelectedCheckoutId, workspaceMachineId]);
 
@@ -2399,12 +2434,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     setProjectId(target.projectId);
     sessionsRef.current = [];
     setSessions([]);
-    setRepositoryTree(undefined);
   }, [localMachineId, machineId, navigateWorkspace, projectId, selectMachineCatalog, workspace.openInProject]);
 
   const [launchFocus, setLaunchFocus] = useState<{ sessionId: string; request: string }>();
   // A background catalog refresh can change the hidden workspace selection while Arena stays open.
-  const launchOrigin = pathname.startsWith('/arena') ? pathname : JSON.stringify([pathname, machineId, projectId, sessionId]);
+  const launchOrigin = pathname.startsWith('/arena') ? pathname : JSON.stringify([pathname, machineId, projectId, sessionId, projectWorktreeId]);
   const launchNavigation = useRef(launchOrigin);
   launchNavigation.current = launchOrigin;
   const announceLaunch = (result: import('@/features/session-launch/sessionLaunch').LaunchResult, settings: LaunchSettings) => notify({
@@ -2552,7 +2586,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         sessionsRef.current = next;
         setSessions(next);
         setSessionList(current => ({ ...current, items: current.items.filter(item => item.id !== target.id) }));
-        if (focusedSessionIdRef.current === target.id) setRepositoryTree(undefined);
       }
       removeRun(target.id);
       setRunOutcome(target.id);
@@ -3065,7 +3098,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <RepositoryFilesProvider value={repositoryFiles}>
     {!loading && !arenaOpen && !immersiveActive && (session || projectWorkspace) && <WorkspaceShortcuts
-      key={`${repositoryApiBase}:${session?.id || projectScope}`} shellRef={shellRef} layout={panelLayout}
+      key={`${repositoryApiBase}:${session?.id || projectFileScope}`} shellRef={shellRef} layout={panelLayout}
       arenaLink={canJumpToArena ? arenaLink : undefined} />}
     <div
       ref={shellRef}
@@ -3090,6 +3123,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   checkouts={immersiveMachine?.checkouts ?? checkouts}
                   machineId={machineId}
                   value={projectId}
+                  worktreeName={projectWorktreeName}
                   apiBase={machineApiBase(machineId, localMachineId)}
                   shortcut={!immersiveActive && !openingWorkspace && !navigationError}
                   onChange={switchProject}
@@ -3139,9 +3173,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                   preferredRole={preferences.role}
                   onNewRole={chooseNewRole}
                   preferredInstructions={preferences.instructions}
-                  onQueueSetup={machineId && selectedProject ? () => launcher.openForProject(machineId, selectedProject.id) : undefined}
+                  onQueueSetup={machineId && selectedProject ? () => launcher.openForProject(machineId, selectedProject.id, false, projectWorktreeId) : undefined}
                   onNewProvider={chooseNewProvider}
-                  onNew={(provider, options) => prepareSession(provider, options, projectId)}
+                  existingWorktree={projectWorktreeId ? { id: projectWorktreeId, name: projectWorktreeName ?? 'Unavailable worktree' } : undefined}
+                  onNew={(provider, options) => prepareSession(provider, { ...options, existingWorktreeId: projectWorktreeId }, projectId)}
                 />
               </>
             )}
@@ -3280,7 +3315,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             session={loading ? undefined : session}
             viewKey={immersiveViewKey(machineId || localMachineId, projectId, sessionId)}
             evidence={{ ...repositoryDiff, machineLabel: immersiveMachine?.machine.label || health?.hostLabel || 'This machine',
-              checkoutId: selectedCheckout?.id, checkoutName: selectedCheckout?.name, checkouts: sessionCheckouts,
+              checkoutId: selectedCheckoutId, checkoutName: selectedCheckout?.name, checkouts: workspaceCheckouts.map(({ id, name }) => ({ id, name })),
               tree: repositoryChanges.tree, selectedPath: repositoryChanges.selectedPath,
               status: loading ? 'Loading session…' : !selectedCheckout ? 'No repository attached' : repositoryChanges.error
                 || (repositoryChanges.loading ? 'Reading changes…' : repositoryChanges.tree?.isRepository === false ? 'Not a Git repository' : 'Choose a changed file'),
@@ -3365,7 +3400,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             shown={panelLayout.filesShown} onToggle={panelLayout.toggleFiles} /> : undefined}
           views={!arenaOpen && session ? ['files', 'changes', 'history', ...(reportsOffered ? ['reports' as const] : [])] : !arenaOpen && projectWorkspace ? ['files', 'changes'] : []}
           shownView={panelLayout.sideShown ? sideView : undefined}
-          changeCount={repositoryTree?.files.length}
+          changeCount={repositoryChanges.tree?.files.length}
           arenaSection={arenaSection}
           arenaShortcutHint={arenaShortcutHint}
           unread={arenaUnread.length}
@@ -3437,9 +3472,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       {!loading && !arenaOpen && (session || projectWorkspace) && (
         <div className="repository-region" hidden={!panelLayout.sideShown}>
           <RepositoryPanel
+            sessionScope={gitSessionScope}
             apiBase={repositoryApiBase}
             checkoutId={selectedCheckout?.id}
-            repositoryName={selectedCheckout?.name || 'No repository'}
+            repositoryName={projectWorktreeName || selectedCheckout?.name || 'No repository'}
             changes={repositoryChanges}
             onPush={repositoryChanges.push && (() => void pushRepositoryBranch(repositoryChanges.push!))}
             manager={session ? (
@@ -3454,7 +3490,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 onSelect={selectCheckout}
                 onChange={updateRepositories}
               />
-            ) : selectedProject ? <RepositoryManager
+            ) : selectedProject && !projectWorktreeId ? <RepositoryManager
               key={projectScope}
               scope="project"
               repositories={selectedProject.repositories}
@@ -3555,7 +3591,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           refreshing={refreshingArena}
           onRefresh={refreshArena}
           onOpenSession={openArenaSession}
-          onNewProjectSession={launcher.openForProject}
+          onNewProjectSession={(machineId, projectId, worktreeId) => launcher.openForProject(machineId, projectId, false, worktreeId)}
           onProjectLogo={(machineId, project) => setProjectLogoTarget({ machineId, project })}
           onManageProject={(machineId, project, action) => setProjectManagementTarget({ machineId, project, action })}
           onArchiveSession={removeActiveSession}
@@ -3592,7 +3628,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <p>{sessionChoices.length
               ? 'Choose a session tab, or start something new.'
               : `Explore, plan, and build${selectedProject ? ` in ${selectedProject.name}` : ' with your agents'}. Choose your setup to get started.`}</p>
-            {selectedProject && <Button variant="contained" onClick={() => launcher.openForProject(machineId!, selectedProject.id)}>New session</Button>}
+            {selectedProject && <Button variant="contained" onClick={() => launcher.openForProject(machineId!, selectedProject.id, false, projectWorktreeId)}>New session</Button>}
           </div>
           {!sessionChoices.length && !selectedProject && <SessionCreationForm
             onOpenMachineSettings={workspaceMachineId ? undefined : openMachineSettings}
@@ -3655,8 +3691,14 @@ export function AppShell({ children }: { children: ReactNode }) {
               open={panelLayout.conversationOpen || maximized === 'conversation'}
               visible={panelLayout.conversationShown}
               paneControl={paneControl('conversation', 'Conversation')}
-              sessionActions={<SessionActionsMenu key={`${machineId}:${session.id}`}
+              sessionActions={<SessionActionsMenu key={`${machineId}:${session.id}:${session.repositories[0]?.checkoutId}`}
                 onBench={benchOpenSession} onArchive={() => archiveOpenSession()} onExport={exportCompleteSession}
+                worktree={session.repositories.length === 1 && session.repositories[0].role === 'primary'
+                  && session.repositories[0].hostId === hostId ? { session, checkouts, apiPath,
+                    busyReason: sessionRunning || focusedQueue?.length || session.messages.some(message => message.role === 'user' && message.status === 'sending')
+                      ? 'Finish or cancel active and queued turns before switching worktrees.' : undefined,
+                    refresh: async () => { await Promise.all([refreshSession(session.id), arena.refresh()]); },
+                  } : undefined}
                 benchDisabledReason={benchDisabledReason} archiveDisabledReason={archiveSessionDisabledReason} />}
               session={session}
               onLoadEarlier={loadEarlierMessages}

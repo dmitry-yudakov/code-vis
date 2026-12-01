@@ -7,6 +7,8 @@ export const CHECKPOINT_RESTORE_INTERRUPTED = 'Undo was interrupted. Files may b
 export const checkpointSummarySchema = z.object({
   id: z.string().uuid(),
   messageId: z.string().uuid(),
+  checkoutId: z.string().min(1).max(128).optional(),
+  checkoutName: z.string().max(512).optional(),
   createdAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
   state: z.enum(['ready', 'unavailable', 'undone']),

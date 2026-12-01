@@ -1,6 +1,8 @@
 import type {
-  ArenaMachineSnapshot, ArenaSessionSummary, DurableProject, PublicSession, RunDescriptor, RunDiscovery,
+  ArenaMachineSnapshot, ArenaSessionSummary, CheckoutSummary, DurableProject, SessionWorktree, PublicSession, RunDescriptor, RunDiscovery,
 } from '@/shared/types';
+
+import { worktreeName } from '@/shared/worktreeDisplay';
 
 export const DEVICE_ARENA_STORAGE_KEY = 'code-ai:device:v1:arena';
 // Nine machines can each retain 1,000 sessions plus recent runs. Obsolete ids are pruned on read.
@@ -30,6 +32,56 @@ export interface ArenaProjectGroup {
   sessions: ArenaSessionCard[];
   benchedSessions: ArenaSessionSummary[];
   updatedAt: string;
+}
+
+interface ArenaCheckoutGroup extends ArenaProjectGroup {
+  worktree?: SessionWorktree;
+  checkout?: CheckoutSummary;
+}
+
+/** Project order remains the unit of reordering; checkout groups are projections of that project. */
+export function arenaCheckoutGroups(groups: ArenaProjectGroup[], projects: readonly DurableProject[],
+  checkouts: readonly CheckoutSummary[], separate: boolean): ArenaCheckoutGroup[] {
+  if (!separate) return groups;
+  const catalog = new Map(checkouts.map(checkout => [checkout.id, checkout]));
+  const projectById = new Map(projects.map(project => [project.id, project]));
+  const owned = new Map<string, CheckoutSummary[]>();
+  for (const checkout of checkouts) {
+    if (!checkout.worktree || !checkout.worktreeProjectId) continue;
+    const siblings = owned.get(checkout.worktreeProjectId) ?? [];
+    siblings.push(checkout);
+    owned.set(checkout.worktreeProjectId, siblings);
+  }
+  return groups.flatMap((group): ArenaCheckoutGroup[] => {
+    const project = projectById.get(group.id);
+    if (!project) return [group];
+    const siblings = new Map<string, ArenaCheckoutGroup>();
+    const sibling = (tree: SessionWorktree, checkout?: CheckoutSummary) => {
+      let entry = siblings.get(tree.id);
+      if (!entry) {
+        entry = { ...group, name: `${group.name} · ${worktreeName(tree, checkout?.branch)}`, sessions: [], benchedSessions: [], worktree: tree, checkout };
+        siblings.set(tree.id, entry);
+      }
+      return entry;
+    };
+    for (const checkout of owned.get(group.id) ?? []) sibling(checkout.worktree!, checkout);
+    const primary = project.repositories.find(binding => binding.role === 'primary');
+    const base: ArenaCheckoutGroup = { ...group, sessions: [], benchedSessions: [] };
+    const destination = (session: ArenaSessionSummary) => {
+      if (session.repositoryCheckoutIds.length !== 1) return base;
+      const checkout = catalog.get(session.repositoryCheckoutIds[0]);
+      const tree = session.worktree ?? (checkout?.worktreeProjectId === group.id ? checkout.worktree : undefined);
+      return tree ? sibling(tree) : base;
+    };
+    for (const card of group.sessions) destination(card.session).sessions.push(card);
+    for (const session of group.benchedSessions) destination(session).benchedSessions.push(session);
+    if ((primary && project.repositories.length === 1) || siblings.size) {
+      const knownMain = primary && (catalog.get(primary.checkoutId)?.worktreeCreation?.branch ||
+        [...siblings.values()].some(entry => entry.worktree?.originCheckoutId === primary.checkoutId));
+      base.name += knownMain ? ' · Main checkout' : ' · Project checkout';
+    }
+    return [base, ...[...siblings.values()].sort((a, b) => a.name.localeCompare(b.name) || a.worktree!.id.localeCompare(b.worktree!.id))];
+  });
 }
 
 export const ARENA_ARCHIVE_PAGE_SIZE = 40;

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { boundedDisplay, reviewPayload, type ApprovalReview } from '@/shared/turnActivity';
+import { CLAUDE_WORKTREE_TOOL } from './worktreeTool';
 
 /** Provider display data is an allowlisted projection, never arbitrary provider JSON. */
 export function displayText(text: string): { text: string; omittedBytes: number } {
@@ -24,6 +25,7 @@ export function displayResult(value: unknown): { text: string; omittedBytes: num
 }
 
 const CLAUDE_INPUT_FIELDS: Record<string, readonly string[]> = {
+  [CLAUDE_WORKTREE_TOOL]: ['kind', 'worktreeId', 'path', 'name', 'nextStep'],
   Read: ['file_path', 'offset', 'limit', 'pages'],
   Bash: ['command', 'timeout', 'description', 'run_in_background', 'dangerouslyDisableSandbox'],
   Edit: ['file_path', 'old_string', 'new_string', 'replace_all'],

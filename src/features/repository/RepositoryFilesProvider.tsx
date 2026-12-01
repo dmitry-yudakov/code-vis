@@ -119,7 +119,9 @@ export function useRepositoryFileWorkspace({ scope, parentScope, repositories, a
     restoreContext: context => {
       const navigation = ++sequence.current;
       updateTabs(value => {
-        if (!context) return { ...value, tabs: value.tabs.map(tab => tab.id === value.activeId ? { ...tab, contextExcluded: true } : tab) };
+        if (!context || !repositories.some(repository => repository.id === context.checkoutId)) {
+          return { ...value, tabs: value.tabs.map(tab => tab.id === value.activeId ? { ...tab, contextExcluded: true } : tab) };
+        }
         let next = openTab(value, context.view === 'diff'
           ? { kind: 'diff', checkoutId: context.checkoutId, file: { path: context.path, status: 'modified', staged: false, unstaged: true } }
           : { kind: 'file', checkoutId: context.checkoutId, link: { path: context.path } }, navigation);

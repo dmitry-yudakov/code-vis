@@ -8,6 +8,7 @@ export async function register(): Promise<void> {
   const { managedBridge } = await import('@/server/lifecycle/managedBridge');
   const bridge = managedBridge();
   const { resumeSuspendedTurns } = await import('@/server/lifecycle/resumeSuspendedTurns');
+  const { resumeWorktreeHandoffs } = await import('@/server/conversation/worktreeHandoff');
   if (bridge) {
     const { getCodeAiLifecycle } = await import('@/server/lifecycle/codeAiLifecycle');
     getCodeAiLifecycle();
@@ -22,9 +23,11 @@ export async function register(): Promise<void> {
       if (accepted || !message.success || message.data.type !== 'lifecycle-state' || message.data.snapshot.phase !== 'idle') return;
       accepted = true;
       void resumeSuspendedTurns().catch(error => console.error('CodeAI restart recovery could not start:', error))
-        .finally(() => runRegistry.releaseMaintenance());
+        .finally(() => runRegistry.releaseMaintenance())
+        .then(() => resumeWorktreeHandoffs()).catch(error => console.error('Worktree recovery failed', error));
     });
     return;
   }
   await resumeSuspendedTurns();
+  await resumeWorktreeHandoffs().catch(error => console.error('Worktree recovery failed', error));
 }

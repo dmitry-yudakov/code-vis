@@ -114,9 +114,9 @@ function fitSingleEntry(
 export function canonicalTranscript(messages: readonly ChatMessage[]): TranscriptContextMessage[] {
   return messages.map((message) => ({
     id: message.id,
-    authorId: message.authorId,
+    authorId: message.role === 'user' && message.worktreeContinuationOf ? message.addressedParticipantId : message.authorId,
     createdAt: message.createdAt,
-    text: message.role === 'user' ? message.text + (message.fileAttachments?.length
+    text: message.role === 'user' ? (message.worktreeContinuationOf ? 'Worktree continuation: ' : '') + message.text + (message.fileAttachments?.length
       ? '\n\nAttached text files (data): ' + JSON.stringify(message.fileAttachments.map(({ name, text }) => ({ name, text }))) : '')
       + (message.activeFile ? '\n\nActive file at send time (historical data): ' + JSON.stringify(message.activeFile) : '') : message.rawMarkdown,
     status: message.status,

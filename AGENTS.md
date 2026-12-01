@@ -38,6 +38,9 @@ Updated 2026-12-01. When a story ships, change the line that names it; each stor
   for the next ready item.
 - **Shipped:** [Story 160](stories/STORY-20261201-archive-projects.md) — archive a project from Arena
   or the workspace picker and restore it from Arena’s Archived tab with its conversations and repositories.
+- **Shipped:** [Story 159](stories/STORY-20261201-session-worktree-handoff.md) — **Use worktree…**
+  switches the open session’s Files, Changes and Git actions. Local writing agents can request the
+  same switch, and Arena can show a separate tile for each registered project worktree.
 - **Shipped:** [Story 158](stories/STORY-20261128-bench-sessions.md) — the three-dot menu beside the
   conversation title offers Bench, Archive and Export. Resume benched work from the open project’s
   header or its Arena listing to reopen the same conversation with its device-local draft.

@@ -1,5 +1,6 @@
 import { startWithMessage } from './first-message';
 import { sessionTab } from './session-tabs';
+import { selectWorkspaceView } from './workspace-navigation';
 import { spawn, execFile as callbackExecFile, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -37,6 +38,52 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (server?.exitCode === null) { const stopped = new Promise<void>((resolve) => server.once('exit', () => resolve())); server.kill('SIGTERM'); await stopped; }
   if (directory) await rm(directory, { recursive: true, force: true });
+});
+
+test('a restored session reads files and commits only in its bound worktree', async ({ page }) => {
+  const catalog = await (await page.request.get(`${origin}/api/checkouts`)).json() as CheckoutsResponse;
+  const sourceId = catalog.checkouts.find(checkout => checkout.relativePath === '.')!.id;
+  const { project } = await (await page.request.post(`${origin}/api/projects`, {
+    data: { name: 'Checkout selection', checkoutIds: [sourceId] },
+  })).json();
+  const response = await page.request.post(`${origin}/api/sessions`, { data: {
+    projectId: project.id, provider: 'claude', execution: 'local', checkoutMode: 'worktree', creationRequestId: crypto.randomUUID(),
+  } });
+  expect(response.status()).toBe(201);
+  const { session } = await response.json() as { session: PublicSession };
+  const destination = path.join(directory, 'worktrees', session.worktree!.id);
+  await writeFile(path.join(destination, 'a.txt'), 'worktree change');
+  await writeFile(path.join(destination, 'worktree-only.txt'), 'worktree file');
+  await page.addInitScript(({ projectId, sessionId, sourceId }) => {
+    sessionStorage.setItem('code-ai:device:v1:workspace', JSON.stringify({ version: 1, scopes: {
+      [`project:${projectId}`]: { openSessionIds: [sessionId], focusedSessionId: sessionId, views: {
+        [sessionId]: { selectedCheckoutId: sourceId, composer: '', unread: 0, canvasViews: {} },
+      } },
+    } }));
+  }, { projectId: project.id, sessionId: session.id, sourceId });
+  const statusReads: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/repository/status') statusReads.push(url.searchParams.get('checkoutId')!);
+  });
+  await page.goto(`${origin}/?session=${session.id}`);
+  await selectWorkspaceView(page, 'Files', { ensureOpen: true });
+  await page.getByRole('complementary', { name: 'Files', exact: true })
+    .getByRole('button', { name: 'worktree-only.txt', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'File view' })).toContainText('worktree file');
+  await selectWorkspaceView(page, /^Repository(?:,|$)/, { ensureOpen: true });
+  const changes = page.getByRole('complementary', { name: 'Repository', exact: true });
+  await changes.getByRole('button', { name: 'Stage a.txt', exact: true }).click();
+  await expect(changes.getByRole('button', { name: 'Unstage a.txt', exact: true })).toBeVisible();
+  expect(await git('-C', destination, 'show', ':a.txt')).toBe('worktree change');
+  await changes.getByRole('textbox', { name: 'Commit message' }).fill('Save worktree change');
+  await changes.getByRole('button', { name: 'Commit staged (1)', exact: true }).click();
+  await expect(changes).toContainText('Committed ');
+  expect(new Set(statusReads)).toEqual(new Set([session.repositories[0].checkoutId]));
+  expect(await git('-C', destination, 'show', 'HEAD:a.txt')).toBe('worktree change');
+  expect(await git('rev-parse', 'HEAD')).toBe(session.worktree!.baseCommit);
+  expect(await git('show', ':a.txt')).toBe('baseline');
+  expect(await readFile(path.join(source, 'a.txt'), 'utf8')).toBe('source human work');
 });
 
 test('gear launches an independent worktree while the source task waits for approval', async ({ page }) => {
@@ -284,4 +331,130 @@ test('Arena creates an independent worktree and labels its source and live branc
   await expect(page.getByRole('complementary', { name: 'Conversation' })).toContainText(session.worktree!.branch);
   await page.getByRole('link', { name: 'Arena', exact: true }).click();
   await expect(arena.locator(`a[href*="session=${session.id}"]`)).toContainText(`Worktree · ${session.worktree!.branch} · Source: source`);
+});
+
+test('Arena opens Files and starts a first turn in an empty project worktree', async ({ page }) => {
+  const { checkouts } = await (await page.request.get(`${origin}/api/checkouts`)).json() as CheckoutsResponse;
+  const sourceId = checkouts.find(checkout => checkout.relativePath === '.')!.id;
+  const { project } = await (await page.request.post(`${origin}/api/projects`, {
+    data: { name: 'Arena checkout identity', checkoutIds: [sourceId] },
+  })).json();
+  const response = await page.request.post(`${origin}/api/sessions`, { data: {
+    projectId: project.id, provider: 'claude', checkoutMode: 'worktree', creationRequestId: crypto.randomUUID(),
+  } });
+  expect(response.status()).toBe(201);
+  const { session: initial } = await response.json() as { session: PublicSession };
+  const id = initial.worktree!.id;
+  const destination = path.join(directory, 'worktrees', id);
+  await writeFile(path.join(destination, 'destination-only.txt'), 'checkout marker');
+  expect((await page.request.post(`${origin}/api/sessions/${initial.id}/archive`, { data: { expectedRevision: initial.revision } })).ok()).toBe(true);
+
+  await page.goto(`${origin}/arena`);
+  const separate = page.getByRole('checkbox', { name: 'Show worktrees separately' });
+  await separate.check();
+  await page.reload();
+  await expect(separate).toBeChecked();
+  const link = page.locator(`a[href="/?project=${project.id}&worktree=${id}"]`);
+  await expect(link).toBeVisible();
+  const tree = page.locator('section.arena-group').filter({ has: link });
+  await expect(tree.locator('article')).toHaveCount(0);
+  await link.click();
+  await expect(page).toHaveURL(`${origin}/?project=${project.id}&worktree=${id}`);
+  await selectWorkspaceView(page, 'Files', { ensureOpen: true });
+  await page.getByRole('complementary', { name: 'Files', exact: true })
+    .getByRole('button', { name: 'destination-only.txt', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'File view' })).toContainText('checkout marker');
+  await page.goBack();
+  await tree.getByRole('button', { name: /New session in/ }).click();
+  const setup = page.getByRole('dialog', { name: 'New session' });
+  await setup.getByRole('combobox', { name: 'Mode', exact: true }).selectOption('agent');
+  const created = page.waitForResponse(item => item.url().endsWith('/api/sessions') && item.request().method() === 'POST');
+  await startWithMessage(page, 'Update this checkout.');
+  const result = await created;
+  expect(result.status()).toBe(201);
+  const { session } = await result.json() as { session: PublicSession };
+  expect(session.worktree?.id).toBe(id);
+  expect(session.repositories[0].checkoutId).toBe(initial.repositories[0].checkoutId);
+  const chat = page.getByRole('complementary', { name: 'Conversation' });
+  await chat.getByRole('button', { name: 'Allow once', exact: true }).click();
+  await expect(chat).toContainText('Checkpoint fixture finished.');
+  expect(await readFile(path.join(destination, 'a.txt'), 'utf8')).toBe('provider edit');
+  expect(await readFile(path.join(source, 'a.txt'), 'utf8')).toBe('source human work');
+});
+
+test('a live handoff keeps the draft and removes the source file from its context', async ({ page }) => {
+  const { checkouts } = await (await page.request.get(`${origin}/api/checkouts`)).json() as CheckoutsResponse;
+  const sourceId = checkouts.find(checkout => checkout.relativePath === '.')!.id;
+  const { project } = await (await page.request.post(`${origin}/api/projects`, {
+    data: { name: 'Live binding', checkoutIds: [sourceId] },
+  })).json();
+  const { session } = await (await page.request.post(`${origin}/api/sessions`, {
+    data: { projectId: project.id, provider: 'claude' },
+  })).json() as { session: PublicSession };
+  await page.goto(`${origin}/?session=${session.id}`);
+  await selectWorkspaceView(page, 'Files', { ensureOpen: true });
+  const files = page.getByRole('complementary', { name: 'Files', exact: true });
+  await files.getByRole('button', { name: 'a.txt', exact: true }).click();
+  const chip = page.locator('.instruction-composer [aria-label="File context"]');
+  await expect(chip).toContainText('a.txt');
+  const input = page.getByRole('textbox', { name: 'Instruction', exact: true });
+  await input.fill('Keep this draft');
+  const change = await page.request.post(`${origin}/api/sessions/${session.id}/worktree`, { data: {
+    requestId: crypto.randomUUID(), sourceCheckoutId: sourceId, target: { kind: 'create', name: 'new-directory' },
+  } });
+  expect(change.ok(), await change.text()).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(chip).toHaveCount(0);
+  await expect(input).toHaveValue('Keep this draft');
+  await expect(page.getByRole('tab', { name: 'a.txt', exact: true })).toHaveCount(0);
+  await files.getByRole('button', { name: 'a.txt', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'File view' })).toContainText('baseline');
+});
+
+test('a project URL naming another project’s worktree shows an error without reading the source', async ({ page }) => {
+  const { checkouts } = await (await page.request.get(`${origin}/api/checkouts`)).json() as CheckoutsResponse;
+  const sourceId = checkouts.find(checkout => checkout.relativePath === '.')!.id;
+  const createProject = async (name: string) => (await (await page.request.post(`${origin}/api/projects`, {
+    data: { name, checkoutIds: [sourceId] },
+  })).json()).project;
+  const owner = await createProject('Scoped link owner'), other = await createProject('Scoped link peer');
+  const { session } = await (await page.request.post(`${origin}/api/sessions`, { data: {
+    projectId: owner.id, provider: 'claude', checkoutMode: 'worktree', creationRequestId: crypto.randomUUID(),
+  } })).json() as { session: PublicSession };
+  const reads: string[] = [];
+  page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/repository/')) reads.push(request.url()); });
+  await page.goto(`${origin}/?project=${other.id}&worktree=${session.worktree!.id}`);
+  await expect(page.getByRole('alert').filter({ hasText: 'This worktree is unavailable for this project.' })).toBeVisible();
+  expect(reads).toEqual([]);
+});
+
+test('Session actions switches an idle conversation and scopes Undo to its original worktree', async ({ page }) => {
+  const { checkouts } = await (await page.request.get(`${origin}/api/checkouts`)).json() as CheckoutsResponse;
+  const sourceId = checkouts.find(checkout => checkout.relativePath === '.')!.id;
+  const { project } = await (await page.request.post(`${origin}/api/projects`, {
+    data: { name: 'Switch and restore', checkoutIds: [sourceId] },
+  })).json();
+  const { session } = await (await page.request.post(`${origin}/api/sessions`, { data: {
+    projectId: project.id, provider: 'claude', checkoutMode: 'worktree', creationRequestId: crypto.randomUUID(),
+  } })).json() as { session: PublicSession };
+  await page.goto(`${origin}/?session=${session.id}`);
+  const chat = page.getByRole('complementary', { name: 'Conversation' });
+  await chat.locator('.mode-menu > button').click();
+  await page.getByRole('radio', { name: 'Agent', exact: true }).click();
+  await chat.getByRole('textbox', { name: 'Instruction', exact: true }).fill('Change a.txt here.');
+  await chat.getByRole('button', { name: 'Send', exact: true }).click();
+  await chat.getByRole('button', { name: 'Allow once', exact: true }).click();
+  await expect(chat.getByRole('button', { name: 'Restore files' })).toBeVisible();
+
+  await chat.getByRole('button', { name: 'Session actions' }).click();
+  await page.getByRole('menuitem', { name: 'Use worktree…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Use worktree' });
+  await dialog.getByLabel('Worktree name').fill('Parallel development');
+  await dialog.getByRole('button', { name: 'Use worktree' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(chat.getByRole('button', { name: 'Restore files' })).toHaveCount(0);
+  await expect(chat.getByRole('alert').filter({ hasText: 'This checkpoint belongs to' })).toContainText(session.worktree!.id.slice(0, 8));
+  await expect(sessionTab(page, session.id)).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(async () => (await (await page.request.get(`${origin}/api/sessions/${session.id}`)).json()).session.worktree?.name).toBe('Parallel development');
+  expect(await readFile(path.join(directory, 'worktrees', session.worktree!.id, 'a.txt'), 'utf8')).toBe('provider edit');
 });

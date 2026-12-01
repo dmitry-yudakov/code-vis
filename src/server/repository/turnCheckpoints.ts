@@ -289,7 +289,7 @@ export class TurnCheckpoints {
       }
       // Atomic replacement changes file identity. A stale ready summary after an interrupted
       // restoring/undone write is never trusted; reread the backup once and repair its status.
-      if (!header || header.recordStamp !== stamp(await lstat(this.file(id)))) header = await this.saveHeader(await this.read(id));
+      if (!header?.summary.checkoutId || header.recordStamp !== stamp(await lstat(this.file(id)))) header = await this.saveHeader(await this.read(id));
       records.push(header);
     }
     return records.sort((a, b) => b.summary.createdAt.localeCompare(a.summary.createdAt));
@@ -312,6 +312,7 @@ export class TurnCheckpoints {
     const interrupted = record.state === 'capturing' || record.state === 'restoring';
     return {
       id: record.id, messageId: record.messageId, createdAt: record.createdAt,
+      checkoutId: record.checkoutId, checkoutName: path.basename(record.checkoutPath),
       expiresAt: new Date(Date.parse(record.createdAt) + RETENTION_MS).toISOString(),
       state: expired || interrupted ? 'unavailable' : record.state as CheckpointSummary['state'],
       reason: expired ? 'This checkpoint expired after seven days.' : record.state === 'capturing'
@@ -331,6 +332,13 @@ export class TurnCheckpoints {
   async identity(id: string): Promise<CheckpointIdentity> {
     const record = await this.read(id);
     return { runId: record.runId, sessionId: record.sessionId, messageId: record.messageId, checkoutId: record.checkoutId, checkoutPath: record.checkoutPath };
+  }
+  /** Handoff recovery may verify a finished segment, but must never fingerprint later human edits. */
+  async finalizedFor(id: string, expected: Omit<CheckpointIdentity, 'checkoutPath'>): Promise<boolean> {
+    const record = await this.read(id);
+    return record.runId === expected.runId && record.sessionId === expected.sessionId
+      && record.messageId === expected.messageId && record.checkoutId === expected.checkoutId
+      && Boolean(record.after) && (record.state === 'ready' || record.state === 'unavailable');
   }
   async capture(identity: CheckpointIdentity): Promise<string> {
     return this.serialize(async () => {

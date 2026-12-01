@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { worktreeName } from '@/shared/worktreeDisplay';
 import type { CheckoutSummary, ServerCheckout } from '@/shared/types';
 import { getConfig, type AppConfig } from '@/server/config';
-import { readWorktreeRecords, reconcileWorktrees, resolveManagedWorktree, sourceWorktreeCapability, worktreeCapability } from './managedWorktrees';
+import { readWorktreeRecords, reconcileWorktrees, resolveManagedWorktree, worktreeSummary, sourceWorktreeCapability, worktreeCapability } from './managedWorktrees';
 
 const REPOSITORY_MARKERS = [
   '.git', 'package.json', 'tsconfig.json', 'jsconfig.json', 'yarn.lock', 'package-lock.json',
@@ -90,12 +91,12 @@ export class CheckoutRegistry {
     }
     if (this.config?.worktreesRoot) {
       for (const record of await readWorktreeRecords(this.config.dataDir)) {
+        checkouts.delete(checkoutId(record.destination)); // A verified directory has a single selectable identity.
         let checkout: ServerCheckout;
         try { checkout = await resolveManagedWorktree(record, this.config); }
         catch (error) {
-          checkout = { id: record.checkoutId, realPath: record.destination,
-            name: `Worktree · ${record.session.worktree!.branch}`, relativePath: `worktrees/${record.session.worktree!.id}`,
-            worktree: record.session.worktree, unavailableReason: error instanceof Error ? error.message.slice(0, 500) : 'Managed worktree is unavailable.' };
+          checkout = { ...worktreeSummary(record), realPath: record.destination,
+            unavailableReason: error instanceof Error ? error.message.slice(0, 500) : 'Managed worktree is unavailable.' };
         }
         checkouts.set(checkout.id, checkout);
       }
@@ -108,6 +109,7 @@ export class CheckoutRegistry {
     const checkouts = await this.refresh();
     const capability = this.config?.worktreesRoot ? await worktreeCapability(this.config, checkouts.filter((checkout) => !checkout.worktree)) : undefined;
     return Promise.all(checkouts.map(async ({ realPath, ...summary }) => ({ ...summary,
+      ...(summary.worktree ? { worktree: { ...summary.worktree, name: worktreeName(summary.worktree, summary.branch) } } : {}),
       ...(capability ? { worktreeCreation: await sourceWorktreeCapability({ realPath, ...summary }, capability, this.config) } : {}),
     })));
   }

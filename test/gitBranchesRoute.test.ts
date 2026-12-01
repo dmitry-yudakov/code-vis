@@ -52,7 +52,7 @@ describe('POST /api/repository/branches', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ branch: 'feature' });
     expect(state.resolve).toHaveBeenCalledWith('alpha-id');
-    expect(state.switch).toHaveBeenCalledWith('/repositories/alpha', 'feature', 'refs/heads/main:abc');
+    expect(state.switch).toHaveBeenCalledWith('/repositories/alpha', 'feature', 'refs/heads/main:abc', undefined);
     expect(state.workspaceChanged).toHaveBeenCalledExactlyOnceWith('/data');
   });
 

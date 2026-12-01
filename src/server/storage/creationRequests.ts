@@ -32,7 +32,7 @@ export function creationFingerprint(request: SessionCreationRequest): string {
   const normalized = {
     provider: request.provider, role: request.role ?? 'coder', execution: request.execution ?? 'local',
     checkoutMode: request.checkoutMode ?? 'current', projectId: request.projectId, checkoutId: request.checkoutId,
-    sourceSessionId: request.sourceSessionId, instructions: request.instructions,
+    existingWorktreeId: request.existingWorktreeId, sourceSessionId: request.sourceSessionId, instructions: request.instructions,
     expectedProjectBindings: request.expectedProjectBindings,
     expectedPrimaryCheckoutId: request.expectedPrimaryCheckoutId,
     ...(request.allowAgentArchive ? { allowAgentArchive: true } : {}),
@@ -61,7 +61,7 @@ export async function inspectSessionCreation(request: SessionCreationRequest, co
   const { readWorktreeRecords } = await import('@/server/repository/managedWorktrees');
   const record = (await readWorktreeRecords(config.dataDir)).find((item) => item.request.creationRequestId === request.creationRequestId);
   if (record) {
-    if (creationFingerprint(record.request) !== creationFingerprint(request)) {
+    if (record.version !== 1 || creationFingerprint(record.request) !== creationFingerprint(request)) {
       throw new SessionStoreError('conflict', 'Creation request id was already used with different choices.');
     }
     if (record.state === 'ready') {

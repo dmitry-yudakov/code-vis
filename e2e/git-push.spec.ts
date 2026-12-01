@@ -11,7 +11,7 @@ async function openChanges(page: Page, request: APIRequestContext) {
   const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json() as { session: PublicSession };
   await page.goto(`/?session=${session.id}`);
   await page.getByRole('navigation', { name: 'Views', exact: true }).getByRole('button', { name: /^Repository/ }).click();
-  return checkout;
+  return { checkout, session };
 }
 
 const mockStatus = (page: Page, tree: () => Partial<GitWorkingTree>) => page.route('**/api/repository/status?*', route => route.fulfill({ json: {
@@ -34,7 +34,7 @@ for (const theme of ['light', 'dark']) {
       pushed = true;
       await route.fulfill({ json: { target: 'origin/feature/thing' } });
     });
-    const checkout = await openChanges(page, request);
+    const { checkout, session } = await openChanges(page, request);
     const button = page.getByRole('button', { name: 'Push 2 commits to origin/feature/thing', exact: true });
     await expect(button).toHaveText('Push');
     await page.screenshot({ path: testInfo.outputPath('push-offered.png'), animations: 'disabled' });
@@ -44,7 +44,8 @@ for (const theme of ['light', 'dark']) {
     finish();
     await expect(toast(page, 'Pushed to origin/feature/thing.')).toHaveAttribute('data-tone', 'success');
     await expect(button).toBeHidden();
-    expect(body).toEqual({ checkoutId: checkout.id, target: 'origin/feature/thing' });
+    expect(body).toEqual({ checkoutId: checkout.id, target: 'origin/feature/thing',
+      sessionScope: { sessionId: session.id, primaryCheckoutId: checkout.id } });
   });
 }
 
@@ -119,7 +120,7 @@ test('fits a phone beside a long branch name', async ({ page, request }, testInf
 
 test('the real route refuses another origin and reports the real checkout', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const checkout = await openChanges(page, request);
+  const { checkout } = await openChanges(page, request);
   const refused = await request.post('/api/repository/push', {
     headers: { Origin: 'https://attacker.example' }, data: { checkoutId: checkout.id, target: 'origin/main' },
   });

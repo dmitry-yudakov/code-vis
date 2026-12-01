@@ -18,6 +18,7 @@ import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import Tooltip from '@mui/material/Tooltip';
+import { worktreeName } from '@/shared/worktreeDisplay';
 import { AttachmentChip } from '@/features/conversation/AttachmentChip';
 import { useChatCommandInput } from '@/features/conversation/ChatCommandInput';
 import { CheckoutChoice } from '@/features/conversation/CheckoutChoice';
@@ -73,6 +74,7 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
     !settings?.projectId && launcher.checkoutChoice.source?.name,
     !settings?.codeai && launcher.machines.length > 1 && (launcher.machine?.machine.label ?? 'Unavailable machine'),
     settings?.execution === 'docker' && 'Docker',
+    settings?.existingWorktreeId && (launcher.existingWorktree?.worktree ? worktreeName(launcher.existingWorktree.worktree, launcher.existingWorktree.branch) : 'Unavailable worktree'),
     settings?.checkoutMode === 'worktree' && 'New worktree',
   ].filter(Boolean).join(' · ');
   const canDiscard = launcher.hasDraftChanges || launcher.error || launcher.targetNotice || launcher.createdSession;
@@ -107,7 +109,7 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
     {launcher.preparing && !draft && <p role="status">Preparing CodeAI project…</p>}
     {open && draft && settings && <>
       <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
-        {settings.codeai || settings.source ? <Typography variant="body2" color="text.secondary">{projectName}</Typography>
+        {settings.codeai || settings.source || settings.existingWorktreeId ? <Typography variant="body2" color="text.secondary">{projectName}</Typography>
           : <NativeSelect disableUnderline inputProps={{ 'aria-label': 'Project' }} value={settings.projectId ?? ''} disabled={locked}
             sx={{ minWidth: 0, maxWidth: '100%', '& select': { textOverflow: 'ellipsis' } }}
             onChange={(event) => launcher.setSettings({ projectId: event.target.value || undefined, checkoutId: undefined })}>
@@ -186,7 +188,7 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
       <Collapse in={settingsOpen} id={settingsId}>
         <div className="session-setup-fields">
         {settings.codeai || settings.source ? <Typography component="p" variant="body2" color="text.secondary">{launcher.machine?.machine.label} · {settings.execution === 'docker' ? 'Docker' : 'Local'}</Typography> : <>
-          {(launcher.machines.length > 1 || !launcher.machine || launcher.machine.machine.state !== 'online') && <label><span>Machine</span><NativeSelect inputProps={{ 'aria-label': 'Machine' }} value={settings.machineId} disabled={locked} onChange={(event) => launcher.setSettings({ machineId: event.target.value })}>
+          {(launcher.machines.length > 1 || !launcher.machine || launcher.machine.machine.state !== 'online') && <label><span>Machine</span><NativeSelect inputProps={{ 'aria-label': 'Machine' }} value={settings.machineId} disabled={locked || Boolean(settings.existingWorktreeId)} onChange={(event) => launcher.setSettings({ machineId: event.target.value })}>
             {!launcher.machine && <option value={settings.machineId} disabled>Unavailable machine</option>}
             {launcher.machines.map((entry) => <option key={entry.machine.id} value={entry.machine.id} disabled={entry.machine.state !== 'online'}>{entry.machine.label}{entry.machine.state !== 'online' && ' · Offline'}</option>)}
           </NativeSelect></label>}
@@ -197,7 +199,7 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
             <option value="local">Local</option><option value="docker">Docker</option>
           </NativeSelect></label>}
         </>}
-        {!settings.source && <CheckoutChoice value={settings.checkoutMode} choice={launcher.checkoutChoice} disabled={locked} onChange={(checkoutMode) => launcher.setSettings({ checkoutMode })} />}
+        {!settings.source && !settings.existingWorktreeId && <CheckoutChoice value={settings.checkoutMode} choice={launcher.checkoutChoice} disabled={locked} onChange={(checkoutMode) => launcher.setSettings({ checkoutMode })} />}
         <Tooltip describeChild title="After each successful reply, a separate check may archive this session and release queued work. You can restore it later.">
           <FormControlLabel sx={{ gridColumn: '1 / -1', '&&': { flexDirection: 'row', gap: 0, m: 0 } }} label="Allow agent to archive"
             control={<Checkbox checked={Boolean(settings.allowAgentArchive)} disabled={locked}

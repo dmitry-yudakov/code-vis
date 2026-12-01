@@ -116,6 +116,7 @@ export const dockerUpdateRequestSchema = z.object({
 }).strict();
 
 export const createSessionRequestSchema = z.object({
+  existingWorktreeId: z.string().uuid().optional(),
   checkoutMode: z.enum(['current', 'worktree']).optional(),
   creationRequestId: z.string().uuid().optional(),
   expectedProjectBindings: z.string().regex(/^[0-9a-f]{64}$/).optional(),
@@ -129,7 +130,9 @@ export const createSessionRequestSchema = z.object({
   // Omitted means Default: each turn follows the executing machine's switch.
   instructions: globalInstructionsChoiceSchema.optional(),
   allowAgentArchive: z.boolean().optional(),
-}).strict().refine((input) => input.sourceSessionId
+}).strict().refine(input => !input.existingWorktreeId || Boolean(input.creationRequestId && input.projectId && !input.sourceSessionId && input.checkoutMode !== 'worktree'), {
+  message: 'A worktree launch requires its project and a creation request ID.',
+}).refine((input) => input.sourceSessionId
   ? Boolean(input.execution && !input.checkoutId && !input.projectId && input.checkoutMode !== 'worktree')
   : !(input.checkoutId && input.projectId) && (!input.expectedPrimaryCheckoutId || Boolean(input.projectId)), {
   message: 'Choose a source session and execution, a project, or a direct checkout.',

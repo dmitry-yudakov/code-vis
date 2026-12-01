@@ -128,7 +128,7 @@ function excludeWriters(checkoutPath: string): (() => void) | undefined {
  * until Git exits, or the check would prove nothing; that covers a managed worktree's source, whose
  * `.git/config` the worktree reads.
  */
-export async function pushCurrentBranch(cwd: string, target: string, timeoutMs = PUSH_TIMEOUT_MS): Promise<string> {
+export async function pushCurrentBranch(cwd: string, target: string, timeoutMs = PUSH_TIMEOUT_MS, checkSession?: () => Promise<void>): Promise<string> {
   const managed = await validateManagedPath(cwd);
   const source = managed?.originPath || cwd;
   const releases: (() => void)[] = [];
@@ -139,6 +139,7 @@ export async function pushCurrentBranch(cwd: string, target: string, timeoutMs =
   };
   try {
     for (const location of new Set([cwd, source])) hold(location);
+    await checkSession?.();
     // Holding the source also excludes worktree creation while this journal snapshot is read.
     const records = await readWorktreeRecords(getConfig().dataDir);
     for (const record of records) if (record.originPath === source && record.destination !== cwd) hold(record.destination);

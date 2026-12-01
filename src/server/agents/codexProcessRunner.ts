@@ -15,6 +15,7 @@ import {
   buildCodexAppServerArgs, codexChatGptEnvironment, codexDeveloperInstructions, codexIsolationIssue,
   codexMcpServerNames, codexThreadConfig, codexThreadPolicyIssue, codexTurnSecurity,
 } from './codexInvocation';
+import { WORKTREE_TOOL, worktreeHandler } from './worktreeTool';
 import { frameGlobalInstructions } from './globalInstructions';
 import { codexThreadId, CodexSubagentThreads } from './codexSubagentThreads';
 import { captureDescendantProcesses, ProcessCaptureError, readProcessIdentity, stopDescendantProcesses } from './processDescendants';
@@ -160,6 +161,7 @@ export class CodexProcessRunner implements AgentProcessRunner {
   constructor(private readonly options: RunnerOptions) {}
 
   async run(input: AgentProcessRun): Promise<AgentProcessResult> {
+    const useWorktree = worktreeHandler(input);
     if (input.policy.execution === 'docker' && !this.options.transport) {
       throw new AgentRunError('unsupported-flags', 'Docker requires its verified container transport.', 'not-sent', false);
     }
@@ -250,6 +252,8 @@ export class CodexProcessRunner implements AgentProcessRunner {
       let pendingPermissions = 0;
       let subagents: CodexSubagentThreads | undefined;
       const callbacks = new Set<string>();
+      const worktreeCalls = new Set<string>();
+      const worktreeApprovals = new Map<string, string>();
       const approvals = new Map<string, {
         threadId: string; turnId: string; requestId: string;
         itemId: string;
@@ -557,7 +561,7 @@ export class CodexProcessRunner implements AgentProcessRunner {
           emitTool('Subagent', { summary: typeof detail === 'string' ? detail : undefined });
           if (!emittedItems.has(id)) input.emit({ type: 'activity', tool: 'Subagent', detail: typeof detail === 'string' ? sanitizeDetail(detail) : undefined });
         } else if (['mcpToolCall', 'dynamicToolCall', 'webSearch', 'hookPrompt'].includes(type)) {
-          if (input.policy.level === 'native') {
+          if (input.policy.level === 'native' || (useWorktree && !childTurn && type === 'dynamicToolCall' && item.tool === WORKTREE_TOOL.name && item.namespace == null)) {
             const labels: Record<string, string> = { mcpToolCall: 'MCP', dynamicToolCall: 'Dynamic tool', webSearch: 'Web search', hookPrompt: 'Hook' };
             const detail = [item.server, item.tool, item.query].filter((value): value is string => typeof value === 'string').join(' · ');
             const result = record(item.result);
@@ -584,6 +588,51 @@ export class CodexProcessRunner implements AgentProcessRunner {
         }
         if (emittedItems.size >= 1000) emittedItems.delete(emittedItems.values().next().value!);
         emittedItems.add(id);
+      };
+
+      const handleWorktreeCall = async (id: RpcId, params?: JsonRecord) => {
+        // A provider can send the callback in the same stdout chunk as its turn/start response.
+        const started = record(await turnStart);
+        const confirmedTurn = record(started?.turn)?.id;
+        if (!useWorktree || !live() || input.signal.aborted || !turnRequestSent || !confirmedTurn
+          || params?.turnId !== confirmedTurn || params.threadId !== sessionId || params.namespace != null
+          || params.tool !== WORKTREE_TOOL.name || typeof params.callId !== 'string'
+          || worktreeCalls.has(params.callId) || worktreeCalls.size >= 1024) {
+          if (live()) respondUnsupported(id);
+          return;
+        }
+        worktreeCalls.add(params.callId);
+        let text: string;
+        let success = true;
+        try {
+          // Unlike shell/file requests, dynamic tools execute on the host. A writing turn can
+          // inspect its options freely; changing its binding or creating a checkout needs consent.
+          if (record(params.arguments)?.kind !== 'list' && input.policy.permissionMode !== 'bypassPermissions') {
+            const key = callbackKey(id);
+            if (!input.permissions || pendingPermissions >= 32 || worktreeApprovals.has(key)) throw new Error('Worktree approval is unavailable.');
+            const requestId = randomUUID();
+            worktreeApprovals.set(key, requestId);
+            const actor = { provider: 'codex' as const, threadId: sessionId };
+            const review = reviewPayload(JSON.stringify(params.arguments, null, 2));
+            const decision = new Promise<PermissionResolution>(resolve => input.permissions!.request(requestId, resolve));
+            pendingPermissions++;
+            pauseTimeoutClock();
+            input.emit({ type: 'permission-request', requestId, tool: 'Use worktree', detail: 'Continue this conversation in the selected worktree.',
+              actor, review, toolKey: itemKey(sessionId, confirmedTurn, params.callId) });
+            const resolution = await decision;
+            worktreeApprovals.delete(key);
+            pendingPermissions--;
+            input.emit({ type: 'permission-resolved', requestId, decision: resolution });
+            startTimeoutClock();
+            if (resolution !== 'allow' || !live() || input.signal.aborted) throw new Error('Worktree request was not approved.');
+          }
+          text = await useWorktree(params.arguments);
+        }
+        catch (error) {
+          success = false;
+          text = error instanceof Error ? error.message : 'Worktree request failed.';
+        }
+        if (live()) respond(id, { success, contentItems: [{ type: 'inputText', text }] });
       };
 
       const handleApproval = (message: JsonRecord) => {
@@ -719,6 +768,8 @@ export class CodexProcessRunner implements AgentProcessRunner {
         }
         if (method === 'serverRequest/resolved' && (typeof params?.requestId === 'string' || typeof params?.requestId === 'number')) {
           const key = callbackKey(params.requestId);
+          const worktreeApproval = worktreeApprovals.get(key);
+          if (worktreeApproval && thread === sessionId) input.permissions?.cancel(worktreeApproval);
           const approval = approvals.get(key);
           if (approval && approval.threadId === thread) approval.cancel(false);
           return;
@@ -903,6 +954,10 @@ export class CodexProcessRunner implements AgentProcessRunner {
           if (!stdinOpen || turnCompleted || termination || fatalError) return;
           if (message.method.includes('/requestApproval')) handleApproval(message);
           else if (typeof message.id === 'string' || typeof message.id === 'number') {
+            if (message.method === 'item/tool/call' && useWorktree) {
+              void handleWorktreeCall(message.id, record(message.params)).catch(stopWith);
+              return;
+            }
             respondUnsupported(message.id);
             if (input.policy.level === 'native') input.emit({ type: 'activity', tool: 'Control request', detail: `CodeAI cannot answer ${sanitizeDetail(message.method)}.` });
           }
@@ -1110,7 +1165,7 @@ export class CodexProcessRunner implements AgentProcessRunner {
             config: codexThreadConfig(mcpServerNames, security, input.policy.level, Boolean(input.backgroundTask)),
             // Docker only: local Codex loads its own global file, so it never gets the text twice.
             developerInstructions: input.backgroundTask ? BACKGROUND_TASK_INSTRUCTIONS[input.backgroundTask] : codexDeveloperInstructions(input.policy.mode, input.policy.execution === 'docker'
-              ? frameGlobalInstructions(input.globalInstructions, this.options.customizationsPath) : undefined, input.policy.level),
+              ? frameGlobalInstructions(input.globalInstructions, this.options.customizationsPath) : undefined, input.policy.level, Boolean(useWorktree)),
             ...(input.backgroundTask ? { ephemeral: true, baseInstructions: BACKGROUND_TASK_INSTRUCTIONS[input.backgroundTask] } : {}),
             ...(model ? { model } : {}),
           };
@@ -1119,7 +1174,7 @@ export class CodexProcessRunner implements AgentProcessRunner {
             input.session.action === 'start'
               // Provider-side identifier for every thread started so far. Renaming it is a Codex
               // data migration, not branding, so it stays as it is.
-              ? { ...common, serviceName: 'cartograph_web2' }
+              ? { ...common, serviceName: 'cartograph_web2', ...(useWorktree ? { dynamicTools: [{ type: 'function', ...WORKTREE_TOOL }] } : {}) }
               : { ...common, threadId: input.session.id, excludeTurns: true },
           ));
           const providerThread = record(threadResult?.thread);

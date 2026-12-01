@@ -1,10 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SessionGitScope } from '@/shared/worktreeHandoff';
 import type { GitWorkingTree } from '@/shared/types';
 
 /** Git-specific state remains outside the reusable repository shell and presentation views. */
-export function useRepositoryChanges(checkoutId: string, onTreeChange: (tree?: GitWorkingTree) => void, apiBase = '/api') {
+export function useRepositoryChanges(checkoutId: string, apiBase = '/api', sessionScope?: SessionGitScope) {
   const [tree, setTree] = useState<GitWorkingTree>();
   const identity = JSON.stringify([apiBase, checkoutId]);
   const [loadedIdentity, setLoadedIdentity] = useState<string>();
@@ -25,8 +26,7 @@ export function useRepositoryChanges(checkoutId: string, onTreeChange: (tree?: G
     setError(undefined);
     setLoading(false);
     setLoadedIdentity(undefined);
-    onTreeChange(undefined);
-  }, [identity, onTreeChange]);
+  }, [identity]);
 
   useEffect(() => {
     if (!checkoutId) return;
@@ -49,7 +49,6 @@ export function useRepositoryChanges(checkoutId: string, onTreeChange: (tree?: G
           if (!response.ok || !data.tree) throw new Error(data.error || 'Could not load repository status.');
           setLoadedIdentity(identity);
           setTree(data.tree);
-          onTreeChange(data.tree);
           setSelectedPath((current) => current && data.tree!.files.some((file) => file.path === current) ? current : undefined);
         } catch (reason: unknown) {
           if (controller.signal.aborted) return;
@@ -69,7 +68,7 @@ export function useRepositoryChanges(checkoutId: string, onTreeChange: (tree?: G
       requestRefresh.current = () => undefined;
       controller.abort();
     };
-  }, [apiBase, checkoutId, onTreeChange, identity]);
+  }, [apiBase, checkoutId, identity]);
 
   const current = loadedIdentity === identity;
   const target = current && !error ? tree?.pushTarget : undefined;
@@ -78,7 +77,7 @@ export function useRepositoryChanges(checkoutId: string, onTreeChange: (tree?: G
     setPushingIdentity(identity);
     try {
       const response = await fetch(`${apiBase}/repository/push`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ checkoutId, target }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ checkoutId, target, sessionScope }),
       });
       const data = await response.json().catch(() => ({})) as { target?: string; error?: string };
       if (!response.ok || !data.target) throw new Error(data.error || 'Could not push this branch.');
@@ -87,7 +86,7 @@ export function useRepositoryChanges(checkoutId: string, onTreeChange: (tree?: G
       setPushingIdentity((held) => held === identity ? undefined : held);
       refresh();
     }
-  }, [apiBase, checkoutId, identity, refresh, target]);
+  }, [apiBase, checkoutId, identity, refresh, target, sessionScope]);
   const mutate = useCallback(async (action: 'stage' | 'unstage' | 'commit', value: string[] | string): Promise<string | undefined> => {
     if (operation.current) throw new Error('Wait for the current Git operation to finish.');
     const indexState = current && !error ? tree?.indexState : undefined;
@@ -98,7 +97,7 @@ export function useRepositoryChanges(checkoutId: string, onTreeChange: (tree?: G
       const committing = action === 'commit';
       const response = await fetch(`${apiBase}/repository/${committing ? 'commit' : 'index'}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ checkoutId, indexState, ...(committing ? { message: value } : { action, paths: value }) }),
+        body: JSON.stringify({ checkoutId, indexState, sessionScope, ...(committing ? { message: value } : { action, paths: value }) }),
       });
       const data = await response.json().catch(() => ({})) as { ok?: boolean; hash?: string; error?: string };
       if (!response.ok || (committing ? !data.hash : !data.ok)) throw new Error(data.error || 'Git operation could not be confirmed. Refresh Changes before retrying.');
@@ -109,7 +108,7 @@ export function useRepositoryChanges(checkoutId: string, onTreeChange: (tree?: G
       setMutatingIdentity(held => held === identity ? undefined : held);
       refresh();
     }
-  }, [apiBase, checkoutId, current, error, identity, refresh, tree?.indexState]);
+  }, [apiBase, checkoutId, current, error, identity, refresh, tree?.indexState, sessionScope]);
   return {
     tree: current ? tree : undefined,
     selectedPath: current ? selectedPath : undefined,

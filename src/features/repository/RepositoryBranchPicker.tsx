@@ -13,11 +13,12 @@ import List from '@mui/material/List';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import TextField from '@mui/material/TextField';
+import type { SessionGitScope } from '@/shared/worktreeHandoff';
 import type { GitBranches } from '@/shared/types';
 
 /** Mounted per machine/checkout so late responses cannot affect a different repository. */
-export function RepositoryBranchPicker({ checkoutId, repositoryName, branch, disabled, onRefresh, onBusyChange }: {
-  checkoutId: string; repositoryName: string; branch?: string; disabled: boolean;
+export function RepositoryBranchPicker({ checkoutId, sessionScope, repositoryName, branch, disabled, onRefresh, onBusyChange }: {
+  checkoutId: string; sessionScope?: SessionGitScope; repositoryName: string; branch?: string; disabled: boolean;
   onRefresh(): void; onBusyChange(busy: boolean): void;
 }) {
   const [open, setOpen] = useState(false);
@@ -56,7 +57,7 @@ export function RepositoryBranchPicker({ checkoutId, repositoryName, branch, dis
     try {
       const response = await fetch('/api/repository/branches', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ checkoutId, branch: target, head: data.head }),
+        body: JSON.stringify({ checkoutId, sessionScope, branch: target, head: data.head }),
       });
       const result = await response.json() as { branch?: string; error?: string };
       if (!response.ok || result.branch !== target) throw new Error(result.error || 'Could not switch branches.');

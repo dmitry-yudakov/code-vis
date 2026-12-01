@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { appendFileSync, mkdirSync, readSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { handoffTurn } from './worktree-handoff.mjs';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 
@@ -343,6 +344,32 @@ while (true) {
       const instructions = transcript.requests.find(request => request.method === 'thread/start')?.params.baseInstructions ?? '';
       completeTurn(instructions.includes('ARCHIVE or KEEP_OPEN') ? 'KEEP_OPEN' : 'Improve conversation titles');
     }
+    else if (mode === 'worktree-handoff') {
+      const start = transcript.requests.find(request => request.method === 'thread/start');
+      const result = handoffTurn({ prompt: message.params.input[0].text, fresh: Boolean(start),
+        offered: start?.params.dynamicTools?.some(tool => tool.name === 'use_worktree'),
+        call(input) {
+          emit({ method: 'item/tool/call', id: 'handoff', params: { tool: 'use_worktree', callId: 'handoff', arguments: input, threadId, turnId } });
+          return readJsonLine().result.contentItems[0].text;
+        },
+      });
+      completeTurn(result);
+    }
+    else if (mode === 'worktree-consent') {
+      emit({ method: 'item/tool/call', id: 'target', params: { tool: 'use_worktree', callId: 'target',
+        arguments: { kind: 'create', name: 'feature', nextStep: 'Run tests' }, threadId, turnId } });
+      transcript.responses.push(readJsonLine()); persist();
+      completeTurn('Done');
+    }
+    else if (mode === 'worktree-tool') {
+      for (const [id, overrides] of [['foreign', { threadId: 'other' }], ['stale', { turnId: 'old-turn' }], ['other-tool', { tool: 'other' }], ['root', {}], ['replay', { callId: 'root' }]]) {
+        emit({ method: 'item/tool/call', id, params: { tool: 'use_worktree', callId: id, arguments: { kind: 'list' }, threadId, turnId, ...overrides } });
+        transcript.responses.push(readJsonLine());
+      }
+      emit({ method: 'item/completed', params: { threadId, turnId, item: { type: 'dynamicToolCall', id: 'root', tool: 'use_worktree', success: true } } });
+      persist();
+      completeTurn('Done');
+    }
     else if (mode === 'steer' && message.params.input[0].text.includes('[wait-for-steer]')) {
       emit({ method: 'item/completed', params: { threadId, turnId, item: {
         type: 'agentMessage', id: 'waiting', phase: 'commentary', text: 'Waiting for steering input.',
@@ -562,6 +589,8 @@ while (true) {
         type: 'fileChange', id: 'file-1', status: 'inProgress',
         changes: [{ path: `${process.cwd()}/README.md`, kind, diff: '@@ fake @@' }],
       };
+      // Anchor this ordering case to an acknowledged turn even when stdout delivers one chunk.
+      if (mode === 'approval-file-late') emit({ method: 'turn/started', params: { threadId, turn: { id: turnId, status: 'inProgress' } } });
       if (mode !== 'approval-file-late') emit({ method: 'item/started', params: { threadId, turnId, item } });
       emit({
         method: 'item/fileChange/requestApproval', id: 'approval-file-1',

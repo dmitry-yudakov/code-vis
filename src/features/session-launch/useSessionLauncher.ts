@@ -12,6 +12,7 @@ import { autocloseCommand } from '@/features/conversation/chatCommands';
 import { prepareTextFile } from '@/features/conversation/textFiles';
 import { prepareImage, type PendingImage } from '@/features/conversation/imageAttachments';
 import { prepareImageForSend } from '@/features/diagram/annotations/imageCanvas';
+import { projectWorktreeCheckout } from '@/shared/worktreeDisplay';
 import { worktreeChoice } from '@/features/conversation/worktreeChoice';
 import { worktreeCreationError } from '@/features/conversation/worktreeCreationError';
 import { useImmersiveReports } from '@/features/reports/useImmersiveReports';
@@ -66,6 +67,8 @@ export function useSessionLauncher(options: LauncherOptions) {
   const source = draft?.settings.source;
   const sourceMode = draft?.settings.mode;
   if (source && (sourceMode === 'edits' || sourceMode === 'full') && health?.supportedModes.includes(sourceMode)) modes.push(sourceMode);
+  const existingWorktreeId = draft?.settings.existingWorktreeId;
+  const existingWorktree = existingWorktreeId && machine ? projectWorktreeCheckout(machine.checkouts, selectedProject?.id, existingWorktreeId) : undefined;
   const checkoutChoice = worktreeChoice({ execution: draft?.settings.execution, project: selectedProject,
     checkoutId: draft?.settings.checkoutId, checkouts: machine?.checkouts ?? [], hostId: machine?.machine.id, capability: machine?.worktrees });
   const reports = useImmersiveReports(state.open && draft && draft.settings.machineId === options.localMachineId ? draft.settings.projectId : undefined);
@@ -102,7 +105,7 @@ export function useSessionLauncher(options: LauncherOptions) {
       instructions: props.current.preferences.instructions,
       modelSelection: offeredModelSelection(props.current.preferences.models?.[choice.provider], providers?.[choice.provider]) };
   };
-  const openSetup = (requested?: { machineId: string; projectId?: string; inline?: boolean; choices?: Partial<LaunchSettings> },
+  const openSetup = (requested?: { machineId: string; projectId?: string; inline?: boolean; existingWorktreeId?: string; choices?: Partial<LaunchSettings> },
     seed?: { text: string; launch: 'start' | 'queue' }) => {
     const setup = current.current;
     if (seed && (!props.current.authorized || !props.current.localMachineId)) throw new Error('Connect to the home machine before opening setup.');
@@ -113,12 +116,13 @@ export function useSessionLauncher(options: LauncherOptions) {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!props.current.authorized) return false;
     const presentation = { inline: requested?.inline, inlineOrigin: requested?.inline ? props.current.origin : undefined };
-    if (setup.draft && !seed && (!requested?.choices || setup.busy || setup.frozen || attempt.current?.session || draftChanged(setup.draft, initialSettings.current))) {
+    const changingWorktree = requested && requested.existingWorktreeId !== setup.draft?.settings.existingWorktreeId;
+    if (setup.draft && !seed && ((!requested?.choices && !changingWorktree) || setup.busy || setup.frozen || attempt.current?.session || draftChanged(setup.draft, initialSettings.current))) {
       const settings = setup.draft.settings;
       const choices = requested?.choices;
       const differentConfiguration = choices && (setup.draft.launch !== 'open' || Object.entries(choices).some(([key, value]) =>
         JSON.stringify(settings[key as keyof LaunchSettings]) !== JSON.stringify(value)));
-      const differentTarget = requested && (differentConfiguration || settings.machineId !== requested.machineId || settings.projectId !== requested.projectId || settings.source?.id !== requested.choices?.source?.id || settings.codeai);
+      const differentTarget = requested && (differentConfiguration || settings.existingWorktreeId !== requested.existingWorktreeId || settings.machineId !== requested.machineId || settings.projectId !== requested.projectId || settings.source?.id !== requested.choices?.source?.id || settings.codeai);
       patch({ open: true, ...presentation, targetNotice: differentTarget
         ? current.current.frozen || current.current.busy
           ? 'A setup draft is already pending for another target. Finish or recover that setup first.'
@@ -140,6 +144,7 @@ export function useSessionLauncher(options: LauncherOptions) {
     const settings = defaults(target ?? (!requested ? props.current.machines[0] : undefined), requested || !targetProject?.archivedAt ? targetProject?.id : undefined);
     if (settings) {
       Object.assign(settings, requested?.choices);
+      if (requested?.existingWorktreeId) settings.existingWorktreeId = requested.existingWorktreeId;
       if (machineId) settings.machineId = machineId;
       initialSettings.current = structuredClone(settings);
       captureGeneration.current++; patch({ open: true, ...presentation, error: undefined, submitFailed: false, targetNotice: undefined, frozen: false,
@@ -149,9 +154,9 @@ export function useSessionLauncher(options: LauncherOptions) {
     return false;
   };
   const open = () => openSetup();
-  const openForProject = (machineId: string, projectId?: string, inline = false) => openSetup({ machineId, projectId, inline });
+  const openForProject = (machineId: string, projectId?: string, inline = false, existingWorktreeId?: string) => openSetup({ machineId, projectId, inline, existingWorktreeId });
   const openConfigured = (settings: LaunchSettings) =>
-    openSetup({ machineId: settings.machineId, projectId: settings.projectId, choices: settings });
+    openSetup({ machineId: settings.machineId, projectId: settings.projectId, existingWorktreeId: settings.existingWorktreeId, choices: settings });
   const openForObserver = (action: { machineId: string; projectId: string; text: string; launch: 'start' | 'queue' }) =>
     openSetup({ machineId: action.machineId, projectId: action.projectId }, action);
   const openCodeAi = async (source?: HTMLElement | null) => {
@@ -195,6 +200,7 @@ export function useSessionLauncher(options: LauncherOptions) {
       edit({ settings: { ...draft.settings, ...update } });
       return;
     }
+    if (draft.settings.existingWorktreeId && ('machineId' in update || 'projectId' in update || 'checkoutMode' in update || 'checkoutId' in update)) return;
     const settings = { ...draft.settings, ...update };
     if (settings.checkoutMode === 'worktree') settings.waitForCheckout = undefined;
     if (settings.source && ('machineId' in update || 'projectId' in update || 'checkoutId' in update || 'checkoutMode' in update || 'execution' in update || 'instructions' in update || 'provider' in update)) return;
@@ -320,6 +326,7 @@ export function useSessionLauncher(options: LauncherOptions) {
   const primary = repositories ? repositories.some((binding) => binding.role === 'primary') : Boolean(draft?.settings.checkoutId);
   const blocker = message?.command && attempt.current?.session ? 'Open the created session to change auto-close.'
     : autocloseOnly ? undefined : machine?.machine.state !== 'online' ? 'The target machine is offline. Refresh when it reconnects.'
+    : existingWorktreeId && (!existingWorktree || existingWorktree.unavailableReason || machine.snapshotFresh === false) ? 'This project worktree is unavailable. Refresh the machine before starting.'
     : hasContent && !primary ? 'Choose a primary repository before starting a message.'
     : draft?.reportIds.length && (reports.loading || !reports.available) ? 'Remove the reports or choose CodeAI’s own project on the home machine.'
     : draft?.settings.execution === 'docker' && machine?.machine.kind === 'local' && options.executions?.docker.enabled === false ? 'Docker is unavailable on this machine.'
@@ -331,7 +338,7 @@ export function useSessionLauncher(options: LauncherOptions) {
       level: machine?.securityLevel, mode: draft.settings.mode, choice: draft.settings.instructions }) : undefined;
   const blocked = state.busy || state.preparing || state.voicePending || !draft || (!autocloseOnly && (!hasContent || machine?.machine.state !== 'online'))
     || (!state.frozen && Boolean(blocker));
-  return { ...state, opener, availabilityError, blocker, hasDraftChanges, isOpen: state.open, dockerOffered: Boolean(options.executions?.docker.enabled), availability, machines: options.machines, machine, providers, modes, health, reports, selectedProject, projectChoices, checkoutChoice,
+  return { ...state, opener, availabilityError, blocker, hasDraftChanges, isOpen: state.open, dockerOffered: Boolean(options.executions?.docker.enabled), availability, machines: options.machines, machine, providers, modes, health, reports, selectedProject, projectChoices, checkoutChoice, existingWorktree,
     hasContent, autocloseOnly, canSubmit: !blocked, settingsLocked: state.frozen || state.busy || Boolean(attempt.current?.session),
     turnSettingsLocked: state.frozen || state.busy,
     createdSession: attempt.current?.session, refreshAvailability, open, openForProject, openConfigured, openForObserver, openCodeAi, close: () => { captureGeneration.current++; if (current.current.preparing && !current.current.draft && !current.current.busy) { generation.current++; patch({ preparing: false }); } patch({ open: false }); }, clear,

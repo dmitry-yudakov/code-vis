@@ -26,12 +26,20 @@ describe('workspace URLs', () => {
     expect(parseWorkspaceLocation(new URLSearchParams('project=none'))).toEqual({ kind: 'project' });
   });
 
+  it('round-trips an attached project worktree without changing the owner', () => {
+    const target = { projectId, worktreeId: sessionId, machineId: executorId };
+    const href = workspaceHref(target, hostId);
+    expect(parseWorkspaceLocation(new URLSearchParams(href.slice(2)))).toEqual({ kind: 'project', ...target });
+  });
+
   it('keeps unqualified entry distinct from an explicitly empty workspace', () => {
     expect(parseWorkspaceLocation(new URLSearchParams())).toEqual({ kind: 'default' });
     expect(parseWorkspaceLocation(new URLSearchParams('unrelated=1'))).toEqual({ kind: 'default' });
   });
 
   it.each([
+    `worktree=${hostId}`, `session=${sessionId}&worktree=${hostId}`, `project=none&worktree=${hostId}`,
+    `project=${projectId}&worktree=bad`, `project=${projectId}&worktree=${hostId}&worktree=${hostId}`,
     'session=', 'session=bad', `session=${sessionId}&session=${sessionId}`,
     `session=${sessionId}&machine=bad`, `session=${sessionId}&project=${projectId}`,
     'project=bad', 'machine=bad', `machine=${executorId}`, 'project=none&project=none',

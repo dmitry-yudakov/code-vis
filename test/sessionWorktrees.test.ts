@@ -7,7 +7,9 @@ import os from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getConfig } from '@/server/config';
 import { CheckoutRegistry, getCheckoutRegistry } from '@/server/repository/checkoutRegistry';
-import { createManagedWorktree, readWorktreeRecords, reconcileWorktrees, resolveManagedWorktree, sourceWorktreeCapability, worktreeCapability } from '@/server/repository/managedWorktrees';
+import { createManagedWorktree, prepareSessionWorktree, readWorktreeRecords, reconcileWorktrees, resolveManagedWorktree, sourceWorktreeCapability, worktreeCapability } from '@/server/repository/managedWorktrees';
+import { changeGitIndex, commitGitIndex } from '@/server/repository/gitChanges';
+import { readGitIndexState } from '@/server/repository/gitIndex';
 import { runGitRead } from '@/server/repository/gitRead';
 import { resolveSelfProject } from '@/server/repository/selfProject';
 import { getSessionStore, publicSession, type SessionStore } from '@/server/storage/sessionStore';
@@ -53,6 +55,100 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); await store.close(); vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); });
 
 describe('managed session worktrees with real Git', () => {
+  it.each([false, true])('adopts an agent-created linked checkout with both dirty indexes intact (detached: %s)', async detached => {
+    const config = getConfig();
+    const project = await store.createProject('Bookings', [checkoutId]);
+    const session = await store.createSession({ projectId: project.id, provider: 'claude' });
+    const destination = path.join(config.worktreesRoot, 'calendar');
+    await git(source, 'worktree', 'add', ...(detached ? ['--detach'] : ['-b', 'calendar-sync']), destination, 'HEAD');
+    const before = await git(source, 'rev-parse', 'HEAD');
+    for (const [location, who] of [[source, 'main'], [destination, 'worktree']]) {
+      await writeFile(path.join(location, 'file.txt'), who + ' staged');
+      await git(location, 'add', 'file.txt');
+      await writeFile(path.join(location, 'file.txt'), who + ' unstaged');
+      await writeFile(path.join(location, who + '.txt'), who);
+    }
+    const index = (cwd: string) => git(cwd, 'rev-parse', '--git-path', 'index').then(file => readFile(path.resolve(cwd, file)));
+    const indexes = await Promise.all([index(source), index(destination)]);
+    const requestId = randomUUID();
+    const target = { kind: 'directory' as const, path: destination };
+    const checkout = await prepareSessionWorktree(session, target, requestId, config);
+    expect(checkout).toMatchObject({ realPath: destination, worktreeProjectId: project.id,
+      worktree: { name: 'calendar', branch: detached ? 'Detached HEAD' : 'calendar-sync', baseCommit: before } });
+    expect((await prepareSessionWorktree(session, target, requestId, config)).id).toBe(checkout.id);
+    expect(await Promise.all([index(source), index(destination)])).toEqual(indexes);
+    for (const [location, who] of [[source, 'main'], [destination, 'worktree']]) {
+      expect(await readFile(path.join(location, 'file.txt'), 'utf8')).toBe(who + ' unstaged');
+      expect(await readFile(path.join(location, who + '.txt'), 'utf8')).toBe(who);
+    }
+    const second = await store.createSession({ projectId: project.id, provider: 'codex' });
+    const { agentWorktreeRequest } = await import('@/server/conversation/worktreeHandoff');
+    const eligible = await agentWorktreeRequest(second, randomUUID(), { sourceMessageId: randomUUID(), participantId: second.primaryAgentId, mode: 'agent' },
+      { kind: 'list' }, config, new AbortController().signal);
+    const [advertised] = JSON.parse(eligible.text);
+    expect(advertised).toMatchObject({ worktreeId: checkout.worktree!.id, name: 'calendar' });
+    expect((await prepareSessionWorktree(second, { kind: 'existing', worktreeId: advertised.worktreeId }, randomUUID(), config)).id).toBe(checkout.id);
+    const other = await store.createProject('Other bookings', [checkoutId]);
+    const otherSession = await store.createSession({ projectId: other.id, provider: 'codex' });
+    await expect(prepareSessionWorktree(otherSession, target, randomUUID(), config)).rejects.toThrow(/belonging to this project/);
+    const listed = await getCheckoutRegistry(source).list();
+    expect(listed.find(entry => entry.id === checkout.id)).toMatchObject({ worktreeProjectId: project.id, worktree: { name: 'calendar' } });
+    if (!detached) {
+      await changeGitIndex(destination, 'stage', ['file.txt'], await readGitIndexState(destination));
+      const commit = await commitGitIndex(destination, 'Calendar work', await readGitIndexState(destination));
+      expect(await git(destination, 'show', commit + ':file.txt')).toBe('worktree unstaged');
+      expect(await git(source, 'rev-parse', 'HEAD')).toBe(before);
+      expect(await index(source)).toEqual(indexes[0]);
+    }
+    expect(await readWorktreeRecords(config.dataDir)).toHaveLength(1);
+    expect((await store.getSession(session.id)).repositories).toEqual(session.repositories);
+  });
+
+  it('replays interrupted named creation without creating a conversation or resetting either directory', async () => {
+    const config = getConfig();
+    const session = await store.createSession({ checkoutId, provider: 'codex' });
+    const target = { kind: 'create' as const, name: 'Calendar work' }; const requestId = randomUUID();
+    const save = sessionStorage.atomicWrite;
+    const spy = vi.spyOn(sessionStorage, 'atomicWrite').mockImplementation(async (...args) => {
+      if ((args[1] as { state?: string }).state === 'ready') throw new Error('injected save failure');
+      return save(...args);
+    });
+    try { await expect(prepareSessionWorktree(session, target, requestId, config)).rejects.toThrow(/save failure/); }
+    finally { spy.mockRestore(); }
+    const [pending] = await readWorktreeRecords(config.dataDir);
+    expect(pending.state).toBe('materialized');
+    await writeFile(path.join(pending.destination, 'file.txt'), 'keep my changes');
+    await reconcileWorktrees(config);
+    const checkout = await prepareSessionWorktree(session, target, requestId, config);
+    expect(checkout).toMatchObject({ id: pending.checkoutId, worktree: { name: target.name } });
+    expect(await readFile(path.join(checkout.realPath, 'file.txt'), 'utf8')).toBe('keep my changes');
+    expect((await store.listSessions()).map(item => item.id)).toEqual([session.id]);
+    expect((await store.getSession(session.id)).repositories).toEqual(session.repositories);
+    expect((await readWorktreeRecords(config.dataDir)).length).toBe(1);
+    await expect(prepareSessionWorktree(session, { ...target, name: 'Other' }, requestId, config)).rejects.toThrow(/different choices/);
+    await expect(createManagedWorktree(request({ creationRequestId: requestId }), config)).rejects.toThrow(/different choices/);
+  });
+
+  it('requires an allowed canonical directory and both sides of the source Git registration', async () => {
+    const config = getConfig();
+    const session = await store.createSession({ checkoutId, provider: 'claude' });
+    const outside = path.join(root, 'outside');
+    const linked = path.join(config.worktreesRoot, 'linked');
+    const impostor = path.join(config.worktreesRoot, 'copy');
+    await git(source, 'worktree', 'add', '-b', 'real', linked);
+    await cp(linked, impostor, { recursive: true });
+    const adopt = (directory: string) => prepareSessionWorktree(session, { kind: 'directory', path: directory }, randomUUID(), config);
+    await expect(adopt(outside)).rejects.toThrow(/configured repositories/);
+    await expect(adopt(impostor)).rejects.toThrow(/reverse linkage/);
+    expect(await readWorktreeRecords(config.dataDir)).toHaveLength(0);
+    const saved = await adopt(linked);
+    await rename(linked, path.join(root, 'moved'));
+    expect((await getCheckoutRegistry(source).list()).find(entry => entry.id === saved.id)).toMatchObject({
+      worktree: { name: 'linked' }, unavailableReason: expect.any(String),
+    });
+    await expect(getCheckoutRegistry(source).resolve(saved.id)).rejects.toThrow(/missing, moved/);
+  });
+
   it('creates and replays an opted-in worktree without losing its archive permission', async () => {
     const input = request({ allowAgentArchive: true });
     const session = await createManagedWorktree(input, getConfig());
@@ -901,5 +997,138 @@ describe('managed session worktrees with real Git', () => {
   ])('strictly rejects malformed worktree requests %j', async (invalid) => {
     const valid = request(); const response = await create({ ...valid, ...invalid }); expect(response.status).toBe(400);
     expect(await readWorktreeRecords(getConfig().dataDir)).toEqual([]);
+  });
+});
+
+describe('changing the current directory of a saved session', () => {
+  async function switchSession(sessionId: string, input: unknown) {
+    const { POST: switchCheckout } = await import('@/app/api/sessions/[sessionId]/worktree/route');
+    return switchCheckout(new Request('http://localhost/api/sessions/' + sessionId + '/worktree', {
+      method: 'POST', body: JSON.stringify(input),
+    }), { params: Promise.resolve({ sessionId }) });
+  }
+
+  async function gitPost(handler: (request: Request) => Promise<Response>, data: Record<string, unknown>) {
+    return handler(new Request('http://localhost:3023/api/repository/action', { method: 'POST',
+      headers: { origin: 'http://localhost:3023', host: 'localhost:3023' }, body: JSON.stringify(data) }));
+  }
+
+  it('rejects source-tab Git actions after a handoff and still allows project-only Git actions', async () => {
+    const { POST: stage } = await import('@/app/api/repository/index/route');
+    const { POST: commit } = await import('@/app/api/repository/commit/route');
+    const { POST: switchBranch } = await import('@/app/api/repository/branches/route');
+    const { POST: push } = await import('@/app/api/repository/push/route');
+    const project = await store.createProject('Bookings', [checkoutId]);
+    const session = await store.createSession({ projectId: project.id, provider: 'codex' });
+    const head = await git(source, 'rev-parse', 'HEAD');
+    const branch = await git(source, 'branch', '--show-current');
+    await git(source, 'branch', 'other');
+    await writeFile(path.join(source, 'file.txt'), 'staged on main');
+    await git(source, 'add', 'file.txt');
+    await writeFile(path.join(source, 'file.txt'), 'unstaged on main');
+    const indexState = await readGitIndexState(source);
+    const scope = { checkoutId, sessionScope: { sessionId: session.id, primaryCheckoutId: checkoutId } };
+    expect((await switchSession(session.id, { sourceCheckoutId: checkoutId, requestId: randomUUID(),
+      target: { kind: 'create', name: 'Calendar' } })).status).toBe(200);
+    for (const [handler, data] of [
+      [stage, { indexState, action: 'stage', paths: ['file.txt'] }],
+      [stage, { indexState, action: 'unstage', paths: ['file.txt'] }],
+      [commit, { indexState, message: 'A stale commit' }],
+      [switchBranch, { branch: 'other', head: 'refs/heads/' + branch + ':' + head }],
+      [push, { target: 'origin/' + branch }],
+    ] as const) {
+      const result = await gitPost(handler, { ...scope, ...data });
+      expect(result.status).toBe(409);
+      expect((await result.json()).error).toMatch(/session checkout changed/);
+    }
+    expect(await git(source, 'branch', '--show-current')).toBe(branch);
+    expect(await git(source, 'rev-parse', 'HEAD')).toBe(head);
+    expect(await git(source, 'show', ':file.txt')).toBe('staged on main');
+    const result = await gitPost(stage, { checkoutId, indexState, action: 'stage', paths: ['file.txt'] });
+    expect(result.status).toBe(200);
+    expect(await git(source, 'show', ':file.txt')).toBe('unstaged on main');
+  });
+
+  it('allows a session to stage changes in its selected reference checkout', async () => {
+    const { POST: stage } = await import('@/app/api/repository/index/route');
+    const reference = path.join(source, 'reference');
+    await git(source, 'clone', '--quiet', '--local', source, reference);
+    const referenceId = (await getCheckoutRegistry(source).refresh()).find(checkout => checkout.realPath === reference)!.id;
+    const project = await store.createProject('Two repositories', [checkoutId, referenceId]);
+    const session = await store.createSession({ projectId: project.id, provider: 'codex' });
+    await writeFile(path.join(reference, 'file.txt'), 'reference edit');
+    const response = await gitPost(stage, { checkoutId: referenceId, action: 'stage', paths: ['file.txt'],
+      indexState: await readGitIndexState(reference), sessionScope: { sessionId: session.id, primaryCheckoutId: checkoutId } });
+    expect(response.status).toBe(200);
+    expect(await git(reference, 'show', ':file.txt')).toBe('reference edit');
+    expect(await git(source, 'show', ':file.txt')).toBe('committed');
+  });
+
+  it('switches the same conversation, resets its provider context and launches directly in the worktree', async () => {
+    const project = await store.createProject('Bookings', [checkoutId]);
+    const session = await store.createSession({ projectId: project.id, provider: 'codex' });
+    await store.markProviderSessionStarted(session.id, session.primaryAgentId, 'codex', 'source-thread');
+    const input = { requestId: randomUUID(), sourceCheckoutId: checkoutId, target: { kind: 'create', name: 'Calendar' } };
+    expect((await switchSession(session.id, input)).status).toBe(200);
+    const switched = await store.getSession(session.id);
+    expect(switched).toMatchObject({ id: session.id, projectId: project.id, messages: [], worktree: { name: 'Calendar' },
+      participants: [{ kind: 'human' }, { id: session.primaryAgentId, session: { provider: 'codex', started: false } }] });
+    expect(switched.repositories[0].checkoutId).not.toBe(checkoutId);
+    const { agentWorktreeRequest } = await import('@/server/conversation/worktreeHandoff');
+    const replay = await agentWorktreeRequest(switched, randomUUID(), { sourceMessageId: input.requestId, participantId: session.primaryAgentId, mode: 'agent' },
+      input.target, getConfig(), new AbortController().signal);
+    expect(replay).toMatchObject({ requested: false });
+    expect((await store.getProject(project.id)).repositories[0].checkoutId).toBe(checkoutId);
+    expect((await switchSession(session.id, input)).status).toBe(200);
+    expect(await store.listSessions()).toHaveLength(1);
+    expect(await readWorktreeRecords(getConfig().dataDir)).toHaveLength(1);
+    expect(publicSession(switched)).not.toHaveProperty('checkoutHandoff');
+    const launch = { provider: 'claude', projectId: project.id, existingWorktreeId: switched.worktree!.id, creationRequestId: randomUUID() };
+    const response = await create(launch);
+    expect(response.status).toBe(201);
+    const launched = (await response.json()).session;
+    expect(launched.repositories[0].checkoutId).toBe(switched.repositories[0].checkoutId);
+    expect((await (await create(launch)).json()).session.id).toBe(launched.id);
+    const other = await store.createProject('Other', [checkoutId]);
+    expect((await create({ ...launch, projectId: other.id, creationRequestId: randomUUID() })).status).toBe(409);
+    expect((await switchSession(session.id, { ...input, requestId: randomUUID() })).status).toBe(409);
+  });
+
+  it('retains the original binding on failure, retries the saved target and rejects a busy session', async () => {
+    const session = await store.createSession({ checkoutId, provider: 'claude' });
+    const destination = path.join(getConfig().worktreesRoot, 'calendar');
+    const input = { requestId: randomUUID(), sourceCheckoutId: checkoutId, target: { kind: 'directory', path: destination } };
+    const release = runRegistry.acquireSessionArchive(session.id)!;
+    try {
+      expect((await switchSession(session.id, input)).status).toBe(409);
+      expect((await store.getSession(session.id)).checkoutHandoff).toBeUndefined();
+    } finally { release(); }
+    expect((await switchSession(session.id, input)).ok).toBe(false);
+    const failed = await store.getSession(session.id);
+    expect(failed.repositories).toEqual(session.repositories);
+    expect(publicSession(failed).worktreeSwitch).toMatchObject({ state: 'failed', requestId: input.requestId });
+    await git(source, 'worktree', 'add', '-b', 'calendar', destination);
+    expect((await switchSession(session.id, { requestId: input.requestId, action: 'retry' })).status).toBe(200);
+    expect((await store.getSession(session.id)).worktree?.branch).toBe('calendar');
+  });
+
+  it('recovers the same destination after Git is ready but the binding has not been saved', async () => {
+    const config = getConfig();
+    const session = await store.createSession({ checkoutId, provider: 'claude' });
+    const requestId = randomUUID();
+    const target = { kind: 'create' as const, name: 'Recovered work' };
+    await store.updateWorktreeHandoff(session.id, current => {
+      current.checkoutHandoff = { state: 'requested', requestId, sourceCheckoutId: checkoutId, target };
+      return true;
+    });
+    const checkout = await prepareSessionWorktree(session, target, requestId, config);
+    await writeFile(path.join(checkout.realPath, 'retained.txt'), 'retained work');
+    const { resumeWorktreeHandoffs } = await import('@/server/conversation/worktreeHandoff');
+    await resumeWorktreeHandoffs(config);
+    await resumeWorktreeHandoffs(config);
+    expect((await store.getSession(session.id)).repositories[0].checkoutId).toBe(checkout.id);
+    expect(await readFile(path.join(checkout.realPath, 'retained.txt'), 'utf8')).toBe('retained work');
+    expect(await store.listSessions()).toHaveLength(1);
+    expect(await readWorktreeRecords(config.dataDir)).toHaveLength(1);
   });
 });

@@ -47,7 +47,7 @@ describe('POST /api/repository/push', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ target: 'origin/main' });
     expect(state.resolve).toHaveBeenCalledWith('alpha-id');
-    expect(state.push).toHaveBeenCalledWith('/repositories/alpha', 'origin/main');
+    expect(state.push).toHaveBeenCalledWith('/repositories/alpha', 'origin/main', undefined, undefined);
   });
 
   it.each([

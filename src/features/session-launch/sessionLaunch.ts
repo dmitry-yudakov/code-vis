@@ -10,6 +10,7 @@ export interface LaunchSettings {
   machineId: string;
   projectId?: string;
   checkoutId?: string;
+  existingWorktreeId?: string;
   execution: AgentExecution;
   checkoutMode: 'current' | 'worktree';
   waitForCheckout?: boolean;
@@ -58,6 +59,7 @@ export async function launchSession(attempt: LaunchAttempt, localMachineId: stri
   if (payloadBytes > 5_999_000) throw new LaunchFailure('The complete message is too large. Remove evidence before starting.', true);
 
   const api = (path: string) => machineApiPath(path, settings.machineId, localMachineId);
+  const creating = !attempt.session;
   if (!attempt.session) {
     let response: Response;
     try {
@@ -68,7 +70,7 @@ export async function launchSession(attempt: LaunchAttempt, localMachineId: stri
           ...(settings.allowAgentArchive ? { allowAgentArchive: true } : {}),
           checkoutMode: settings.checkoutMode, creationRequestId: attempt.creationRequestId,
         } : { ...(settings.source ? { sourceSessionId: settings.source.id }
-          : { projectId: settings.projectId, checkoutId: settings.projectId ? undefined : settings.checkoutId }),
+          : { projectId: settings.projectId, existingWorktreeId: settings.existingWorktreeId, checkoutId: settings.projectId ? undefined : settings.checkoutId }),
           provider: settings.provider, role: settings.role, instructions, execution: settings.execution,
           ...(settings.allowAgentArchive ? { allowAgentArchive: true } : {}),
           checkoutMode: settings.checkoutMode, creationRequestId: attempt.creationRequestId }),
@@ -81,9 +83,12 @@ export async function launchSession(attempt: LaunchAttempt, localMachineId: stri
     }
     if (!response.ok || !data.session) throw new LaunchFailure(data.error || 'Could not create the session.', data.creationState === 'none', data.creationState !== 'none', data.worktreeConflict);
     attempt.session = data.session;
-    onCreated?.(data.session);
   }
   const session = attempt.session;
+  if (settings.existingWorktreeId && (session.worktree?.id !== settings.existingWorktreeId || session.projectId !== settings.projectId)) {
+    throw new LaunchFailure('The executor created a session in a different checkout. The first message was held. Discard setup and update CodeAI on that machine.', true);
+  }
+  if (creating) onCreated?.(session);
   if (session.archivedAt) throw new LaunchFailure('This session is archived. Open it in Archived to restore it, or clear setup.', true);
   if (session.benchedAt) throw new LaunchFailure('This session is benched. Resume it from Arena, or clear setup.', true);
   if (!session.repositories.some((binding) => binding.role === 'primary')) {

@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { sessionGitScopeSchema } from '@/shared/worktreeHandoff';
+import { resolveGitMutation } from '@/server/repository/sessionGitMutation';
 import { getConfig } from '@/server/config';
 import { getCheckoutRegistry } from '@/server/repository/checkoutRegistry';
 import { commitGitIndex } from '@/server/repository/gitChanges';
@@ -11,7 +13,7 @@ import { publicError, safeJsonResponse } from '@/shared/protocol';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const schema = z.object({
-  checkoutId: z.string().min(1).max(128), message: z.string().trim().min(1).max(16_000).refine(value => !value.includes('\0')),
+  checkoutId: z.string().min(1).max(128), sessionScope: sessionGitScopeSchema.optional(), message: z.string().trim().min(1).max(16_000).refine(value => !value.includes('\0')),
   indexState: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();
 
@@ -26,8 +28,8 @@ export async function POST(request: Request): Promise<Response> {
   if (!parsed.success) return safeJsonResponse({ error: 'Invalid commit request.' }, { status: 400 });
   try {
     const record = await webActivityRecorder(request, config.dataDir);
-    const checkout = await getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth).resolve(parsed.data.checkoutId);
-    const hash = await commitGitIndex(checkout.realPath, parsed.data.message, parsed.data.indexState);
+    const { checkout, checkSession } = await resolveGitMutation(config, parsed.data);
+    const hash = await commitGitIndex(checkout.realPath, parsed.data.message, parsed.data.indexState, checkSession);
     await record({ action: 'git.commit', checkoutId: checkout.id, commitHash: hash });
     return safeJsonResponse({ hash });
   } catch (error) { return safeJsonResponse({ error: publicError(error) }, { status: 409 }); }

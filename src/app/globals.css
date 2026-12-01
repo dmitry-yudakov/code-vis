@@ -220,7 +220,7 @@ body[data-wide-titlebar] .app-header :is(a, button, input, select, textarea, sum
 .arena-docker-version-footer p { margin: 0; }
 .arena-security-notice { max-width: 1440px; margin: 0 auto 20px; }
 .arena-refresh-error { max-width: 1440px; margin: 20px auto 0; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 12px 10px 15px; }
-.arena-view-controls { max-width: 1440px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--line); }
+.arena-view-controls { max-width: 1440px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; border-bottom: 1px solid var(--line); }
 .arena-sections { min-width: 0; display: flex; gap: 4px; }
 .arena-view-controls > .MuiToggleButtonGroup-root { flex: none; margin-bottom: 6px; }
 .arena-view-controls .MuiToggleButton-root { gap: 6px; }

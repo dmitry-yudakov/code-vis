@@ -23,6 +23,7 @@ import { worktreeChoice } from './worktreeChoice';
 
 interface SessionCreationProps {
   worktrees?: WorktreeCapability;
+  existingWorktree?: { id: string; name: string };
   initialExecution?: AgentExecution;
   executionHealth?: ExecutionHealth;
   providerHealth?: Record<AgentProvider, ProviderHealth>;
@@ -49,7 +50,7 @@ interface SessionCreationProps {
   }): Promise<boolean>;
 }
 
-export function SessionCreationForm({ initialExecution = 'local', executionHealth, providerHealth, project, checkouts, hostId, worktrees,
+export function SessionCreationForm({ initialExecution = 'local', executionHealth, providerHealth, project, checkouts, hostId, worktrees, existingWorktree,
   newProvider, preferredRole, onNewRole, preferredInstructions, creating, submitLabel = 'Write first message', error, onNewProvider, onNew, onOpenMachineSettings }: SessionCreationProps) {
   const dockerEnabled = Boolean(executionHealth?.docker.enabled);
   const [execution, setExecution] = useState<AgentExecution>(initialExecution === 'docker' && dockerEnabled ? 'docker' : 'local');
@@ -107,7 +108,8 @@ export function SessionCreationForm({ initialExecution = 'local', executionHealt
           </NativeSelect>
         </label>
       )}
-      <CheckoutChoice value={checkoutMode} choice={choice} disabled={creating} onChange={setCheckoutMode} />
+      {existingWorktree ? <p>Worktree · {existingWorktree.name}</p>
+        : <CheckoutChoice value={checkoutMode} choice={choice} disabled={creating} onChange={setCheckoutMode} />}
       {invalidBinding && <p role="status">Docker requires exactly one primary repository on this machine. {project ? 'Update this project’s repositories to continue.' : 'Choose a repository to continue.'}</p>}
       <div>
         <ProviderChips value={provider} available={providers} disabled={creating} onChange={onNewProvider} />
@@ -161,7 +163,7 @@ export function SessionPicker({ value, shortcut, onQueueSetup, archiveControl, .
           {onQueueSetup && <Button variant="outlined" fullWidth sx={{ mb: 1.5 }} disabled={creation.creating}
             onClick={() => { close(); onQueueSetup(); }}>Queue session…</Button>}
           <SessionCreationForm {...creation}
-            onOpenMachineSettings={creation.onOpenMachineSettings ? () => { close(); creation.onOpenMachineSettings?.(); } : undefined} key={`${creation.project?.id || 'loose'}:${value || 'empty'}`}
+            onOpenMachineSettings={creation.onOpenMachineSettings ? () => { close(); creation.onOpenMachineSettings?.(); } : undefined} key={`${creation.project?.id || 'loose'}:${value || 'empty'}:${creation.existingWorktree?.id ?? ''}`}
             onNew={async (provider, options) => {
               const created = await creation.onNew(provider, options);
               if (created) close();

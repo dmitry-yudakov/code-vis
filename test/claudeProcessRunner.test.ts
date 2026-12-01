@@ -8,13 +8,14 @@ import { getProviderAdapters } from '@/server/agents/providerRegistry';
 import { PermissionBroker } from '@/server/runs/permissionBroker';
 import { resolveAgentPolicy } from '@/server/agents/agentPolicy';
 import { getConfig } from '@/server/config';
-import type { AgentContextUsage, AgentMode, AgentProcessEvent } from '@/shared/types';
+import type { AgentContextUsage, AgentMode, AgentProcessEvent, AgentProcessRun } from '@/shared/types';
 import { createTurn, updateActivity, finishTurn } from '@/shared/turnActivity';
 import { MAINTENANCE_SUSPENSION } from '@/server/runs/turnSuspension';
 
 const binary = path.resolve('test/fixtures/fake-claude.mjs');
 
 interface RunOptions {
+  useWorktree?: AgentProcessRun['useWorktree'];
   contextUsage?: AgentContextUsage;
   backgroundTask?: 'title' | 'archive-check' | 'observer';
   action?: 'start' | 'resume';
@@ -49,6 +50,7 @@ describe.sequential('ClaudeProcessRunner', () => {
     const runner = new ClaudeProcessRunner({ binary, model: options.runnerModel, maxOutputBytes: 100_000, killGraceMs: 50, debug });
     const events: AgentProcessEvent[] = [];
     const result = await runner.run({
+      useWorktree: options.useWorktree,
       contextUsage: options.contextUsage,
       backgroundTask: options.backgroundTask,
       runId: crypto.randomUUID(),
@@ -65,6 +67,21 @@ describe.sequential('ClaudeProcessRunner', () => {
     });
     return { result, events, sessionId: id, invocation: JSON.parse(await readFile(path.join(directory, 'fake-invocation.json'), 'utf8')) };
   }
+
+  it('registers the worktree MCP server on a writing turn and answers only verified root calls', async () => {
+    process.env.CODEAI_FAKE_MODE = 'worktree-tool';
+    const useWorktree = vi.fn(async () => 'Eligible worktrees');
+    const { invocation } = await run({ action: 'resume', mode: 'agent', useWorktree });
+    expect(invocation.servers).toEqual(['codeai_session']);
+    expect(invocation.responses[0].result.tools).toMatchObject([{ name: 'use_worktree' }]);
+    expect(invocation.responses[1].result.isError).toBe(true);
+    expect(invocation.responses[2].result.content).toEqual([{ type: 'text', text: 'Eligible worktrees' }]);
+    expect(useWorktree.mock.calls).toEqual([[{ kind: 'list' }]]);
+  });
+
+  it('omits the worktree server from read-only turns', async () => {
+    expect((await run({ useWorktree: vi.fn() })).invocation.servers).toBeUndefined();
+  });
 
   it('uses latest root input/cache usage, ignores child/replay/synthetic usage, and resolves the root capacity', async () => {
     process.env.CODEAI_FAKE_MODE = 'context-usage';

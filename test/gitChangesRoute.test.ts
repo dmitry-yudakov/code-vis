@@ -42,13 +42,13 @@ for (const [handler, body] of [[INDEX, stageBody], [COMMIT, commitBody]] as cons
 }
 it('stages/unstages only exact supplied paths in the resolved checkout', async () => {
   expect(await (await post(INDEX, stageBody)).json()).toEqual({ ok: true });
-  expect(state.stage).toHaveBeenCalledWith('/repos/alpha', 'stage', ['file.txt'], token);
+  expect(state.stage).toHaveBeenCalledWith('/repos/alpha', 'stage', ['file.txt'], token, undefined);
   expect((await post(INDEX, { ...stageBody, action: 'unstage' })).status).toBe(200);
   for (const paths of [[], ['\0'], Array(1001).fill('file')]) expect((await post(INDEX, { ...stageBody, paths })).status).toBe(400);
 });
 it('commits the staged snapshot and reports a server refusal without hiding it', async () => {
   expect(await (await post(COMMIT, commitBody)).json()).toEqual({ hash: 'b'.repeat(40) });
-  expect(state.commit).toHaveBeenCalledWith('/repos/alpha', 'Commit', token);
+  expect(state.commit).toHaveBeenCalledWith('/repos/alpha', 'Commit', token, undefined);
   state.commit.mockRejectedValue(new Error('Refresh Changes and retry.'));
   expect(await (await post(COMMIT, commitBody)).json()).toEqual({ error: 'Refresh Changes and retry.' });
   for (const message of ['', ' ', '\0', 'm'.repeat(16_001)]) expect((await post(COMMIT, { ...commitBody, message })).status).toBe(400);

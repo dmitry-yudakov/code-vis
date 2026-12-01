@@ -30,9 +30,10 @@ async function checkState(cwd: string, expected: string, lease: symbol) {
   if (await readGitIndexState(cwd, lease) !== expected) throw new Error('The branch or staged changes changed. Refresh Changes and retry.');
 }
 
-export async function changeGitIndex(cwd: string, action: 'stage' | 'unstage', paths: string[], expectedState: string): Promise<void> {
+export async function changeGitIndex(cwd: string, action: 'stage' | 'unstage', paths: string[], expectedState: string, checkSession?: () => Promise<void>): Promise<void> {
   if (!paths.length || paths.length > 1000) throw new Error('Choose between 1 and 1,000 changed files.');
   return withGitMutation(cwd, 'index', async lease => {
+    await checkSession?.();
     await checkState(cwd, expectedState, lease);
     const tree = parseGitStatus(await runGitRead(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.'], { checkoutWriteLease: lease }));
     const selected = [...new Set(paths)].map(filePath => {
@@ -64,9 +65,10 @@ async function commitIdentity(cwd: string, local: GitConfiguration): Promise<{ n
   return { name, email };
 }
 
-export async function commitGitIndex(cwd: string, message: string, expectedState: string): Promise<string> {
+export async function commitGitIndex(cwd: string, message: string, expectedState: string, checkSession?: () => Promise<void>): Promise<string> {
   if (!message.trim() || message.length > 16_000 || message.includes('\0')) throw new Error('Enter a commit message of at most 16,000 characters.');
   return withGitMutation(cwd, 'index', async (lease, local) => {
+    await checkSession?.();
     await checkState(cwd, expectedState, lease);
     const read = (args: string[], allowedExitCodes?: number[]) => runGitRead(cwd, args, { checkoutWriteLease: lease, allowedExitCodes });
     const head = (await read(['symbolic-ref', '-q', 'HEAD'], [1])).trim();

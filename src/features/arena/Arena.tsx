@@ -1,5 +1,7 @@
 'use client';
 
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import Button from '@mui/material/Button';
 import Box from '@mui/material/Box';
 import List from '@mui/material/List';
@@ -27,7 +29,7 @@ import type {
   DurableProject,
 } from '@/shared/types';
 import {
-  ARENA_ARCHIVE_PAGE_SIZE, activeProjectView, buildMultiMachineInbox, groupArenaSessions, groupArchivedArenaSessions, unreadArenaAttention,
+  ARENA_ARCHIVE_PAGE_SIZE, activeProjectView, arenaCheckoutGroups, buildMultiMachineInbox, groupArenaSessions, groupArchivedArenaSessions, unreadArenaAttention,
   type ArenaActiveOrder, type ArenaAttentionItem, type DeviceArenaState,
 } from './arenaModel';
 import { SecurityLevelNotice } from './SecurityLevelNotice';
@@ -35,6 +37,7 @@ import { ARENA_SECTION_PATHS, type ArenaSection } from './routes';
 import { ProjectLogoButton } from '@/features/projects/ProjectLogo';
 import { ProjectActions, type ProjectAction } from '@/features/projects/ProjectActions';
 import { machineApiBase } from '@/features/machines/routes';
+import { worktreeName } from '@/shared/worktreeDisplay';
 import { workspaceHref } from '@/features/shell/workspaceLocation';
 import { ContextUsage, contextUsageLabel } from '@/features/agents/ContextUsage';
 import { ArenaTileBody } from './ArenaTileBody';
@@ -43,6 +46,7 @@ import { useArenaNow } from './useArenaNow';
 import type { ArenaReplyOptions, useArenaReplies } from './useArenaReplies';
 
 const LAYOUT_KEY = 'code-ai:device:arena-layout';
+const WORKTREES_KEY = 'code-ai:device:arena-separate-worktrees';
 const PROJECT_DRAG_TYPE = 'application/x-codeai-arena-project';
 
 const STATE_LABELS = {
@@ -126,7 +130,7 @@ export function Arena({
   refreshing: boolean;
   onRefresh(): Promise<void>;
   onOpenSession(machine: ArenaMachineSnapshot, session: ArenaSessionSummary): void;
-  onNewProjectSession(machineId: string, projectId?: string): void;
+  onNewProjectSession(machineId: string, projectId?: string, worktreeId?: string): void;
   onProjectLogo(machineId: string, project: DurableProject): void;
   onManageProject(machineId: string, project: DurableProject, action: ProjectAction): void;
   onArchiveSession(machineId: string, session: ArenaSessionSummary): Promise<boolean>;
@@ -159,6 +163,8 @@ export function Arena({
   const desktop = useMediaQuery('(min-width: 741px)');
   const [layout, setLayout] = useState<'list' | 'tiles'>('list');
   useEffect(() => { try { if (localStorage.getItem(LAYOUT_KEY) === 'tiles') setLayout('tiles'); } catch { /* optional device preference */ } }, []);
+  const [separateWorktrees, setSeparateWorktrees] = useState(false);
+  useEffect(() => { try { setSeparateWorktrees(localStorage.getItem(WORKTREES_KEY) === 'true'); } catch { /* optional device preference */ } }, []);
   const tiles = desktop && layout === 'tiles';
 
   useEffect(() => {
@@ -202,6 +208,11 @@ export function Arena({
         <Tab component={Link} href={ARENA_SECTION_PATHS.inbox} scroll={false} value="inbox" label={unread.length ? `Inbox (${unread.length})` : 'Inbox'} />
         <Tab component={Link} href={ARENA_SECTION_PATHS.archived} scroll={false} value="archived" label="Archived" />
       </Tabs>
+      {section === 'sessions' && <FormControlLabel sx={{ mx: 0 }} label="Show worktrees separately"
+        control={<Checkbox size="small" checked={separateWorktrees} onChange={(_, checked) => {
+          setSeparateWorktrees(checked);
+          try { localStorage.setItem(WORKTREES_KEY, String(checked)); } catch { /* optional device preference */ }
+        }} />} />}
       {desktop && section === 'sessions' && <ToggleButtonGroup exclusive value={layout} aria-label="Session arrangement" onChange={(_, value: 'list' | 'tiles' | null) => {
         if (!value) return;
         setLayout(value);
@@ -243,10 +254,15 @@ export function Arena({
                 )}
                 {!groups.length && <div className="arena-machine-empty">No active sessions on this machine.</div>}
                 <div className="arena-project-grid">
-                {groups.map((group) => {
+                {arenaCheckoutGroups(groups, view.projects, machine.checkouts, separateWorktrees).map(group => {
+                  const groupKey = group.worktree ? `${group.id}-${group.worktree.id}` : group.id;
+                  const treeUnavailable = group.worktree && (!group.checkout || group.checkout.unavailableReason || machine.snapshotFresh === false);
+                  const treeBranch = group.checkout?.branch;
+                  const treeDetail = treeUnavailable ? 'Worktree unavailable'
+                    : treeBranch && group.worktree && treeBranch !== worktreeName(group.worktree, treeBranch) ? treeBranch : undefined;
                   const project = projectsById.get(group.id);
-                  const projectCheckoutIds = project?.repositories.map(binding => binding.checkoutId);
-                  const canReorder = tiles && Boolean(project) && orderedProjects.length > 1;
+                  const projectCheckoutIds = group.worktree ? group.checkout ? [group.checkout.id] : [] : project?.repositories.map(binding => binding.checkoutId);
+                  const canReorder = tiles && !group.worktree && Boolean(project) && orderedProjects.length > 1;
                   const source = canReorder && drag?.projectId === group.id;
                   const target = canReorder && drag?.targetId === group.id;
                   const dropHandlers = canReorder && drag && !source ? {
@@ -268,31 +284,31 @@ export function Arena({
                       moveProject(drag.projectId, group.id);
                     },
                   } : undefined;
-                  const projectIndex = canReorder ? orderedProjects.indexOf(group) : -1;
+                  const projectIndex = canReorder ? orderedProjects.findIndex(item => item.id === group.id) : -1;
                   return (
-                  <Paper component="section" className={`arena-group${group.sessions.length ? '' : ' arena-group-empty'}${source ? ' arena-project-dragging' : ''}${target ? ' arena-project-drop-target' : ''}`} sx={tiles ? undefined : { border: 0, background: 'transparent', borderRadius: 0 }} aria-labelledby={`arena-project-${machineId}-${group.id}`} key={group.id} {...dropHandlers}>
+                  <Paper component="section" className={`arena-group${group.sessions.length ? '' : ' arena-group-empty'}${source ? ' arena-project-dragging' : ''}${target ? ' arena-project-drop-target' : ''}`} sx={tiles ? undefined : { border: 0, background: 'transparent', borderRadius: 0 }} aria-labelledby={`arena-project-${machineId}-${groupKey}`} key={groupKey} {...dropHandlers}>
                     <header>
                       <div><div className="project-logo-name">
                         {project && <ProjectLogoButton project={project} apiBase={machineApiBase(machine.machine.id, localMachine?.machine.id)}
                           disabled={!online} onClick={() => onProjectLogo(machine.machine.id, project)} />}
-                        <h3 id={`arena-project-${machine.machine.id}-${group.id}`} aria-label={group.name}>
+                        <h3 id={`arena-project-${machine.machine.id}-${groupKey}`} aria-label={group.name}>
                         {project ? <ButtonBase component={Link} aria-label={`Open project ${group.name}`}
-                          href={workspaceHref({ projectId: project.id, machineId: machine.machine.id }, localMachine?.machine.id)}
-                          disabled={!online} sx={{ font: 'inherit', textAlign: 'left', borderRadius: 1 }}>
+                          href={workspaceHref({ projectId: project.id, machineId: machine.machine.id, worktreeId: group.worktree?.id }, localMachine?.machine.id)}
+                          disabled={!online || Boolean(treeUnavailable)} sx={{ font: 'inherit', textAlign: 'left', borderRadius: 1 }}>
                           {group.name}
                         </ButtonBase> : group.name}
                         </h3></div>
-                        {projectCheckoutIds && <div className="arena-project-details">
-                          <span className="arena-project-repositories">{repositoryNames(projectCheckoutIds, checkoutById, true)}</span>
-                          {project && <ProjectActions name={project.name} disabled={!online}
+                        {projectCheckoutIds && (!group.worktree || treeDetail) && <div className="arena-project-details">
+                          <span className="arena-project-repositories">{group.worktree ? treeDetail : repositoryNames(projectCheckoutIds, checkoutById, true)}</span>
+                          {project && !group.worktree && <ProjectActions name={project.name} disabled={!online}
                             onAction={action => onManageProject(machineId, project, action)} />}
                         </div>}
                       </div>
                       <div className="arena-project-actions">
-                      {(group.id === 'none' || project) && <IconButton type="button" disabled={!online}
+                      {(group.id === 'none' || project) && <IconButton type="button" disabled={!online || Boolean(treeUnavailable)}
                         aria-label={`New session in ${group.name}`} title={`New session in ${group.name}`}
-                        onClick={() => onNewProjectSession(machine.machine.id, group.id === 'none' ? undefined : group.id)}><ShellIcon name="newChat" /></IconButton>}
-                      {canReorder && <ArenaProjectHandle name={group.name} previousId={orderedProjects[projectIndex - 1]?.id} nextId={orderedProjects[projectIndex + 1]?.id}
+                        onClick={() => onNewProjectSession(machine.machine.id, group.id === 'none' ? undefined : group.id, group.worktree?.id)}><ShellIcon name="newChat" /></IconButton>}
+                      {canReorder && <ArenaProjectHandle name={project!.name} previousId={orderedProjects[projectIndex - 1]?.id} nextId={orderedProjects[projectIndex + 1]?.id}
                         onMove={targetId => moveProject(group.id, targetId)}
                         onDragStart={event => {
                           event.dataTransfer.setData(PROJECT_DRAG_TYPE, group.id);

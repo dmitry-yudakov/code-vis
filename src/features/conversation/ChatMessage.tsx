@@ -72,7 +72,7 @@ export function ChatMessage({ message, theme, participants, activeDiagramId, det
     return (
       <article className={`chat-message user ${message.status}`} data-navigation-id={`message:${message.id}`} tabIndex={-1}>
         <div className="message-meta">
-          <span>{author?.displayName || 'You'}{addressee ? ` → @${addressee.displayName}` : ''}</span>
+          <span>{message.worktreeContinuationOf ? 'Worktree continuation' : author?.displayName || 'You'}{addressee ? ` → @${addressee.displayName}` : ''}</span>
           <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
             <time>{new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
             {navigation}

@@ -22,14 +22,15 @@ import { buildConversationPrompt } from './prompt';
 import { parseAssistantResponse } from './responseParser';
 import { serverAgent } from '@/server/storage/sessionStore';
 import { roleContract } from '@/server/agents/agentRoles';
+import { CLAUDE_WORKTREE_TOOL, WORKTREE_TOOL } from '@/server/agents/worktreeTool';
 import { turnGlobalInstructions } from '@/server/agents/globalInstructions';
-import { nativeMessageLevel } from '@/shared/agentModes';
+import { changesCheckout, nativeMessageLevel } from '@/shared/agentModes';
 import { isSoftwareModelRequest } from '@/shared/softwareModel';
 import { readModelEmission } from '@/server/model/agentEmission';
 import { repositoryModels, type RepositoryModelStore } from '@/server/model/repositoryModelStore';
 import { createTurn, updateActivity, finishTurn, type ProcessActivity, type TurnRecord } from '@/shared/turnActivity';
 import { TurnHistoryWriter } from './turnHistoryWriter';
-import { buildRestartActivity } from './transcript';
+import { buildRestartActivity, buildTranscriptDelta, canonicalTranscript } from './transcript';
 
 export async function publishCompletedAssistant(input: {
   runId: string;
@@ -58,6 +59,7 @@ export async function runConversation(input: {
   session: DurableSession;
   config: AppConfig;
   runner: AgentProcessRunner;
+  useWorktree?(args: unknown, mode: AgentMode, signal: AbortSignal): Promise<string>;
   sessionStore: SessionStore;
   transcriptDelta: string;
   signal: AbortSignal;
@@ -82,6 +84,10 @@ export async function runConversation(input: {
   if (!participant) throw new Error('Unknown addressed agent participant');
   let latestContextUsage = participant.contextUsage;
   const user = session.messages.find(message => message.id === request.messageId);
+  const original = user?.role === 'user' && user.worktreeContinuationOf
+    ? session.messages.find(message => message.id === user.worktreeContinuationOf && message.role === 'user') : undefined;
+  if (user?.role === 'user' && user.worktreeContinuationOf && !original) throw new Error('The original worktree continuation request is unavailable.');
+  const userText = original?.role === 'user' ? original.text : request.text;
   let turn: TurnRecord = { ...(user?.role === 'user' && user.turn || createTurn(runId, request.messageId, participant.id, new Date().toISOString())), lifecycle: 'running' };
   let attemptNumber = input.continuationProgress?.attempt ?? 0;
   let spentMs = input.continuationProgress?.spentMs ?? 0;
@@ -105,6 +111,8 @@ export async function runConversation(input: {
   emit({ type: 'run-started', runId, sessionId: session.id, messageId: request.messageId, participantId: participant.id });
   let resuming = participant.session.started && Boolean(participant.session.sessionId);
   let providerSessionId = resuming ? participant.session.sessionId : undefined;
+  let hasWorktreeTool = participant.session.started && Boolean(participant.session.worktreeTool);
+  let rebuildHistory = false;
   const providerName = participant.provider === 'codex' ? 'Codex' : 'Claude';
   emit({
     type: 'status',
@@ -168,8 +176,20 @@ export async function runConversation(input: {
       let workingSince = Date.now();
       const pending = new Set<string>();
       let contextUsage: AgentContextUsage | undefined;
+      const attemptSignal = AbortSignal.any([signal, attempt.signal, ...(input.suspension ? [input.suspension.signal] : [])]);
+      const useWorktree = changesCheckout(mode) && input.useWorktree
+        ? (args: unknown) => input.useWorktree!(args, attempt.mode, attemptSignal) : undefined;
+      if (participant.provider === 'codex' && resuming && hasWorktreeTool !== Boolean(useWorktree)) {
+        resuming = false;
+        providerSessionId = undefined;
+        latestContextUsage = undefined;
+        rebuildHistory = true;
+      }
       const prompt = buildConversationPrompt({
-        userText: request.text,
+        worktreeTool: useWorktree ? (participant.provider === 'claude' ? CLAUDE_WORKTREE_TOOL : WORKTREE_TOOL.name) : undefined,
+        suggestWorktreeAction: !changesCheckout(mode) && session.repositories.length === 1,
+        userText,
+        worktreeStep: original ? request.text : undefined,
         attachmentDirectory: directory,
         attachedCanvasNames: manifest.map((item, index) => `${item.kind === 'sketch' ? 'Sketch' : 'Diagram'} ${index + 1} (${item.diagramId})`),
         hasSketchAttachment: manifest.some((item) => item.kind === 'sketch'),
@@ -182,10 +202,11 @@ export async function runConversation(input: {
         execution: session.execution,
         participantIdentity: `You are ${participant.displayName}, a ${participant.provider} participant in this CodeAI session. Your stable participant id is ${participant.id}.`,
         roleContract: roleContract(participant.role),
-        transcriptDelta,
+        transcriptDelta: rebuildHistory ? buildTranscriptDelta(session, { ...participant, lastObservedMessageId: undefined }, canonicalTranscript(session.messages),
+          { maxMessages: config.maxTranscriptMessages, maxBytes: config.maxTranscriptBytes }).text : transcriptDelta,
         modeContinuation: continuation,
         restartContinuation: input.continuationProgress?.continuation,
-        restartActivity: input.continuationProgress?.continuation ? buildRestartActivity(user?.role === 'user' ? user.turn : undefined) : undefined,
+        restartActivity: rebuildHistory && continuation ? buildRestartActivity(turn) : input.continuationProgress?.continuation ? buildRestartActivity(user?.role === 'user' ? user.turn : undefined) : undefined,
       });
       // Resolved for every turn: a switch made in the Arena reaches the next one.
       const instructions = policy.level === 'native' && participant.provider === 'claude' ? {} : await turnGlobalInstructions(config, {
@@ -210,7 +231,8 @@ export async function runConversation(input: {
           policy,
           permissions,
           onSteer: input.onSteer,
-          signal: AbortSignal.any([signal, attempt.signal, ...(input.suspension ? [input.suspension.signal] : [])]),
+          useWorktree,
+          signal: attemptSignal,
           model: request.model,
           effort: request.effort,
           ...instructions,
@@ -225,8 +247,10 @@ export async function runConversation(input: {
             } else if (event.type === 'session-started' && event.sessionId) {
               providerSessionId = event.sessionId;
               resuming = true;
+              hasWorktreeTool = participant.provider === 'codex' && Boolean(useWorktree);
+              const toolEnabled = hasWorktreeTool;
               sessionMark = sessionMark
-                .then(async () => { await sessionStore.markProviderSessionStarted(session.id, participant.id, participant.provider, event.sessionId!); })
+                .then(async () => { await sessionStore.markProviderSessionStarted(session.id, participant.id, participant.provider, event.sessionId!, toolEnabled); })
                 .catch((error: unknown) => { sessionMarkError = error; });
             } else if (event.type === 'turn-started') {
               inputPossiblySent = true;
@@ -323,7 +347,7 @@ export async function runConversation(input: {
       maxMermaidBytes: config.maxMermaidBytes,
       maxDiagrams: config.maxDiagramsPerMessage,
     });
-    const model = readModelEmission(blocks, isSoftwareModelRequest(request.text));
+    const model = readModelEmission(blocks, isSoftwareModelRequest(userText));
     const message: AssistantMessage = {
       id: assistantId,
       role: 'assistant',

@@ -24,7 +24,7 @@ const jobs = scope.__codeaiArchiveChecks ??= new Map<string, CompletionJob>();
 /** Include the complete saved conversation text or refuse the decision; never drop older scope. */
 export function completionContext(session: DurableSession): string | undefined {
   const data = JSON.stringify(session.messages.map(message => message.role === 'user' ? {
-    role: 'user', text: message.text, status: message.status, mode: message.mode,
+    role: message.worktreeContinuationOf ? 'agent-continuation' : 'user', text: message.text, status: message.status, mode: message.mode,
     lifecycle: message.turn?.lifecycle,
     attachments: { diagrams: message.diagramAttachments.length, reports: message.reportAttachments?.length ?? 0,
       images: message.imageAttachments?.length ?? 0, files: message.fileAttachments?.length ?? 0 },

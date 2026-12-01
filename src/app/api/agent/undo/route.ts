@@ -21,14 +21,21 @@ export async function POST(request: Request): Promise<Response> {
   try { raw = JSON.parse(new TextDecoder().decode(bytes)); } catch { return safeJsonResponse({ error: 'Undo request must be JSON.' }, { status: 400 }); }
   const parsed = undoTurnRequestSchema.safeParse(raw);
   if (!parsed.success) return safeJsonResponse({ error: 'Invalid Undo request.' }, { status: 400 });
+  const releaseSession = runRegistry.acquireSessionArchive(parsed.data.sessionId);
+  if (!releaseSession) return safeJsonResponse({ error: 'Wait for this session’s turn or worktree switch to finish before Undo.' }, { status: 409 });
+  try { return await restoreCheckpoint(request, parsed.data); }
+  finally { releaseSession(); }
+}
+
+async function restoreCheckpoint(request: Request, { sessionId, checkpointId }: { sessionId: string; checkpointId: string }) {
   const config = getConfig(); const store = getSessionStore(config.dataDir, config.hostLabel);
   const record = await webActivityRecorder(request, config.dataDir);
   let session;
-  try { session = await store.getSession(parsed.data.sessionId); }
+  try { session = await store.getSession(sessionId); }
   catch (error) { return safeJsonResponse({ error: publicError(error) }, { status: sessionStoreStatus(error) }); }
   const checkpoints = getTurnCheckpoints(config.dataDir);
   let identity;
-  try { identity = await checkpoints.identity(parsed.data.checkpointId); }
+  try { identity = await checkpoints.identity(checkpointId); }
   catch { return safeJsonResponse({ error: 'That checkpoint is unavailable or expired.' }, { status: 404 }); }
   const host = await store.host();
   if (identity.sessionId !== session.id || !session.messages.some((message) => message.id === identity.messageId)
@@ -39,11 +46,10 @@ export async function POST(request: Request): Promise<Response> {
   try { checkout = await getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth).resolve(identity.checkoutId); }
   catch { return safeJsonResponse({ error: 'The checkpoint checkout is unavailable on this machine.' }, { status: 409 }); }
   if (checkout.realPath !== identity.checkoutPath) return safeJsonResponse({ error: 'The checkpoint checkout has moved.' }, { status: 409 });
-  if (runRegistry.hasLiveSession(session.id)) return safeJsonResponse({ error: 'Wait for this session’s turn to finish before Undo.' }, { status: 409 });
   const release = runRegistry.acquireCheckoutWrite(checkout.realPath);
   if (!release) return safeJsonResponse({ error: 'The checkout is busy with another turn, repository read, or build. Try Undo after it finishes.' }, { status: 409 });
   try {
-    const checkpoint = await checkpoints.undo(parsed.data.checkpointId, release.token);
+    const checkpoint = await checkpoints.undo(checkpointId, release.token);
     await record({ action: 'run.undo', sessionId: session.id, projectId: session.projectId,
       messageId: identity.messageId, checkoutId: checkout.id, requestId: checkpoint.id });
     return safeJsonResponse({ checkpoint });

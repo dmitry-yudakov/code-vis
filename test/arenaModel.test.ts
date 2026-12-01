@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  acknowledgeAttention, arenaSessionState, buildArenaInbox, buildMultiMachineInbox, EMPTY_DEVICE_ARENA_STATE,
+  acknowledgeAttention, arenaCheckoutGroups, arenaSessionState, buildArenaInbox, buildMultiMachineInbox, EMPTY_DEVICE_ARENA_STATE,
   groupArenaSessions, groupArchivedArenaSessions, parseDeviceArenaState, rememberArenaActiveOrder, unreadArenaAttention, viewedArenaCompletionIds, type ArenaActiveOrder,
 } from '@/features/arena/arenaModel';
 import type { ArenaMachineSnapshot, ArenaSessionSummary, AssistantMessage, DurableProject, RunDescriptor, RunDiscovery, UserMessage } from '@/shared/types';
+import { worktreeName } from '@/shared/worktreeDisplay';
 import { createTurn, finishTurn } from '@/shared/turnActivity';
 
 const PROJECT_A = '11111111-1111-4111-8111-111111111111';
@@ -50,6 +51,40 @@ function run(input: Partial<RunDescriptor> & Pick<RunDescriptor, 'runId' | 'sess
 }
 
 describe('Arena presentation model', () => {
+  it('keeps a legacy detached or generated worktree identifiable when its branch provides no name', () => {
+    const tree = { id: SESSION_A, branch: `codeai/session-${SESSION_A}`, baseCommit: 'a'.repeat(40), originCheckoutId: 'source' };
+    expect(worktreeName(tree)).toBe('Worktree aaaaaaaa');
+    expect(worktreeName(tree, 'Detached HEAD')).toBe('Worktree aaaaaaaa');
+    expect(worktreeName(tree, 'renamed')).toBe('renamed');
+  });
+
+  it('groups checkout siblings by owning project and identity, including empty, missing and benched worktrees', () => {
+    const now = '2026-12-01T10:00:00Z';
+    const source = { id: 'binding', hostId: 'host', role: 'primary' as const, checkoutId: 'source' };
+    const projects = [PROJECT_A, PROJECT_B].map(id => ({ ...project(id, id, now), repositories: [source] }));
+    const worktree = { id: SESSION_A, name: 'calendar', branch: 'long-lived', originCheckoutId: 'source', baseCommit: 'a'.repeat(40) };
+    const checkout = { id: 'checkout', name: 'repo', relativePath: 'repo', worktree, worktreeProjectId: PROJECT_A };
+    const first = { ...session(SESSION_A, now, PROJECT_A), repositoryCheckoutIds: [checkout.id], worktree };
+    const benched = { ...first, id: SESSION_B, benchedAt: now };
+    const missing = { ...first, id: SESSION_C, projectId: PROJECT_B, worktree: { ...worktree, id: SESSION_B } };
+    const multi = { ...first, id: AGENT, repositoryCheckoutIds: ['source', 'extra'] };
+    const groups = groupArenaSessions(projects, [first, benched, missing, multi], { active: [], recent: [] }, false, true, true);
+    const empty = { ...checkout, id: 'empty', worktree: { ...worktree, id: SESSION_C, name: 'zebra' } };
+    const split = arenaCheckoutGroups(groups, projects, [checkout, empty], true);
+    expect(arenaCheckoutGroups(groups, projects, [checkout, empty], false)).toBe(groups);
+    expect([...new Set(split.map(group => group.id))]).toEqual(groups.map(group => group.id));
+    const a = split.filter(group => group.id === PROJECT_A);
+    expect(a.map(group => group.name)).toEqual([`${PROJECT_A} · Main checkout`, `${PROJECT_A} · calendar`, `${PROJECT_A} · zebra`]);
+    expect(a[0].sessions.map(card => card.session.id)).toEqual([AGENT]);
+    expect(a[1].sessions.map(card => card.session.id)).toEqual([SESSION_A]);
+    expect(a[1].benchedSessions.map(item => item.id)).toEqual([SESSION_B]);
+    expect(a[2].checkout).toEqual(empty);
+    const b = split.filter(group => group.id === PROJECT_B);
+    expect(b).toHaveLength(2);
+    expect(b[1].sessions[0].state).toBe('offline');
+    expect(b[1].checkout).toBeUndefined();
+  });
+
   it('keeps successful replies Ready for one hour independently of metadata edits and unread state', () => {
     const finishedAt = Date.parse('2026-11-09T10:00:00Z');
     const completed = session(SESSION_A, new Date(finishedAt).toISOString());

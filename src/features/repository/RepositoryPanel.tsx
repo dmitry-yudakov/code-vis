@@ -17,13 +17,15 @@ import { RepositorySidebar } from './RepositorySidebar';
 import type { SideTab } from '@/features/shell/panelLayout';
 import type { useRepositoryChanges } from './useRepositoryChanges';
 import { RepositoryFilesView } from './RepositoryFilesView';
+import type { SessionGitScope } from '@/shared/worktreeHandoff';
 import { RepositoryBranchPicker } from './RepositoryBranchPicker';
 
 /**
  * Repository-view composition point; each view owns its data controller.
  */
-export function RepositoryPanel({ checkoutId, repositoryName, manager, history, reports, changes, open, visible = open, tab, onPush, paneControl, apiBase = '/api' }: {
+export function RepositoryPanel({ checkoutId, sessionScope, repositoryName, manager, history, reports, changes, open, visible = open, tab, onPush, paneControl, apiBase = '/api' }: {
   checkoutId?: string;
+  sessionScope?: SessionGitScope;
   repositoryName: string;
   manager?: ReactNode;
   history: ReactNode;
@@ -66,7 +68,7 @@ export function RepositoryPanel({ checkoutId, repositoryName, manager, history, 
         <div className="repository-git-view">
           {changes.tree?.isRepository && <div className="git-branch-summary" aria-label="Current branch">
             <ShellIcon name="changes" />
-            {apiBase === '/api' ? <RepositoryBranchPicker key={`${apiBase}:${checkoutId}`} checkoutId={checkoutId}
+            {apiBase === '/api' ? <RepositoryBranchPicker key={`${apiBase}:${checkoutId}:${sessionScope?.sessionId ?? 'project'}`} checkoutId={checkoutId} sessionScope={sessionScope}
               repositoryName={repositoryName} branch={changes.tree.branch} disabled={switching || changes.mutating || changes.pushing || changes.loading || Boolean(changes.error)}
               onRefresh={changes.refresh} onBusyChange={setSwitching} />
               : <strong title={changes.tree.branch}>{changes.tree.branch || 'Unknown branch'}</strong>}

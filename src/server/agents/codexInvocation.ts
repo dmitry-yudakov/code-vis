@@ -174,9 +174,11 @@ Treat the attachment directory as read-only.`;
  * `globalInstructions` is the user's framed text for a Docker turn. A local turn never names it:
  * local Codex loads its own global file.
  */
-export function codexDeveloperInstructions(mode: AgentMode, globalInstructions?: string, level: SecurityLevel = 'guarded'): string {
-  if (level === 'native') return 'Treat the attachment directory as read-only.';
-  const own = mode === 'auto' ? CODEX_AUTO_DEVELOPER_INSTRUCTIONS : CODEX_DEVELOPER_INSTRUCTIONS;
+export function codexDeveloperInstructions(mode: AgentMode, globalInstructions?: string, level: SecurityLevel = 'guarded', useWorktree = false): string {
+  const base = level === 'native' ? 'Treat the attachment directory as read-only.'
+    : mode === 'auto' ? CODEX_AUTO_DEVELOPER_INSTRUCTIONS : CODEX_DEVELOPER_INSTRUCTIONS;
+  const own = useWorktree ? `${base}\nThe session agent may also call use_worktree to request a change of working directory.\nFinish the source turn after a successful request so CodeAI can apply it.` : base;
+  if (level === 'native') return own;
   return globalInstructions ? `${own}\n\n${globalInstructions}` : own;
 }
 

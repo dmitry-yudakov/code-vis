@@ -12,8 +12,9 @@ import { readBoundedTextFile } from '@/server/boundedTextFile';
 import { runRegistry, type WorktreeAdmissionConflict, type WorktreeCreationLease } from '@/server/runs/runRegistry';
 import type { WorktreeCreationConflict } from '@/shared/worktreeCreation';
 import { atomicWrite, getSessionStore, SessionStoreError, type SessionStore } from '@/server/storage/sessionStore';
-import { createSessionRequestSchema } from '@/shared/protocol';
-import { durableSessionSchema } from '@/shared/sessionSchema';
+import { sameWorktree, worktreeName } from '@/shared/worktreeDisplay';
+import { sessionWorktreeTarget, type SessionWorktreeTarget } from '@/shared/worktreeHandoff';
+import { durableSessionSchema, sessionWorktreeSchema } from '@/shared/sessionSchema';
 import type { DurableSession, ServerCheckout, SessionWorktree, WorktreeCapability } from '@/shared/types';
 import { acquireCommonGitRead, GIT_READ_OPTIONS, gitReadEnvironment, isolatedGitRead, withGitReadLease } from './gitRead';
 import { DockerTerminationError } from '@/server/execution/dockerRuntime';
@@ -23,23 +24,38 @@ const MAX_RECORDS = 1_000;
 const MAX_RECORD_BYTES = 128 * 1024;
 const UUID_FILE = /^[0-9a-f-]{36}\.json$/i;
 const identitySchema = z.object({ path: z.string().max(4096), identity: z.string().max(100) }).strict();
-const recordSchema = z.object({
-  version: z.literal(1), request: internalSessionCreationSchema,
-  session: durableSessionSchema,
+const recordFields = {
   originPath: z.string().max(4096), originGit: identitySchema,
   root: z.string().max(4096), parents: z.array(identitySchema).max(100),
   destination: z.string().max(4096), checkoutId: z.string().max(128),
   state: z.enum(['intent', 'creating', 'materialized', 'ready', 'unavailable']),
   gitDirectory: identitySchema.optional(), checkoutDirectory: identitySchema.optional(), reason: z.string().max(500).optional(),
+};
+const creationRecordSchema = z.object({
+  version: z.literal(1), request: internalSessionCreationSchema, session: durableSessionSchema, ...recordFields,
 }).strict().refine((record) => record.request.checkoutMode === 'worktree' && Boolean(record.request.creationRequestId)
   && record.session.worktree !== undefined && [10, 11, 15, 18].includes(record.session.version)
   && record.session.repositories[0].checkoutId === record.checkoutId
   && record.session.worktree.branch === `codeai/session-${record.session.id}`
   && (record.state !== 'ready' || record.gitDirectory !== undefined && record.checkoutDirectory !== undefined), 'Invalid worktree intent identity.');
+const registrationRecordSchema = z.object({
+  version: z.literal(2),
+  request: z.object({ creationRequestId: z.string().uuid(), execution: z.enum(['local', 'docker']),
+    target: sessionWorktreeTarget.refine(target => target.kind !== 'existing'),
+  }).strict(),
+  session: z.object({ id: z.string().uuid(), projectId: z.string().uuid().optional(), worktree: sessionWorktreeSchema }).strict(),
+  ...recordFields,
+}).strict().refine(record => (record.request.target.kind !== 'directory' || record.state === 'ready')
+  && (record.request.target.kind !== 'create' || record.session.worktree.branch === `codeai/worktree-${record.session.worktree.id}`)
+  && (record.state !== 'ready' || Boolean(record.gitDirectory && record.checkoutDirectory)));
+const recordSchema = z.union([creationRecordSchema, registrationRecordSchema]);
+type RegistrationRecord = z.infer<typeof registrationRecordSchema>;
 export type WorktreeRecord = z.infer<typeof recordSchema>;
 type CreationRequest = z.infer<typeof internalSessionCreationSchema>;
 
 export const managedCheckoutId = (location: string) => createHash('sha256').update(location).digest('base64url').slice(0, 22);
+/** Discovery can also find an adopted path as an ordinary checkout. That ID cannot authorize a saved worktree. */
+const adoptedCheckoutId = (location: string, worktreeId: string) => `wt-${managedCheckoutId(worktreeId + '\0' + location)}`;
 function conflict(message: string): never { throw new SessionStoreError('conflict', message); }
 export class WorktreeCreationBusyError extends SessionStoreError {
   constructor(message: string, public readonly worktreeConflict: WorktreeCreationConflict) { super('conflict', message); }
@@ -57,7 +73,7 @@ async function creationBusy(config: AppConfig, details: WorktreeAdmissionConflic
 }
 
 async function creationScopes(lease: WorktreeCreationLease, records: WorktreeRecord[], source: string,
-  destination: string, config: AppConfig, sourceCheckoutId: string, ordinary?: ServerCheckout[]): Promise<void> {
+  destination: string, config: AppConfig, sourceCheckoutId: string, ordinary?: ServerCheckout[], allowConcurrentTurns = true): Promise<void> {
   if (!ordinary) {
     const { getCheckoutRegistry } = await import('./checkoutRegistry');
     ordinary = (await getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth).refresh()).filter((checkout) => !checkout.worktree);
@@ -82,7 +98,7 @@ async function creationScopes(lease: WorktreeCreationLease, records: WorktreeRec
     }
   }
   const admission = lease.acquireScopes([source, destination, ...family.map((record) => record.destination), ...unproved],
-    { root: config.worktreesRoot, registered: records.map((record) => record.destination), independent, concurrentTurnRoots });
+    { root: config.worktreesRoot, registered: records.map((record) => record.destination), independent, concurrentTurnRoots: allowConcurrentTurns ? concurrentTurnRoots : [] });
   if (!admission.acquired) await creationBusy(config, admission.conflict, sourceCheckoutId);
 }
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
@@ -292,22 +308,42 @@ export async function readWorktreeRecords(dataDir: string): Promise<WorktreeReco
 export async function worktreeSessionReservations(dataDir: string, sessionFileNames: string[]): Promise<number> {
   const names = (await readdir(path.join(dataDir, 'worktrees')).catch((error) => { if (missing(error)) return []; throw error; })).filter((name) => UUID_FILE.test(name));
   const records = await readWorktreeRecords(dataDir);
-  return names.length - records.filter((record) => sessionFileNames.includes(`${record.session.id}.json`)).length;
+  return names.length - records.filter((record) => record.version === 2 || sessionFileNames.includes(`${record.session.id}.json`)).length;
 }
 
 async function writeRecord(config: AppConfig, record: WorktreeRecord) {
   recordSchema.parse(record);
   const directory = path.join(config.dataDir, 'worktrees');
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  await atomicWrite(path.join(directory, `${record.request.creationRequestId}.json`), record);
+  const filename = `${record.request.creationRequestId}.json`;
+  const files = (await readdir(directory)).filter(name => UUID_FILE.test(name));
+  if (files.length >= MAX_RECORDS && !files.includes(filename)) conflict('Worktree journal has reached its limit.');
+  await atomicWrite(path.join(directory, filename), record);
+}
+
+async function adoptionRoot(destination: string, config: AppConfig): Promise<string> {
+  const root = [config.worktreesRoot, await realpath(config.repositoriesRoot)].find(root => destination !== root && within(root, destination));
+  if (!root || /[,\r\n\0]/.test(destination) || destination.split(path.sep).includes('.git')) conflict('Choose a linked worktree within the configured repositories or worktrees directory.');
+  const protectedPaths = [config.dataDir, defaultProviderFolder('claude'), defaultProviderFolder('codex'), providerFolder('claude'), providerFolder('codex')];
+  for (const protectedPath of protectedPaths) {
+    if (overlap(destination, await canonicalProtected(protectedPath))) conflict('CodeAI and provider storage cannot be used as a worktree.');
+  }
+  return root;
 }
 
 async function validatePlacement(record: WorktreeRecord, config: AppConfig) {
-  if (config.worktreesRoot !== record.root || record.destination !== path.join(record.root, record.session.worktree!.id)
-    || record.checkoutId !== managedCheckoutId(record.destination) || record.session.worktree!.originCheckoutId !== managedCheckoutId(record.originPath)
+  const adopted = record.version === 2 && record.request.target.kind === 'directory';
+  const validLocation = adopted
+    ? record.root === await adoptionRoot(record.destination, config)
+    : config.worktreesRoot === record.root && record.destination === path.join(record.root, record.session.worktree!.id);
+  if (!validLocation || adopted && !within(await realpath(config.repositoriesRoot), record.originPath)
+    || record.checkoutId !== (adopted ? adoptedCheckoutId(record.destination, record.session.worktree!.id) : managedCheckoutId(record.destination))
+    || record.session.worktree!.originCheckoutId !== managedCheckoutId(record.originPath)
     || record.originGit.path !== path.join(record.originPath, '.git')) conflict('The recorded worktree root or destination changed. Restore its original location.');
-  const capability = await worktreeCapability(config);
-  if (!capability.available) conflict(capability.message!);
+  if (!adopted) {
+    const capability = await worktreeCapability(config);
+    if (!capability.available) conflict(capability.message!);
+  }
   for (const parent of record.parents) {
     const current = await lstat(parent.path);
     if (!current.isDirectory() || current.isSymbolicLink() || identity(current) !== parent.identity || await realpath(parent.path) !== parent.path) conflict('A recorded worktree parent changed. Restore its original location.');
@@ -337,8 +373,10 @@ async function linkage(record: WorktreeRecord, config: AppConfig, writeLease?: s
   };
   const link = await readLink(dotGit);
   const gitDirectory = /^gitdir: (.+)\n?$/.exec(link)?.[1];
-  const expected = path.join(record.originGit.path, 'worktrees', record.session.worktree!.id);
-  if (gitDirectory !== expected || await realpath(expected) !== expected) conflict('Managed worktree Git linkage changed.');
+  const adminRoot = path.join(record.originGit.path, 'worktrees');
+  const adopted = record.version === 2 && record.request.target.kind === 'directory';
+  const expected = adopted ? record.gitDirectory?.path : path.join(adminRoot, record.session.worktree!.id);
+  if (!expected || path.dirname(expected) !== adminRoot || /[,\r\n\0]/.test(expected) || gitDirectory !== expected || await realpath(expected) !== expected) conflict('Managed worktree Git linkage changed.');
   await parents(expected);
   const gitInfo = await lstat(expected);
   if (record.gitDirectory && (record.gitDirectory.path !== expected || record.gitDirectory.identity !== identity(gitInfo))) conflict('Managed worktree metadata was replaced.');
@@ -350,12 +388,18 @@ async function linkage(record: WorktreeRecord, config: AppConfig, writeLease?: s
   return { branch, gitDirectory: { path: expected, identity: identity(gitInfo) } };
 }
 
+export function worktreeSummary(record: WorktreeRecord, branch?: string) {
+  const stored = record.session.worktree!;
+  const name = worktreeName(stored, branch);
+  return { id: record.checkoutId, name: `Worktree · ${name}`, relativePath: `worktrees/${stored.id}`,
+    worktree: stored, ...(record.session.projectId ? { worktreeProjectId: record.session.projectId } : {}) };
+}
+
 export async function resolveManagedWorktree(record: WorktreeRecord, config: AppConfig, checkoutWriteLease?: symbol): Promise<ServerCheckout> {
   if (record.state !== 'ready') conflict(record.reason || 'Worktree creation is unfinished. Retry its original creation request.');
   try {
     const { branch } = await linkage(record, config, checkoutWriteLease);
-    return { id: record.checkoutId, realPath: record.destination, name: `Worktree · ${branch}`,
-      relativePath: `worktrees/${record.session.worktree!.id}`, worktree: record.session.worktree as SessionWorktree, branch };
+    return { ...worktreeSummary(record, branch), realPath: record.destination, branch };
   } catch (error) {
     if (error instanceof SessionStoreError) throw error;
     return conflict('The managed worktree or its source is missing, moved, or changed. History remains available. Restore its recorded location to resume.');
@@ -363,10 +407,11 @@ export async function resolveManagedWorktree(record: WorktreeRecord, config: App
 }
 
 /** Git reads/checkpoint recovery can start from an already resolved path; recheck its allowlist. */
-export async function validateManagedPath(location: string, config = getConfig()): Promise<WorktreeRecord | undefined> {
-  if (!config.worktreesRoot) return;
+export async function validateManagedPath(location: string, config = getConfig(), expected?: SessionWorktree): Promise<WorktreeRecord | undefined> {
+  if (!config.worktreesRoot && !expected) return;
   const records = await readWorktreeRecords(config.dataDir);
   const record = records.find((item) => item.destination === location);
+  if (expected && !sameWorktree(expected, record?.session.worktree)) conflict('The saved worktree registration is missing or changed.');
   if (record) { await resolveManagedWorktree(record, config); return record; }
   else if (within(config.worktreesRoot, location)) conflict('Unregistered managed checkout is unavailable.');
 }
@@ -411,9 +456,7 @@ export async function acquireManagedGitRead(location: string, config: AppConfig,
   return release;
 }
 
-async function finish(
-  record: WorktreeRecord, config: AppConfig, store: SessionStore, writeLease: symbol, actor = automaticActivityActor,
-): Promise<DurableSession> {
+async function materializeGit(record: WorktreeRecord, config: AppConfig, writeLease: symbol): Promise<void> {
   if (record.state === 'unavailable') conflict(record.reason || 'Partial worktree creation is ambiguous. Inspect the retained Git state.');
   await validatePlacement(record, config);
   if (record.request.execution === 'docker' && (record.state === 'intent' || record.state === 'creating')) {
@@ -445,7 +488,7 @@ async function finish(
     const branchExists = (await git(record.originPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${record.session.worktree!.branch}`], [1], undefined, writeLease)).trim();
     if (!destinationExists && !metadataExists && !branchExists) {
       record.state = 'intent'; await writeRecord(config, record);
-      return finish(record, config, store, writeLease, actor);
+      return materializeGit(record, config, writeLease);
     }
     // Only an entirely completed, clean baseline is unambiguous. Never reset partial/user work.
     // A failed inspection proves no corruption. Retain the retryable intent on helper/IO failure;
@@ -462,8 +505,16 @@ async function finish(
     record.state = 'materialized'; await writeRecord(config, record);
   }
   await linkage(record, config, writeLease);
-  const session = await store.savePreparedWorktreeSession(record.session as DurableSession, actor);
+}
+
+async function markReady(record: WorktreeRecord, config: AppConfig) {
   record.state = 'ready'; delete record.reason; await writeRecord(config, record);
+}
+
+async function finish(record: z.infer<typeof creationRecordSchema>, config: AppConfig, store: SessionStore, writeLease: symbol, actor = automaticActivityActor) {
+  await materializeGit(record, config, writeLease);
+  const session = await store.savePreparedWorktreeSession(record.session as DurableSession, actor);
+  await markReady(record, config);
   return session;
 }
 
@@ -516,7 +567,7 @@ async function materializeWorktree(request: CreationRequest, config: AppConfig, 
       const records = await readWorktreeRecords(config.dataDir);
       const prior = records.find((record) => record.request.creationRequestId === request.creationRequestId);
       if (prior) {
-        if (creationFingerprint(prior.request) !== creationFingerprint(request)) conflict('Creation request id was already used with different choices.');
+        if (prior.version !== 1 || creationFingerprint(prior.request) !== creationFingerprint(request)) conflict('Creation request id was already used with different choices.');
         await creationScopes(lease, records, prior.originPath, prior.destination, config, prior.session.worktree!.originCheckoutId);
         return await finish(prior, config, store, lease.token, actor);
       }
@@ -544,7 +595,7 @@ async function materializeWorktree(request: CreationRequest, config: AppConfig, 
       const rootProof = await validateRoot(config, ordinary, true);
       const worktree: SessionWorktree = { id, originCheckoutId: source.id, baseCommit: baseline.commit, branch: `codeai/session-${sessionId}` };
       await beforeCreate?.();
-      let record!: WorktreeRecord;
+      let record!: z.infer<typeof creationRecordSchema>;
       await store.prepareWorktreeSession({ ...request, beforeSave: beforeCreate, ...(request.mcpLaunchFingerprint ? { creationReceipt: { requestId: request.creationRequestId!, fingerprint: creationFingerprint(request), mcpLaunchFingerprint: request.mcpLaunchFingerprint } } : {}), id: sessionId, checkoutId: managedCheckoutId(destination), worktree,
         ...(project ? { expectedProjectRevision: project.revision, repositories: [{ ...project.repositories[0], checkoutId: managedCheckoutId(destination) }] } : {}) }, async (session) => {
         record = { version: 1, request, session, originPath: source.realPath, originGit: baseline.originGit,
@@ -557,6 +608,129 @@ async function materializeWorktree(request: CreationRequest, config: AppConfig, 
       if ((error as NodeJS.ErrnoException)?.code) conflict('Worktree creation could not finish. Its recorded intent and any created worktree are retained. Check storage and retry the same request.');
       throw error;
     }
+  });
+}
+
+/** Adopt the checkout only after proving both Git pointers. Its index and files are never opened for writing. */
+async function registerLinkedDirectory(record: RegistrationRecord, config: AppConfig, writeLease: symbol) {
+  const checkout = await lstat(record.destination);
+  if (!checkout.isDirectory() || await realpath(record.destination) !== record.destination) conflict('Choose the canonical linked worktree directory.');
+  const pointer = await readBoundedTextFile(path.join(record.destination, '.git'), 4096, { exactly: true });
+  const admin = 'text' in pointer && /^gitdir: (.+)\n?$/.exec(pointer.text)?.[1];
+  if (!admin || path.normalize(admin) !== admin || path.dirname(admin) !== path.join(record.originGit.path, 'worktrees')
+    || /[,\r\n\0]/.test(admin)) conflict('The directory is not a linked worktree of this repository.');
+  await parents(admin);
+  record.gitDirectory = { path: admin, identity: identity(await lstat(admin)) };
+  record.checkoutDirectory = { path: record.destination, identity: identity(checkout) };
+  const linked = await linkage(record, config, writeLease);
+  const commit = (await git(record.destination, ['rev-parse', '--verify', 'HEAD^{commit}'], [], record, writeLease)).trim();
+  record.session.worktree = { ...record.session.worktree, baseCommit: commit, branch: linked.branch };
+  await linkage(record, config, writeLease);
+  await markReady(record, config);
+}
+
+/** Prepare a destination for an existing conversation. The caller publishes the binding under its session lock. */
+export async function prepareSessionWorktree(session: DurableSession, target: SessionWorktreeTarget, requestId: string, config: AppConfig,
+  bind?: (checkout: ServerCheckout) => Promise<void>): Promise<ServerCheckout> {
+  const selection = sessionWorktreeTarget.parse(target);
+  z.string().uuid().parse(requestId);
+  return withSessionCreationLock(config.dataDir, async () => {
+    const admission = runRegistry.acquireWorktreeCreation();
+    if (!admission.acquired) return creationBusy(config, admission.conflict);
+    const lease = admission.lease;
+    return withGitReadLease(lease.release, async () => {
+      const { recoverDockerExecution } = await import('@/server/execution/dockerRecovery');
+      await recoverDockerExecution(config);
+      const store = getSessionStore(config.dataDir, config.hostLabel);
+      const host = await store.host();
+      const primary = session.repositories[0];
+      if (session.repositories.length !== 1 || primary.role !== 'primary' || primary.hostId !== host.id) {
+        conflict('Choose a session with exactly one primary repository on this machine.');
+      }
+      const records = await readWorktreeRecords(config.dataDir);
+      const current = records.find(record => record.checkoutId === primary.checkoutId);
+      const originId = session.worktree?.originCheckoutId || primary.checkoutId;
+      if (current && (current.session.projectId !== session.projectId || current.session.worktree!.id !== session.worktree?.id)
+        || session.worktree && !current) conflict('The current worktree binding changed.');
+      if (session.projectId) {
+        const project = await store.getProject(session.projectId);
+        if (project.repositories.length !== 1 || project.repositories[0].role !== 'primary'
+          || project.repositories[0].hostId !== host.id || project.repositories[0].checkoutId !== originId) {
+          conflict('The project primary repository changed. Review the project before switching worktrees.');
+        }
+      }
+      const { getCheckoutRegistry } = await import('./checkoutRegistry');
+      const ordinary = (await getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth).refresh()).filter(checkout => !checkout.worktree);
+      const source = ordinary.find(checkout => checkout.id === originId);
+      if (!source) conflict('The source repository is unavailable.');
+      if (await store.findCreationReceipt(requestId)) conflict('This request ID already belongs to a session creation.');
+      const prior = records.find(record => record.request.creationRequestId === requestId);
+      if (prior && (prior.version !== 2 || prior.session.id !== session.id || JSON.stringify(prior.request.target) !== JSON.stringify(selection))) {
+        conflict('This worktree request ID was already used with different choices.');
+      }
+      if (!prior && await lstat(path.join(config.dataDir, 'worktrees', `${requestId}.json`)).catch(error => {
+        if (!missing(error)) throw error; return undefined;
+      })) conflict('This worktree journal is damaged. Its retained state requires inspection.');
+      const directory = selection.kind === 'directory' ? path.resolve(current?.destination || source.realPath, selection.path) : undefined;
+      const ready = async (record: WorktreeRecord) => {
+        const checkout = await resolveManagedWorktree(record, config, lease.token);
+        await bind?.(checkout);
+        return checkout;
+      };
+      const registered = prior || (selection.kind === 'existing' ? records.find(record => record.session.worktree!.id === selection.worktreeId)
+        : directory ? records.find(record => record.destination === directory) : undefined);
+      if (registered && (registered.session.projectId !== session.projectId || registered.session.worktree!.originCheckoutId !== source.id)) {
+        conflict('Choose a worktree belonging to this project and repository.');
+      }
+      if (selection.kind === 'existing' && !registered) conflict('The selected worktree is no longer registered.');
+      const id = registered?.session.worktree!.id || randomUUID();
+      const destination = registered?.destination || directory || path.join(config.worktreesRoot, id);
+      const root = directory && !registered ? await adoptionRoot(directory, config) : config.worktreesRoot;
+      await creationScopes(lease, records, source.realPath, destination, config, source.id, ordinary, selection.kind === 'create');
+      if (current) await resolveManagedWorktree(current, config, lease.token);
+      if (session.execution === 'docker') {
+        await dockerCreationPreflight(source.realPath, config);
+        if (directory || registered?.state === 'ready') {
+          const { validateDockerMountPath } = await import('@/server/execution/dockerProfile');
+          await validateDockerMountPath(destination, config);
+        }
+      }
+      if (registered) {
+        if (prior?.version === 2 && prior.state !== 'ready') {
+          await materializeGit(prior, config, lease.token);
+          await markReady(prior, config);
+        }
+        return ready(registered);
+      }
+      if (selection.kind === 'existing') conflict('The selected worktree is unavailable.');
+      let rootProof;
+      if (directory) {
+        if ((await store.listProjects()).some(project => project.repositories.some(binding => binding.checkoutId === managedCheckoutId(destination)))) {
+          conflict('This directory is already bound directly to a project.');
+        }
+        rootProof = await parents(path.dirname(directory));
+      } else {
+        const capability = await worktreeCapability(config, ordinary);
+        if (!capability.available) conflict(capability.message!);
+        rootProof = await validateRoot(config, ordinary, true);
+      }
+      const base = !directory && current
+        ? (await git(current.destination, ['rev-parse', '--verify', 'HEAD^{commit}'], [], current, lease.token)).trim() : undefined;
+      const baseline = await sourcePreflight(source, base, !directory, lease.token);
+      const record: RegistrationRecord = { version: 2, request: { creationRequestId: requestId, execution: session.execution || 'local', target: selection },
+        session: { id: session.id, projectId: session.projectId, worktree: { id, originCheckoutId: source.id,
+          name: selection.kind === 'create' ? selection.name : path.basename(destination),
+          branch: `codeai/worktree-${id}`, baseCommit: baseline.commit } },
+        originPath: source.realPath, originGit: baseline.originGit, root, parents: rootProof, destination,
+        checkoutId: directory ? adoptedCheckoutId(destination, id) : managedCheckoutId(destination), state: 'intent' };
+      if (directory) await registerLinkedDirectory(record, config, lease.token);
+      else {
+        await writeRecord(config, record);
+        await materializeGit(record, config, lease.token);
+        await markReady(record, config);
+      }
+      return ready(record);
+    });
   });
 }
 
@@ -578,6 +752,11 @@ export async function reconcileWorktrees(config: AppConfig): Promise<void> {
         await creationScopes(admission.lease, current, record.originPath, record.destination, config, record.session.worktree!.originCheckoutId);
         const { recoverDockerExecution } = await import('@/server/execution/dockerRecovery');
         await recoverDockerExecution(config);
+        if (record.version === 2) {
+          await materializeGit(record, config, admission.lease.token);
+          await markReady(record, config);
+          return;
+        }
         await finish(record, config, getSessionStore(config.dataDir, config.hostLabel), admission.lease.token);
       });
     } catch { /* Retained intent/cleanup remains protected; unrelated ready checkouts can run. */ }

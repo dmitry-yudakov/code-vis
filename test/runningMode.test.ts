@@ -271,7 +271,7 @@ describe.sequential('changing the current turn mode', () => {
     runRegistry.releaseMaintenance();
   });
 
-  it('closes pending cards, resumes the same session/evidence in Plan, and saves one final answer', async () => {
+  it('closes pending cards, carries the same evidence into a tool-free Codex thread in Plan, and saves one final answer', async () => {
     const capture = vi.spyOn(checkpoints, 'capture');
     const finish = vi.spyOn(checkpoints, 'finish');
     let resolution: string | undefined;
@@ -292,7 +292,10 @@ describe.sequential('changing the current turn mode', () => {
     await runRegistry.wait(turn.runId);
     expect(resolution).toBe('cancelled');
     expect(fixture.attempts.map((attempt) => attempt.policy.mode)).toEqual(['agent', 'plan']);
-    expect(fixture.attempts[1].session).toEqual({ action: 'resume', id: 'private-session' });
+    expect(fixture.attempts[1].session.action).toBe('start');
+    expect(fixture.attempts[0].useWorktree).toBeTypeOf('function');
+    expect(fixture.attempts[1].useWorktree).toBeUndefined();
+    expect(fixture.attempts[1].prompt).toContain('Saved task activity JSON');
     expect(fixture.attempts[1].attachmentDirectory).toBe(fixture.attempts[0].attachmentDirectory);
     expect(fixture.attempts[1].prompt).toContain('Mode: PLAN');
     expect(fixture.attempts[1].prompt).toContain('Explicit user denials remain binding');

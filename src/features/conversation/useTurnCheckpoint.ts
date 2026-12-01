@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { checkpointSummarySchema, type CheckpointSummary } from '@/shared/turnCheckpoint';
+import type { CheckoutSummary, RepositoryBinding } from '@/shared/types';
+import { worktreeName } from '@/shared/worktreeDisplay';
 
 export interface TurnCheckpointControls {
   checkpoint?: CheckpointSummary;
@@ -14,6 +16,8 @@ export interface TurnCheckpointControls {
 /** One owner for desktop and VR; requests and confirmations stay bound to the shown session. */
 export function useTurnCheckpoint(input: {
   sessionId?: string; revision?: number; running: boolean; apiPath(path: string): string;
+  repositories?: RepositoryBinding[];
+  checkouts: CheckoutSummary[];
   onRestored(): void;
 }): TurnCheckpointControls {
   const { sessionId, revision, running, apiPath, onRestored } = input;
@@ -46,7 +50,13 @@ export function useTurnCheckpoint(input: {
     window.addEventListener('focus', focus);
     return () => { controller.abort(); window.removeEventListener('focus', focus); };
   }, [refresh, revision, running]);
-  const checkpoint = state.key === key ? state.checkpoint : undefined;
+  const saved = state.key === key ? state.checkpoint : undefined;
+  const differentCheckout = saved?.state === 'ready' && saved.checkoutId && input.repositories
+    && !input.repositories.some(repository => repository.checkoutId === saved.checkoutId);
+  const source = differentCheckout ? input.checkouts.find(checkout => checkout.id === saved?.checkoutId) : undefined;
+  const checkpoint = differentCheckout ? { ...saved, state: 'unavailable' as const } : saved;
+  const scopeError = differentCheckout ? `Restore is unavailable here. This checkpoint belongs to ${source?.worktree
+    ? worktreeName(source.worktree, source.branch) : source?.name || saved?.checkoutName || saved?.checkoutId}.` : undefined;
   const busy = running || busyKey !== undefined;
   const confirm = () => {
     if (!sessionId || !checkpoint || checkpoint.state !== 'ready' || busy || inFlight.current || confirmingId !== checkpoint.id) return;
@@ -71,7 +81,7 @@ export function useTurnCheckpoint(input: {
   };
   return {
     checkpoint, busy, confirming: checkpoint?.id === confirmingId && checkpoint?.state === 'ready' && !busy,
-    error: state.key === key ? state.error : undefined,
+    error: (state.key === key ? state.error : undefined) || scopeError,
     onAsk: () => { if (checkpoint?.state === 'ready' && !busy) setConfirmingId(checkpoint.id); },
     onDismiss: () => setConfirmingId(undefined), onConfirm: confirm,
   };

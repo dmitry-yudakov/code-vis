@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { sessionGitScopeSchema } from '@/shared/worktreeHandoff';
+import { resolveGitMutation } from '@/server/repository/sessionGitMutation';
 import { getConfig } from '@/server/config';
 import { getCheckoutRegistry } from '@/server/repository/checkoutRegistry';
 import { listGitBranches, switchGitBranch } from '@/server/repository/gitBranches';
@@ -12,7 +14,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const switchSchema = z.object({
-  checkoutId: z.string().min(1).max(128), branch: z.string().min(1).max(512), head: z.string().min(1).max(1024),
+  checkoutId: z.string().min(1).max(128), sessionScope: sessionGitScopeSchema.optional(), branch: z.string().min(1).max(512), head: z.string().min(1).max(1024),
 }).strict();
 
 export async function GET(request: Request): Promise<Response> {
@@ -38,8 +40,8 @@ export async function POST(request: Request): Promise<Response> {
   if (!parsed.success) return safeJsonResponse({ error: 'Invalid branch request.' }, { status: 400 });
   try {
     const record = await webActivityRecorder(request, config.dataDir);
-    const checkout = await getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth).resolve(parsed.data.checkoutId);
-    const branch = await switchGitBranch(checkout.realPath, parsed.data.branch, parsed.data.head);
+    const { checkout, checkSession } = await resolveGitMutation(config, parsed.data);
+    const branch = await switchGitBranch(checkout.realPath, parsed.data.branch, parsed.data.head, checkSession);
     workspaceChanged(config.dataDir);
     await record({ action: 'git.branch', checkoutId: checkout.id });
     return safeJsonResponse({ branch });

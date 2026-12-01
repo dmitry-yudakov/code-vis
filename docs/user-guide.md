@@ -1381,7 +1381,7 @@ environment of whoever starts CodeAI.**
   user-only permissions. Revision-bearing overwrite operations reject stale clients with 409,
   while stable request ids make append retries idempotent.
 - Projects group sessions and repository bindings. Sessions carry an optional project id and their
-  own repository list, editable except for fixed managed-worktree bindings. A session can be loose or repository-free; the
+  own repository list. Use **Session actions → Use worktree…** to change a worktree binding. A session can be loose or repository-free; the
   canvas, roster, and conversation record remain available, while a turn clearly asks for a primary
   repository.
 - The browser lists and hydrates snapshots from `/api/sessions`. The URL chooses the focused session.
@@ -1451,9 +1451,9 @@ directory descriptor, the helper refuses the read; idle-source reads keep their 
 `CODEAI_WEB2_WORKTREES_ROOT` spelling is accepted). It must be separate from the installation,
 data directory, provider folders, and ordinary checkouts; symlinked or changed parents are refused.
 Only the executing machine’s durable allowlist under `CODEAI_DATA_DIR/worktrees/` resolves managed
-checkouts outside ordinary discovery. Their path hashes remain machine-local checkout identities.
-Local managed sessions use format 10, Docker managed sessions format 11; ordinary records retain
-their existing format versions. Older builds hide format 11 sessions individually.
+checkouts outside ordinary discovery. An adopted directory has its own registered checkout identity,
+including when it lies inside the repositories root. A missing registration makes that binding
+unavailable. The session handoff and Codex worktree tool metadata use session format 22.
 
 Creation can run alongside Local turns at the verified source checkout or its ready managed
 worktrees, including a turn waiting for approval. It captures committed HEAD once; unfinished edits
@@ -1469,13 +1469,23 @@ Startup admission reconciles unfinished intents. Ambiguous partial state is reta
 with no force removal or reset. The journal and saved sessions share the 1,000-session host limit.
 For worktree creation, the browser never supplies paths, branch names, or Git flags.
 
-Managed repository bindings are fixed. **New chat** shares the exact existing worktree and starts
-fresh provider history; use **New session → Create a worktree** for an independent task. Closing,
-archiving, Restore, cancellation, and restart retain its worktree and branch. Missing or moved
-checkouts keep their conversation and canvas readable. Build & restart still builds the installation.
-The existing status/file-diff surfaces describe current uncommitted work; full committed branch-to-base
-review, explicit integration, cleanup, and moving an existing conversation to a worktree are follow-ups.
-There is no automatic merge, commit, push, discard, or worktree deletion.
+In an open conversation, choose **Session actions → Use worktree…** to select a registered
+worktree, adopt a linked worktree directory, or create a named one. A directory can be inside
+either the executing machine’s repositories root or its worktrees root. CodeAI verifies the Git
+link to the bound repository. An existing worktree keeps its branch or detached HEAD and its
+files and index. You and the agent decide whether to transfer any edits.
+
+Local Claude and Codex writing turns can request the same operation with `use_worktree`.
+The source turn finishes and saves its checkpoint before the session switches. The agent then
+continues in the destination with the original user request and conversation history. The
+session URL and draft stay with the conversation. Files, Changes, Git actions and subsequent
+Undo checkpoints follow its selected checkout. A temporary shell directory change is local to
+that command.
+
+In **Arena → Active**, enable **Show worktrees separately** to give registered project
+worktrees their own tiles, including empty worktrees. Each tile uses the project's name and
+logo alongside the worktree name. Open its title to browse the checkout or start a session
+there with **New session**. The setting is saved on this device.
 
 ## Canvas workflow
 

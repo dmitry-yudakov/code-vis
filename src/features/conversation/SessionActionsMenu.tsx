@@ -6,16 +6,19 @@ import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import { useId, useState } from 'react';
 import { ShellIcon } from '@/features/shell/ShellIcon';
+import { SessionWorktreeDialog, type SessionWorktreeControls } from './SessionWorktreeDialog';
 
-export function SessionActionsMenu({ onBench, onArchive, onExport, benchDisabledReason, archiveDisabledReason }: {
+export function SessionActionsMenu({ onBench, onArchive, onExport, benchDisabledReason, archiveDisabledReason, worktree }: {
   onBench(): void;
   onArchive(): void;
   onExport(): void;
   benchDisabledReason?: string;
   archiveDisabledReason?: string;
+  worktree?: SessionWorktreeControls;
 }) {
   const id = useId();
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [showWorktree, setShowWorktree] = useState(false);
   const choose = (action: () => void) => {
     setAnchor(null);
     action();
@@ -35,6 +38,10 @@ export function SessionActionsMenu({ onBench, onArchive, onExport, benchDisabled
       <MenuItem disabled={Boolean(archiveDisabledReason)} aria-description={archiveDisabledReason}
         onClick={() => choose(onArchive)}>Archive session</MenuItem>
       <MenuItem onClick={() => choose(onExport)}>Export session</MenuItem>
+      {worktree && <MenuItem onClick={() => choose(() => setShowWorktree(true))}>
+        <ListItemText primary="Use worktree…" secondary={worktree.session.worktreeSwitch?.state === 'failed' ? 'Switch failed' : undefined} />
+      </MenuItem>}
     </Menu>
+    {worktree && showWorktree && <SessionWorktreeDialog controls={worktree} onClose={() => setShowWorktree(false)} />}
   </>;
 }

@@ -261,3 +261,68 @@ test('project panels contain long names and keep machine boundaries and offline 
   await expect(remotePanel.getByRole('link', { name: /^Open Session/ })).toHaveCount(0);
   await localRegion.locator('.arena-group').first().screenshot({ path: testInfo.outputPath('long-project-names.png') });
 });
+
+test('worktree tiles follow project renames, keep shared sessions together and distinguish an offline machine', async ({ page, request }) => {
+  const { snapshot, owner, projects } = await projectFixture(request, [3, 0]);
+  const project = projects[0];
+  const tree = { id: crypto.randomUUID(), name: 'calendar-sync', branch: 'calendar-branch',
+    originCheckoutId: project.repositories[0].checkoutId, baseCommit: 'a'.repeat(40) };
+  const checkout = { id: 'worktree-checkout', name: 'Worktree', relativePath: 'worktrees/calendar', worktreeProjectId: project.id, worktree: tree, branch: tree.branch };
+  owner.checkouts.push(checkout);
+  for (const session of owner.sessions) { session.worktree = tree; session.repositoryCheckoutIds = [checkout.id]; }
+  owner.benchedSessions = [{ ...owner.sessions.pop()!, benchedAt: new Date().toISOString() }];
+  const remote = structuredClone(owner);
+  remote.machine = { ...remote.machine, id: crypto.randomUUID(), label: 'Offline checkout machine', kind: 'remote', state: 'offline' };
+  snapshot.machines.push(remote);
+  await page.route('**/api/arena', route => fulfillArenaSnapshot(route, { json: snapshot }));
+  await page.goto('/arena');
+  await page.getByRole('button', { name: 'Tiles', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Show worktrees separately' }).check();
+  const local = page.getByRole('region', { name: owner.machine.label, exact: true });
+  const offline = page.getByRole('region', { name: remote.machine.label, exact: true });
+  const name = `${project.name} · ${tree.name}`;
+  const localTile = local.getByRole('region', { name, exact: true });
+  const remoteTile = offline.getByRole('region', { name, exact: true });
+  await expect(localTile.locator('article')).toHaveCount(2);
+  await expect(localTile).toContainText('calendar-branch');
+  await localTile.getByText('Benched (1)', { exact: true }).click();
+  await expect(localTile.getByRole('button', { name: /Resume Session/ })).toBeEnabled();
+  await expect(remoteTile.getByRole('link', { name: `Open project ${name}` })).toHaveAttribute('href', `/?project=${project.id}&worktree=${tree.id}&machine=${remote.machine.id}`);
+  await expect(remoteTile.getByRole('button', { name: /New session/ })).toBeDisabled();
+  project.name = 'Renamed project';
+  await pushArenaSnapshot(page);
+  await expect(local.getByRole('region', { name: 'Renamed project · calendar-sync', exact: true })).toBeVisible();
+  await expect(remoteTile).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Show worktrees separately' }).uncheck();
+  await expect(local.locator('.arena-group')).toHaveCount(2);
+  await expect(local.getByRole('region', { name: project.name, exact: true }).locator('article')).toHaveCount(2);
+});
+
+test('reloading an attached worktree uses the executor’s fresh project and checkout catalogs', async ({ page, request }) => {
+  const { snapshot, owner, projects } = await projectFixture(request, [0]);
+  const remoteId = crypto.randomUUID();
+  const project = { ...projects[0], id: crypto.randomUUID(), name: 'Attached project',
+    repositories: projects[0].repositories.map(binding => ({ ...binding, hostId: remoteId })) };
+  const tree = { id: crypto.randomUUID(), name: 'feature', branch: 'topic', originCheckoutId: project.repositories[0].checkoutId, baseCommit: 'a'.repeat(40) };
+  const checkout = { id: 'remote-worktree', name: 'Feature', relativePath: 'worktrees/feature', worktreeProjectId: project.id, worktree: tree };
+  const remote = { ...structuredClone(owner), machine: { ...owner.machine, kind: 'remote' as const, id: remoteId, label: 'Attached executor' },
+    projects: [], sessions: [], checkouts: [] };
+  snapshot.machines.push(remote);
+  await page.route('**/api/arena', route => fulfillArenaSnapshot(route, { json: snapshot }));
+  await page.route(`**/api/machines/${remoteId}/projects`, route => route.fulfill({ json: { projects: [project] } }));
+  await page.route(`**/api/machines/${remoteId}/checkouts`, route => route.fulfill({ json: { hostId: remoteId, checkouts: [checkout] } }));
+  await page.route(`**/api/machines/${remoteId}/sessions?*`, route => route.fulfill({ json: { sessions: [] } }));
+  const checkoutReads: string[] = [];
+  await page.route(`**/api/machines/${remoteId}/repository/**`, route => {
+    const url = new URL(route.request().url());
+    checkoutReads.push(url.searchParams.get('checkoutId') ?? '');
+    if (url.pathname.endsWith('/files')) return route.fulfill({ json: { directory: { path: '', entries: [{ name: 'remote-tree.txt', kind: 'file' }] } } });
+    return route.fulfill({ json: { tree: { isRepository: true, branch: 'topic', files: [] } } });
+  });
+  await page.goto(`/?project=${project.id}&worktree=${tree.id}&machine=${remoteId}`);
+  const files = page.getByRole('complementary', { name: 'Files', exact: true });
+  await expect(files.getByRole('button', { name: 'remote-tree.txt', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(files.getByRole('button', { name: 'remote-tree.txt', exact: true })).toBeVisible();
+  expect(new Set(checkoutReads)).toEqual(new Set([checkout.id]));
+});

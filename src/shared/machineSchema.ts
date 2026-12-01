@@ -1,3 +1,4 @@
+import { worktreeSwitchSchema } from './worktreeHandoff';
 import { z } from 'zod';
 import { MAX_ARENA_PREVIEW_CHARS, MAX_MODEL_EFFORTS, MAX_MODEL_LABEL_CHARS, MAX_PROVIDER_MODELS } from './limits';
 import { AGENT_MODES } from './agentModes';
@@ -32,6 +33,7 @@ const providerHealthSchema = z.object({
 }).strict();
 
 const checkoutSummarySchema = z.object({
+  worktreeProjectId: z.string().uuid().optional(),
   worktreeCreation: worktreeCapabilitySchema.optional(),
   worktree: sessionWorktreeSchema.optional(),
   branch: z.string().max(500).optional(),
@@ -42,6 +44,7 @@ const checkoutSummarySchema = z.object({
 }).strict();
 
 const arenaSessionSummarySchema = z.object({
+  worktreeSwitch: worktreeSwitchSchema.optional(),
   allowAgentArchive: z.boolean().optional(),
   agentArchiveCheck: agentArchiveCheckSchema.optional(),
   worktree: sessionWorktreeSchema.optional(),

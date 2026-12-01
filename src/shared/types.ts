@@ -1,3 +1,4 @@
+import type { CheckoutHandoff, WorktreeSwitch } from './worktreeHandoff';
 import type { LaunchMode } from './agentModes';
 
 export interface CheckoutSummary {
@@ -6,6 +7,7 @@ export interface CheckoutSummary {
   relativePath: string;
   /** Advisory source eligibility; creation independently repeats full validation. */
   worktreeCreation?: WorktreeCapability;
+  worktreeProjectId?: string;
   worktree?: SessionWorktree;
   branch?: string;
   unavailableReason?: string;
@@ -20,10 +22,11 @@ export interface WorktreeCapability {
 }
 
 export interface SessionWorktree {
+  name?: string;
   id: string;
   originCheckoutId: string;
   baseCommit: string;
-  /** Initial generated name; operations resolve the live branch themselves. */
+  /** Branch at registration. Git operations resolve the live branch independently. */
   branch: string;
 }
 
@@ -114,7 +117,7 @@ export type GlobalInstructionsChoice = 'global' | 'isolated';
 
 export type ProviderSessionRef =
   | { provider: AgentProvider; started: false; sessionId?: never; hostId?: never }
-  | { provider: AgentProvider; started: true; sessionId: string; hostId: string };
+  | { provider: AgentProvider; started: true; sessionId: string; hostId: string; worktreeTool?: boolean };
 
 export interface RepositoryBinding {
   id: string;
@@ -192,7 +195,8 @@ export interface DurableSession {
    * version 7 plus images on user messages, written by the first message that carries one.
    * Version 9 adds Native writing modes and levels, only when a message needs them.
    */
-  version: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21;
+  version: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22;
+  checkoutHandoff?: CheckoutHandoff;
   allowAgentArchive?: boolean;
   agentArchiveCheck?: AgentArchiveCheck;
   /** Server-only receipt; never included in public sessions. */
@@ -511,6 +515,8 @@ export type SecurityLevel = 'guarded' | 'native';
 export type AgentMode = 'ask' | 'plan' | 'agent' | 'edits' | 'auto' | 'full';
 
 export interface UserMessage {
+  /** Original human request for a continuation scheduled after a worktree switch. */
+  worktreeContinuationOf?: string;
   /** Private integration acceptance identity, removed from public snapshots. */
   mcpFingerprint?: string;
   steeredRunId?: string;
@@ -560,6 +566,7 @@ export interface DiagramAnnotation {
 
 /** Public server snapshot. Private provider sessions and cursors are removed. */
 export interface PublicSession {
+  worktreeSwitch?: WorktreeSwitch;
   version: DurableSession['version'];
   allowAgentArchive?: boolean;
   agentArchiveCheck?: AgentArchiveCheck;
@@ -586,6 +593,7 @@ export interface PublicSession {
 
 /** Bounded host snapshot for Arena, including one short excerpt; never full transcripts or private handles. */
 export interface ArenaSessionSummary {
+  worktreeSwitch?: WorktreeSwitch;
   allowAgentArchive?: boolean;
   agentArchiveCheck?: AgentArchiveCheck;
   worktree?: SessionWorktree;
@@ -885,6 +893,8 @@ export interface AgentProcessRun {
   attachmentDirectory: string;
   policy: ResolvedAgentPolicy;
   permissions?: PermissionGate;
+  /** Host-scoped to this foreground attempt and its source checkout. */
+  useWorktree?(args: unknown): Promise<string>;
   signal: AbortSignal;
   emit(event: AgentProcessEvent): void;
   onSteer?(steer?: SteerTurn): void;

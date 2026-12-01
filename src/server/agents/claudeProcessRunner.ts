@@ -10,6 +10,7 @@ import type {
 } from '@/shared/types';
 import { changesCheckout } from '@/shared/agentModes';
 import { buildClaudeArgs } from './claudeInvocation';
+import { CLAUDE_WORKTREE_SERVER, CLAUDE_WORKTREE_TOOL, claudeWorktreeResponse, worktreeHandler } from './worktreeTool';
 import { frameGlobalInstructions } from './globalInstructions';
 import { AgentRunError } from './agentRunError';
 import type { ProcessTransport } from '@/server/execution/processTransport';
@@ -143,6 +144,7 @@ export class ClaudeProcessRunner implements AgentProcessRunner {
     if (!providerSessionId) {
       throw new AgentRunError('missing-session', 'The native Claude session id is missing. Continue in a new provider session.', 'not-sent');
     }
+    const useWorktree = worktreeHandler(input);
     const args = buildClaudeArgs({
       backgroundTask: input.backgroundTask,
       session: { ...input.session, id: providerSessionId },
@@ -191,6 +193,7 @@ export class ClaudeProcessRunner implements AgentProcessRunner {
         if (!rootTextCandidates.includes(key)) rootTextCandidates = [...rootTextCandidates.slice(-999), key];
       };
       const toolNames = new Map<string, string>();
+      const worktreeCalls = new Set<string>();
       const rememberTool = (key: string, name: string) => {
         if (toolNames.size >= 1000 && !toolNames.has(key)) toolNames.delete(toolNames.keys().next().value!);
         toolNames.set(key, name);
@@ -243,6 +246,10 @@ export class ClaudeProcessRunner implements AgentProcessRunner {
       let textDeltaBytes = 0;
       let pendingPermissions = 0;
       let stdinOpen = input.policy.interactivePermissions;
+      let initializationId = useWorktree ? randomUUID() : undefined;
+      const sendUserMessage = () => writeToChild({ type: 'user',
+        message: { role: 'user', content: [{ type: 'text', text: input.prompt }] },
+        parent_tool_use_id: null, session_id: providerSessionId });
 
       let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
       let clockStartedAt = Date.now();
@@ -305,6 +312,19 @@ export class ClaudeProcessRunner implements AgentProcessRunner {
         const request = event.request as Record<string, unknown> | undefined;
         const cliRequestId = typeof event.request_id === 'string' ? event.request_id : undefined;
         if (!cliRequestId) return;
+        if (useWorktree && request?.subtype === 'mcp_message' && request.server_name === CLAUDE_WORKTREE_SERVER && request.message && typeof request.message === 'object') {
+          void claudeWorktreeResponse(request.message, async (id, args) => {
+            if (typeof id !== 'string' || toolNames.get(toolKey(id)) !== CLAUDE_WORKTREE_TOOL || worktreeCalls.has(id) || worktreeCalls.size >= 1024
+              || !stdinOpen || settled || termination || input.signal.aborted) {
+              throw new Error('Only the active session agent can request a worktree.');
+            }
+            worktreeCalls.add(id);
+            return useWorktree(args);
+          }).then(response => writeToChild({ type: 'control_response', response: {
+            subtype: 'success', request_id: cliRequestId, response,
+          } }));
+          return;
+        }
         if (request?.subtype !== 'can_use_tool') {
           if (input.policy.level !== 'native') return;
           const subtype = typeof request?.subtype === 'string' ? sanitizeDetail(request.subtype) : 'unknown control request';
@@ -367,6 +387,11 @@ export class ClaudeProcessRunner implements AgentProcessRunner {
 
         if (event.type !== 'stream_event' && event.type !== 'assistant') {
           log?.(`recv ${String(event.type)}${typeof event.subtype === 'string' ? `/${event.subtype}` : ''}`);
+        }
+        if (event.type === 'control_response' && initializationId && (event.response as { request_id?: unknown } | undefined)?.request_id === initializationId) {
+          initializationId = undefined;
+          sendUserMessage();
+          return;
         }
         if (event.type === 'control_request') {
           handlePermissionRequest(event);
@@ -613,13 +638,9 @@ export class ClaudeProcessRunner implements AgentProcessRunner {
       void processReady.then(() => {
         if (settled || termination) return;
         if (input.policy.interactivePermissions) {
-          // Streaming input: one user message now, stdin held open for permission responses.
-          child.stdin.write(`${JSON.stringify({
-            type: 'user',
-            message: { role: 'user', content: [{ type: 'text', text: input.prompt }] },
-            parent_tool_use_id: null,
-            session_id: providerSessionId,
-          })}\n`);
+          if (initializationId) writeToChild({ type: 'control_request', request_id: initializationId,
+            request: { subtype: 'initialize', sdkMcpServers: [CLAUDE_WORKTREE_SERVER] } });
+          else sendUserMessage();
         } else {
           child.stdin.end(input.prompt, 'utf8');
         }

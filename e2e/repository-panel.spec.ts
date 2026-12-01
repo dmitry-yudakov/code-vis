@@ -73,8 +73,11 @@ test('manages repositories on demand and persists primary, order and removal', a
   await form.getByRole('combobox', { name: 'Repository to add' }).selectOption(ids[1]);
   await form.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(form.locator('.repository-binding')).toHaveCount(2);
+  await form.locator('.repository-binding-select').filter({ hasText: 'alpha' }).click();
+  await expect(form.locator('.repository-binding.selected')).toContainText('alpha');
   await form.getByRole('button', { name: 'Make beta primary', exact: true }).click();
   await expect(form.locator('.repository-binding').filter({ hasText: 'beta' })).toContainText('primary');
+  await expect(form.locator('.repository-binding.selected')).toContainText('beta');
   await form.getByRole('button', { name: 'Move beta up', exact: true }).click();
   await expect(form.locator('.repository-binding strong')).toHaveText(['beta', 'alpha']);
   await page.keyboard.press('Escape');

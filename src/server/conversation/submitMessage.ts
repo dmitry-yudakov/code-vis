@@ -1,3 +1,5 @@
+import { agentWorktreeRequest, finishAgentWorktreeSwitch } from './worktreeHandoff';
+import { pendingWorktreeSwitch } from '@/shared/worktreeHandoff';
 import { createTurn } from '@/shared/turnActivity';
 import { randomUUID } from 'node:crypto';
 import { boundedRequestBody } from '@/server/machines/boundedBody';
@@ -12,7 +14,7 @@ import { recordActivity } from '@/server/storage/activityLog';
 import type { ActivityActor } from '@/shared/activityLog';
 import { getCheckoutRegistry } from '@/server/repository/checkoutRegistry';
 import {
-  sessionStoreStatus, getSessionStore, primaryRepository, serverAgent,
+  SessionStoreError, sessionStoreStatus, getSessionStore, primaryRepository, serverAgent,
 } from '@/server/storage/sessionStore';
 import { runRegistry, type RunModeOutcome } from '@/server/runs/runRegistry';
 import { sessionQueueBlockers } from '@/server/runs/sessionQueue';
@@ -38,6 +40,7 @@ import {
   promoteReportEvidence, promotedReportBytes, reportCopyBytes, resolveReportEvidence, type ResolvedReportEvidence,
 } from '@/server/storage/reportEvidence';
 import { decodeImageAttachments } from '@/server/storage/tempAttachments';
+import { sameWorktree } from '@/shared/worktreeDisplay';
 import { validateManagedPath } from '@/server/repository/managedWorktrees';
 import type {
   AgentMode, CanvasKind, DiagramArtifact, DurableSession, ImageAttachmentRecord, SketchCanvas, UserMessage, ServerCheckout, SteerTurn,
@@ -46,6 +49,7 @@ import type {
 export async function submitMessage(
   request: Request, recovery?: SuspendedTurn, laterQueuedSessions: ReadonlySet<string> = new Set(),
   integration?: { fingerprint: string; authorize(): Promise<void>; actor: ActivityActor; validateSession?(session: Readonly<DurableSession>): void },
+  handoffId?: string,
 ): Promise<Response> {
   const contentLength = Number(request.headers.get('content-length') || 0);
   if (contentLength > 6_000_000) return safeJsonResponse({ error: 'Request body is too large.' }, { status: 413 });
@@ -87,6 +91,16 @@ export async function submitMessage(
   } catch (error) {
     return safeJsonResponse({ error: publicError(error) }, { status: sessionStoreStatus(error) });
   }
+  const verifyHandoff = (current: Readonly<DurableSession>) => {
+    if (recovery) return;
+    if (handoffId && (current.checkoutHandoff?.state !== 'bound' || current.checkoutHandoff.requestId !== handoffId
+      || current.checkoutHandoff.destinationCheckoutId !== primaryRepository(current)?.checkoutId)) {
+      throw new SessionStoreError('conflict', 'This continuation no longer owns the session checkout.');
+    }
+    if (!handoffId && pendingWorktreeSwitch(current)) throw new SessionStoreError('conflict', 'A worktree switch is pending. Finish or cancel it before sending.');
+  };
+  try { verifyHandoff(session); }
+  catch (error) { return safeJsonResponse({ error: publicError(error) }, { status: 409 }); }
   const mode = data.mode || 'ask';
   const participant = serverAgent(session, data.participantId);
   if (!participant) {
@@ -121,6 +135,9 @@ export async function submitMessage(
   try {
     checkout = await getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth)
       .resolve(repository.checkoutId);
+    if (session.worktree && !sameWorktree(session.worktree, checkout.worktree)) {
+      throw new SessionStoreError('conflict', 'The saved worktree registration is missing or changed.');
+    }
   } catch (error) {
     return safeJsonResponse({
       error: `This session's primary repository no longer resolves on this host. Choose another checkout or reattach it. ${publicError(error)}`,
@@ -295,6 +312,13 @@ export async function submitMessage(
       if (!turnMode.change(next)) {
         return { ok: false, status: 409, error: 'That turn can no longer change mode.' };
       }
+      if (executing) await store.updateWorktreeHandoff(session.id, current => {
+        const handoff = current.checkoutHandoff;
+        if (handoff?.requestId !== runId || handoff.state !== 'requested' || !handoff.continuation) return false;
+        if (changesCheckout(next)) handoff.continuation.mode = next;
+        else delete current.checkoutHandoff;
+        return true;
+      });
       return { ok: true };
     },
     cancel: () => abortController.abort(),
@@ -333,7 +357,9 @@ export async function submitMessage(
       activeRun: reservation.activeRun,
     }, { status: 409 });
   }
+  const sourceTurn = handoffId ? session.messages.find(item => item.id === session.checkoutHandoff?.continuation?.sourceMessageId) : undefined;
   const userMessage: UserMessage = {
+    ...(sourceTurn?.role === 'user' ? { worktreeContinuationOf: sourceTurn.worktreeContinuationOf ?? sourceTurn.id } : {}),
     ...(integration ? { mcpFingerprint: integration.fingerprint } : {}),
     turn: createTurn(runId, data.messageId, participant.id, new Date().toISOString()),
     id: data.messageId,
@@ -364,13 +390,15 @@ export async function submitMessage(
       session = await store.resumeSuspendedMessage(session.id, data.messageId, runId);
     } else {
       const accepted = await store.appendUserMessage(session.id, userMessage, async current => {
+        verifyHandoff(current);
+        if (primaryRepository(current)?.checkoutId !== checkout.id) throw new SessionStoreError('conflict', 'The session checkout changed. Review the destination and resend.');
         integration?.validateSession?.(current);
         await integration?.authorize();
         try { await promoteReportEvidence(config.dataDir, session.id, reportEvidence); }
         catch (error) { promotionFailed = true; throw error; }
         try { await journal.save(pendingRequest); }
         catch (error) { requestSaveFailed = true; throw error; }
-      });
+      }, handoffId);
       session = accepted.session;
       if (!accepted.appended) {
         runRegistry.release(runId);
@@ -443,6 +471,7 @@ export async function submitMessage(
     executing = true;
     let currentParticipant = serverAgent(session, participant.id)!;
     let providerInvoked = false;
+    let switchRequested = session.checkoutHandoff?.state === 'requested' && session.checkoutHandoff.requestId === runId;
     const beforeAttempt = async (next: AgentMode) => {
       if (!changesCheckout(next)) return;
       try {
@@ -461,6 +490,16 @@ export async function submitMessage(
           runId, sessionId: session.id, messageId: data.messageId,
           checkoutId: checkout.id, checkoutPath: checkout.realPath,
         });
+        if (switchRequested) {
+          // A maintained turn gets a fresh Undo segment before its resumed provider can edit.
+          const resumedCheckpointId = checkpointId;
+          await store.updateWorktreeHandoff(session.id, current => {
+            const handoff = current.checkoutHandoff;
+            if (handoff?.requestId !== runId || handoff.state !== 'requested' || !handoff.continuation) return false;
+            handoff.continuation.sourceCheckpointId = resumedCheckpointId;
+            return true;
+          });
+        }
       } catch (error) {
         throw new AgentRunError('internal', error instanceof Error && error.name === 'CheckpointError'
           ? error.message : 'The turn checkpoint could not be saved. The agent did not start. Check recovery storage and try again.',
@@ -473,11 +512,12 @@ export async function submitMessage(
       session = await store.getSession(session.id);
       const canonicalMessage = session.messages.find(message => message.id === data.messageId);
       if (!canonicalMessage || canonicalMessage.role !== 'user') throw new AgentRunError('internal', 'The queued message is unavailable.', 'not-sent');
+      if (primaryRepository(session)?.checkoutId !== checkout.id) throw new AgentRunError('internal', 'The queued checkout changed.', 'not-sent');
       data.text = canonicalMessage.text;
       // Claim before any execution side effects. Waiting restored turns remain ready so another
       // process restart can restore them again; a started/uncertain attempt must never be replayed.
       await journal.save({ ...pendingRequest, state: 'resuming', request: { ...data, mode: turnMode.mode } });
-      await validateManagedPath(checkout.realPath, config);
+      await validateManagedPath(checkout.realPath, config, session.worktree);
       currentParticipant = serverAgent(session, participant.id) || currentParticipant;
       await beforeAttempt(turnMode.mode);
       if (abortController.signal.aborted) throw new AgentRunError('cancelled', 'The request was cancelled before the provider started.', 'not-sent');
@@ -493,6 +533,13 @@ export async function submitMessage(
         session,
         config,
         runner: adapter.createRunner(),
+        useWorktree: !integration && !canonicalMessage.mcpFingerprint && execution === 'local' && session.repositories.length === 1
+          ? async (args, attemptMode, signal) => {
+            const receipt = await agentWorktreeRequest(session, runId, { sourceMessageId: data.messageId, sourceCheckpointId: checkpointId, participantId: participant.id,
+              mode: attemptMode, model: data.model, effort: data.effort }, args, config, signal);
+            if (receipt.requested) switchRequested = true;
+            return receipt.text;
+          } : undefined,
         sessionStore: store,
         transcriptDelta,
         signal: abortController.signal,
@@ -506,7 +553,7 @@ export async function submitMessage(
       });
       void generateConversationTitle({ session, participantId: participant.id, messageId: data.messageId,
         sessionStore: store, config, choices: providerHealth, model: data.model });
-      if (reply) void checkSessionCompletion({ sessionId: session.id, messageId: reply.id,
+      if (reply && !switchRequested) void checkSessionCompletion({ sessionId: session.id, messageId: reply.id,
         sessionStore: store, config, afterRunId: runId, model: data.model, effort: data.effort });
     } catch (error: unknown) {
       if (!abortController.signal.aborted && error instanceof TurnSuspended) {
@@ -547,6 +594,7 @@ export async function submitMessage(
         if (message?.role === 'user' && message.turn) runRegistry.record(runId, { type: 'turn-activity', runId, turn: message.turn });
         runRegistry.record(runId, { type: 'done', runId, durationMs: 0, cancelled: false, suspended: true });
       } else {
+        if (switchRequested) finishAgentWorktreeSwitch(session.id, runId, config);
         if (!preparationError) await journal.remove(runId);
         if (doneEvent) runRegistry.record(runId, doneEvent);
       }

@@ -44,12 +44,13 @@ function switchOnHost(cwd: string, branch: string): Promise<void> {
   });
 }
 
-export async function switchGitBranch(cwd: string, branch: string, expectedHead: string): Promise<string> {
+export async function switchGitBranch(cwd: string, branch: string, expectedHead: string, checkSession?: () => Promise<void>): Promise<string> {
   // No revision expressions, previous-branch shorthand or command-line options.
   if (!branch || branch.length > 512 || branch.startsWith('-') || /[\s\x00-\x1f\x7f~^:?*\[\\]|@\{|\.\./.test(branch)) {
     throw new Error('Choose an existing local branch.');
   }
   return withGitMutation(cwd, 'switch', async lease => {
+    await checkSession?.();
     const snapshot = await listGitBranches(cwd, lease);
     const target = snapshot.branches.find(item => item.name === branch);
     if (!target) throw new Error('This local branch is no longer available. Refresh the branch list.');

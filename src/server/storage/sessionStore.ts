@@ -1,3 +1,4 @@
+import { pendingWorktreeSwitch } from '@/shared/worktreeHandoff';
 import { randomUUID } from 'node:crypto';
 import { hostname as systemHostname } from 'node:os';
 import {
@@ -17,7 +18,7 @@ import {
   NATIVE_MODE_SESSION_VERSION, REPORT_EVIDENCE_SESSION_VERSION, SESSION_SETUP_VERSION, durableProjectSchema, durableSessionSchema,
   legacyDurableSessionSchema, previousDurableSessionSchema, publicSessionSchema, agentContextUsageSchema, CONTEXT_USAGE_SESSION_VERSION,
   projectLogoSchema, repositoryBindingSchema, AGENT_ARCHIVE_SESSION_VERSION, ACTIVE_FILE_SESSION_VERSION, SUSPENDED_TURN_SESSION_VERSION, MCP_SESSION_VERSION, STEERED_MESSAGE_SESSION_VERSION,
-  hasSizedText, RESIZED_TEXT_SESSION_VERSION, BENCHED_SESSION_VERSION,
+  hasSizedText, RESIZED_TEXT_SESSION_VERSION, BENCHED_SESSION_VERSION, HANDOFF_SESSION_VERSION,
 } from '@/shared/sessionSchema';
 import { LOCAL_CODEX_ISOLATION_MESSAGE, isolatesLocalCodex } from '@/shared/globalInstructions';
 import { isNativeMessage } from '@/shared/agentModes';
@@ -223,11 +224,19 @@ export function publicParticipants(session: DurableSession): Participant[] {
   });
 }
 
+function publicWorktreeSwitch(session: DurableSession) {
+  if (!session.checkoutHandoff) return {};
+  const { requestId, state, error } = session.checkoutHandoff;
+  return { worktreeSwitch: { requestId, state, ...(error ? { error } : {}) } };
+}
+
 export function publicSession(session: DurableSession): PublicSession {
   const snapshot = {
     ...structuredClone(session),
+    ...publicWorktreeSwitch(session),
     participants: publicParticipants(session),
   };
+  delete snapshot.checkoutHandoff;
   delete snapshot.creationReceipt;
   delete snapshot.lastResumedAt;
   for (const message of snapshot.messages) {
@@ -244,6 +253,7 @@ export function arenaSessionSummary(session: DurableSession): ArenaSessionSummar
   const runId = user?.role === 'user' ? user.steeredRunId ?? user.turn?.runId : undefined;
   const preview = latest?.role === 'user' ? latest.text : latest?.blocks.flatMap(block => block.kind === 'markdown' ? [block.markdown] : []).join('\n\n');
   return {
+    ...publicWorktreeSwitch(session),
     ...(session.allowAgentArchive !== undefined ? { allowAgentArchive: session.allowAgentArchive } : {}),
     ...(session.agentArchiveCheck ? { agentArchiveCheck: { ...session.agentArchiveCheck } } : {}),
     ...(session.worktree ? { worktree: session.worktree } : {}),
@@ -264,7 +274,7 @@ export function arenaSessionSummary(session: DurableSession): ArenaSessionSummar
     }] : []),
     primaryAgentId: session.primaryAgentId,
     ...(latest ? { lastMessage: {
-      author: latest.role === 'user' ? 'You' : session.participants.find(participant => participant.id === latest.authorId)?.displayName || 'Agent',
+      author: latest.role === 'user' ? latest.worktreeContinuationOf ? 'Worktree continuation' : 'You' : session.participants.find(participant => participant.id === latest.authorId)?.displayName || 'Agent',
       role: latest.role,
       text: (preview || '').slice(0, MAX_ARENA_PREVIEW_CHARS),
       truncated: (preview?.length || 0) > MAX_ARENA_PREVIEW_CHARS
@@ -623,6 +633,7 @@ export class SessionStore {
     return this.enqueue(async () => {
       const session = await this.getSession(id);
       this.expectRevision(session, expectedRevision);
+      if (pendingWorktreeSwitch(session)) throw new SessionStoreError('conflict', 'Finish or cancel the worktree switch before archiving.');
       if (agentCheckId && (!session.allowAgentArchive || session.agentArchiveCheck?.id !== agentCheckId
         || session.agentArchiveCheck.status !== 'checking' || !completedArchiveReply(session, session.agentArchiveCheck.messageId))) {
         throw new SessionStoreError('conflict', 'This completion check is no longer current.');
@@ -665,6 +676,7 @@ export class SessionStore {
       this.expectRevision(session, expectedRevision);
       if (Boolean(session.benchedAt) === benched) return { result: session, changed: false };
       if (benched) {
+        if (pendingWorktreeSwitch(session)) throw new SessionStoreError('conflict', 'Finish or cancel the worktree switch before benching.');
         if (session.messages.some(message => message.role === 'user' && message.turn?.lifecycle === 'suspended')) {
           throw new SessionStoreError('conflict', 'Wait for the suspended turn to finish before benching this session.');
         }
@@ -769,7 +781,7 @@ export class SessionStore {
         this.sessionFileNames(this.sessionsDirectory),
         this.sessionFileNames(this.archivedSessionsDirectory),
       ])).flat();
-      const { readWorktreeRecords, worktreeSessionReservations } = await import('@/server/repository/managedWorktrees');
+      const { readWorktreeRecords, worktreeSessionReservations, worktreeSummary } = await import('@/server/repository/managedWorktrees');
       const records = await readWorktreeRecords(this.dataDirectory);
       const currentCount = names.length + await worktreeSessionReservations(this.dataDirectory, names);
       if (currentCount >= MAX_SESSIONS) throw new Error(`A host can contain at most ${MAX_SESSIONS} sessions.`);
@@ -800,7 +812,7 @@ export class SessionStore {
         id: randomUUID(), hostId: this.manifest!.host.id, checkoutId: input.checkoutId, role: 'primary' as const,
       }] : []));
       const managed = repositories.length === 1 ? records.find((record) => record.checkoutId === repositories[0].checkoutId) : undefined;
-      const worktree = input.worktree || source?.worktree || managed?.session.worktree;
+      const worktree = input.worktree || source?.worktree || (managed && worktreeSummary(managed).worktree);
       if (managed && !source && !input.persistWorktreeIntent) {
         const { resolveManagedWorktree } = await import('@/server/repository/managedWorktrees');
         await resolveManagedWorktree(managed, (await import('@/server/config')).getConfig());
@@ -815,7 +827,7 @@ export class SessionStore {
         throw new SessionStoreError('conflict', LOCAL_CODEX_ISOLATION_MESSAGE);
       }
       const session: DurableSession = {
-        version: input.creationReceipt?.mcpLaunchFingerprint ? MCP_SESSION_VERSION : input.allowAgentArchive ? AGENT_ARCHIVE_SESSION_VERSION : input.creationReceipt ? SESSION_SETUP_VERSION : worktree ? input.execution === 'docker' ? 11 : 10 : instructions ? INSTRUCTIONS_SESSION_VERSION : SESSION_RECORD_VERSION,
+        version: worktree?.name ? HANDOFF_SESSION_VERSION : input.creationReceipt?.mcpLaunchFingerprint ? MCP_SESSION_VERSION : input.allowAgentArchive ? AGENT_ARCHIVE_SESSION_VERSION : input.creationReceipt ? SESSION_SETUP_VERSION : worktree ? input.execution === 'docker' ? 11 : 10 : instructions ? INSTRUCTIONS_SESSION_VERSION : SESSION_RECORD_VERSION,
         ...(input.allowAgentArchive ? { allowAgentArchive: true } : {}),
         ...(input.creationReceipt ? { creationReceipt: input.creationReceipt } : {}),
         ...(worktree ? { worktree } : {}),
@@ -902,7 +914,15 @@ export class SessionStore {
     }
   }
 
-  async appendUserMessage(id: string, message: UserMessage, beforeSave?: (session: Readonly<DurableSession>) => Promise<void>): Promise<AppendUserMessageResult> {
+  async updateWorktreeHandoff(id: string, update: (session: DurableSession) => boolean | Promise<boolean>): Promise<DurableSession> {
+    return this.mutate(id, async session => {
+      const changed = await update(session);
+      if (changed) upgradeSession(session, HANDOFF_SESSION_VERSION);
+      return { result: session, changed };
+    });
+  }
+
+  async appendUserMessage(id: string, message: UserMessage, beforeSave?: (session: Readonly<DurableSession>) => Promise<void>, handoffId?: string): Promise<AppendUserMessageResult> {
     return this.mutate<AppendUserMessageResult>(id, async (session) => {
       const prior = session.messages.find((item) => item.id === message.id);
       if (prior) {
@@ -940,6 +960,9 @@ export class SessionStore {
       if (session.messages.length === 1) session.title = message.text.trim().slice(0, 56) || 'Sketch session';
       durableSessionSchema.parse(session);
       await beforeSave?.(session);
+      if (handoffId && session.checkoutHandoff?.requestId === handoffId && session.checkoutHandoff.state === 'bound') {
+        session.checkoutHandoff.state = 'complete';
+      }
       return { result: { session, appended: true }, changed: true };
     });
   }
@@ -1009,6 +1032,9 @@ export class SessionStore {
       const message = session.messages.find((item) => item.id === messageId);
       if (!message || message.role !== 'user') throw new Error('Unknown user message');
       if (message.status === status && message.delivery === delivery) return { result: session, changed: false };
+      if (session.checkoutHandoff?.state === 'requested' && session.checkoutHandoff.continuation?.sourceMessageId === messageId) {
+        delete session.checkoutHandoff;
+      }
       message.status = status;
       message.delivery = delivery;
       if (message.turn) message.turn = { ...finishTurn(message.turn, status), history: 'saved' };
@@ -1103,7 +1129,7 @@ export class SessionStore {
 
   async beginAgentArchiveCheck(id: string, check: AgentArchiveCheck): Promise<DurableSession> {
     return this.mutate(id, session => {
-      if (!session.allowAgentArchive || !completedArchiveReply(session, check.messageId)) {
+      if (pendingWorktreeSwitch(session) || !session.allowAgentArchive || !completedArchiveReply(session, check.messageId)) {
         throw new SessionStoreError('conflict', 'Only the latest completed reply can be checked with archive permission.');
       }
       session.agentArchiveCheck = { ...check, status: 'checking' };
@@ -1226,8 +1252,9 @@ export class SessionStore {
       const session = await this.getSession(id);
       this.expectRevision(session, expectedRevision);
       const repositoriesChanged = !same(session.repositories, repositories);
+      if (repositoriesChanged && pendingWorktreeSwitch(session)) throw new SessionStoreError('conflict', 'Finish or cancel the worktree switch before changing repositories.');
       if (session.worktree) {
-        if (repositoriesChanged) throw new SessionStoreError('conflict', 'A managed worktree session’s repository binding is fixed. Start a new session to choose another checkout.');
+        if (repositoriesChanged) throw new SessionStoreError('conflict', 'Use the worktree action in Session actions to change this checkout.');
         return structuredClone(session);
       }
       await this.refuseManagedProjectBindings(repositories.map((binding) => binding.checkoutId));
@@ -1289,16 +1316,19 @@ export class SessionStore {
     participantId: string,
     provider: AgentProvider,
     sessionId: string,
+    worktreeTool = false,
   ): Promise<DurableSession> {
     if (!sessionId.trim()) throw new Error('Agent initialized an invalid session');
     return this.mutate(id, (session) => {
       const participant = serverAgent(session, participantId);
       if (!participant) throw new Error('Unknown agent participant');
       if (participant.provider !== provider) throw new Error('Agent initialized the wrong provider session');
-      if (participant.session.started && participant.session.sessionId !== sessionId) {
+      if (participant.session.started && participant.session.sessionId !== sessionId
+        && !(provider === 'codex' && Boolean(participant.session.worktreeTool) !== worktreeTool)) {
         throw new Error('Agent initialized an unexpected session');
       }
-      const next = { provider, started: true as const, sessionId, hostId: this.manifest!.host.id };
+      const next = { provider, started: true as const, sessionId, hostId: this.manifest!.host.id, ...(worktreeTool ? { worktreeTool: true } : {}) };
+      if (worktreeTool) upgradeSession(session, HANDOFF_SESSION_VERSION);
       if (same(participant.session, next)) return { result: session, changed: false };
       participant.session = next;
       return { result: session, changed: true };

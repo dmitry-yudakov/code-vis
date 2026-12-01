@@ -3,11 +3,25 @@ import { localExecutorSnapshot } from '@/server/machines/localExecutorSnapshot';
 import { publicError, safeJsonResponse } from '@/shared/protocol';
 import { workspaceFeeds } from '@/server/workspace/workspaceFeed';
 import { snapshotStream } from '@/server/workspace/snapshotStream';
-import { BENCH_CAPABILITY_HEADER, EXECUTOR_SNAPSHOT_BYTES, RUN_NOW_CAPABILITY_HEADER, WORKSPACE_STREAM_TYPE } from '@/shared/workspaceStream';
-import type { ExecutorSnapshot } from '@/shared/types';
+import { WORKTREE_HANDOFF_HEADER, BENCH_CAPABILITY_HEADER, EXECUTOR_SNAPSHOT_BYTES, RUN_NOW_CAPABILITY_HEADER, WORKSPACE_STREAM_TYPE } from '@/shared/workspaceStream';
+import type { ExecutorSnapshot, SessionWorktree } from '@/shared/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+/** Older homes accept only the original generated branch and validate checkout fields strictly. */
+function legacyWorktrees<T extends { worktree?: SessionWorktree; worktreeProjectId?: string; worktreeSwitch?: unknown }>(items: T[]): T[] {
+  return items.filter(item => !item.worktree || /^codeai\/session-[0-9a-f-]{36}$/.test(item.worktree.branch)).map(item => {
+    const copy = { ...item };
+    delete copy.worktreeProjectId;
+    delete copy.worktreeSwitch;
+    if (item.worktree) {
+      copy.worktree = { ...item.worktree };
+      delete copy.worktree.name;
+    }
+    return copy;
+  });
+}
 
 export async function GET(request: Request): Promise<Response> {
   const denied = await authorizeMachineRequest(request);
@@ -15,10 +29,14 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const runNowSupported = request.headers.get(RUN_NOW_CAPABILITY_HEADER) === 'true';
     // Older homes validate the snapshot strictly. Keep their active runs readable.
+    const worktreesSupported = request.headers.get(WORKTREE_HANDOFF_HEADER) === 'true';
     const benchSupported = request.headers.get(BENCH_CAPABILITY_HEADER) === 'true';
     const forPeer = (snapshot: ExecutorSnapshot): ExecutorSnapshot => {
       const { benchedSessions, ...rest } = snapshot;
-      return { ...rest, ...(benchSupported ? { benchedSessions } : {}),
+      return { ...rest,
+        ...(!worktreesSupported ? { checkouts: legacyWorktrees(rest.checkouts), sessions: legacyWorktrees(rest.sessions),
+          archivedSessions: legacyWorktrees(rest.archivedSessions) } : {}),
+        ...(benchSupported && benchedSessions ? { benchedSessions: worktreesSupported ? benchedSessions : legacyWorktrees(benchedSessions) } : {}),
         runs: runNowSupported ? snapshot.runs : { ...snapshot.runs, active: snapshot.runs.active.map(({ canRunNow: _, ...run }) => run) } };
     };
     if (request.headers.get('accept')?.includes(WORKSPACE_STREAM_TYPE)) {

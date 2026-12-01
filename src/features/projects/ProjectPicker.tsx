@@ -108,11 +108,12 @@ function ProjectSearch({ options, children }: { options: ProjectOption[]; childr
   </>;
 }
 
-export function ProjectPicker({ projects, checkouts, machineId, value, disabled, apiBase, shortcut, onChange, onCreate, onManage, onLogo }: {
+export function ProjectPicker({ projects, checkouts, machineId, value, worktreeName, disabled, apiBase, shortcut, onChange, onCreate, onManage, onLogo }: {
   projects: DurableProject[];
   checkouts: CheckoutSummary[];
   machineId?: string;
   value?: string;
+  worktreeName?: string;
   disabled?: boolean;
   apiBase?: string;
   shortcut?: boolean;
@@ -125,7 +126,7 @@ export function ProjectPicker({ projects, checkouts, machineId, value, disabled,
   const [name, setName] = useState('');
   const activeProjects = projects.filter(project => !project.archivedAt);
   const selected = projects.find(project => project.id === value);
-  const selectedName = selected ? `${selected.name}${selected.archivedAt ? ' (archived)' : ''}` : 'No project';
+  const selectedName = selected ? `${selected.name}${worktreeName ? ` · ${worktreeName}` : ''}${selected.archivedAt ? ' (archived)' : ''}` : 'No project';
   const selectedIndex = activeProjects.findIndex(project => project.id === value);
   const firstWarmupRow = Math.max(0, selectedIndex + 1 - PICKER_LOGO_WARMUP_ROWS);
   const warmupSources = activeProjects.slice(firstWarmupRow, firstWarmupRow + PICKER_LOGO_WARMUP_ROWS)

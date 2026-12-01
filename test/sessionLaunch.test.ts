@@ -12,6 +12,22 @@ const accepted = () => new Response('run data', { headers: { 'X-CodeAI-Run-Id': 
 const snapshot = (messageId?: string) => Response.json({ session: { ...session, messages: messageId ? [{ id: messageId, role: 'user' }] : [] } });
 
 describe('captured background session launch', () => {
+  it('targets an existing project worktree and withholds the first message if the executor returns the source', async () => {
+    const setup = attempt();
+    const projectId = crypto.randomUUID();
+    const worktree = { id: crypto.randomUUID(), originCheckoutId: 'source', baseCommit: 'b'.repeat(40), branch: 'topic' };
+    Object.assign(setup.settings, { projectId, existingWorktreeId: worktree.id });
+    const outdated = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ session: { ...session, projectId } }));
+    await expect(launchSession(setup, 'home', outdated)).rejects.toThrow('different checkout');
+    expect(outdated).toHaveBeenCalledTimes(1);
+    await expect(launchSession(setup, 'home', outdated)).rejects.toThrow('different checkout');
+    expect(outdated).toHaveBeenCalledTimes(1);
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ session: { ...session, projectId, worktree } })).mockResolvedValueOnce(accepted());
+    expect((await launchSession({ ...setup, session: undefined }, 'home', request)).started).toBe(true);
+    const creation = JSON.parse(String(request.mock.calls[0][1]?.body));
+    expect(creation).toMatchObject({ projectId, existingWorktreeId: worktree.id, checkoutMode: 'current' });
+    expect(creation).not.toHaveProperty('checkoutId');
+  });
   it.each([false, true])('sends the chosen role when creating a session (CodeAI: %s)', async codeai => {
     const setup = attempt(); setup.settings.role = 'tester';
     if (codeai) setup.settings.codeai = { projectId: crypto.randomUUID(), checkoutId: 'installation', bindingsFingerprint: 'a'.repeat(64) };

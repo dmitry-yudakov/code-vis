@@ -35,7 +35,7 @@ import { GET as GET_ARENA } from '@/app/api/arena/route';
 import { MachineAuthStore } from '@/server/machines/machineAuthStore';
 import { getSessionStore } from '@/server/storage/sessionStore';
 import { runRegistry } from '@/server/runs/runRegistry';
-import { BENCH_CAPABILITY_HEADER, RUN_NOW_CAPABILITY_HEADER, WORKSPACE_STREAM_TYPE } from '@/shared/workspaceStream';
+import { WORKTREE_HANDOFF_HEADER, BENCH_CAPABILITY_HEADER, RUN_NOW_CAPABILITY_HEADER, WORKSPACE_STREAM_TYPE } from '@/shared/workspaceStream';
 
 const MARKER = 'machine-route-marker';
 const HOME = { id: '11111111-1111-4111-8111-111111111111', label: 'Home desktop' };
@@ -117,6 +117,22 @@ describe.sequential('execution machine route authorization', () => {
     const current = await (await GET_SNAPSHOT(secure('/api/machine/snapshot', { headers: { [BENCH_CAPABILITY_HEADER]: 'true' } }, credential))).json();
     expect(current.benchedSessions).toMatchObject([{ id: session.id }]);
     expect((await change(current.benchedSessions[0].revision, false, credential)).status).toBe(200);
+  });
+
+  it('serves adopted worktrees only to peers that understand their checkout identity', async () => {
+    const auth = new MachineAuthStore(routeState.dataDir);
+    const { credential } = await auth.pair((await auth.issuePairingCode()).code, HOME);
+    const store = getSessionStore(routeState.dataDir);
+    const current = await store.createSession({ checkoutId: 'original', provider: 'claude' });
+    const target = await store.createSession({ checkoutId: 'calendar', provider: 'claude' });
+    await store.updateWorktreeHandoff(target.id, session => {
+      session.worktree = { id: crypto.randomUUID(), originCheckoutId: 'original', branch: 'calendar', baseCommit: 'a'.repeat(40), name: 'Calendar' };
+      return true;
+    });
+    const snapshot = async (headers = {}) => (await GET_SNAPSHOT(secure('/api/machine/snapshot', { headers }, credential))).json();
+    expect((await snapshot()).sessions.map((item: { id: string }) => item.id)).toEqual([current.id]);
+    expect((await snapshot({ [WORKTREE_HANDOFF_HEADER]: 'true' })).sessions).toContainEqual(
+      expect.objectContaining({ id: target.id, worktree: expect.objectContaining({ name: 'Calendar' }) }));
   });
 
   it('advertises Run now to compatible homes and accepts the action from the paired home', async () => {
