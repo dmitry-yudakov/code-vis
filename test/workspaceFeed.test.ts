@@ -40,6 +40,23 @@ afterEach(async () => {
 });
 
 describe('workspace source notifications', () => {
+  it('publishes archives and observes external project restores while retaining session ownership', async () => {
+    const project = await store.createProject('Quarterly review');
+    const session = await store.createSession({ projectId: project.id, provider: 'claude' });
+    const received: ExecutorSnapshot[] = [];
+    const fail = vi.fn();
+    releases.push(workspaceFeeds().executor.subscribe(value => received.push(value), fail));
+    await vi.waitFor(() => expect(received.at(-1)?.projects[0]).toEqual(project));
+    const archived = await store.setProjectArchived(project.id, 0, true);
+    await vi.waitFor(() => expect(received.at(-1)?.projects[0]).toEqual(archived));
+    const updatedAt = new Date().toISOString();
+    await writeFile(path.join(store.storeDirectory, 'project-archives', `${project.id}.json`),
+      JSON.stringify({ archived: false, changes: 2, updatedAt }));
+    await vi.waitFor(() => expect(received.at(-1)?.projects[0]).toEqual({ ...project, revision: 2, updatedAt }));
+    expect(received.at(-1)?.sessions[0]).toMatchObject({ projectId: project.id, id: session.id, revision: session.revision });
+    expect(fail).not.toHaveBeenCalled();
+  });
+
   it('publishes project logo choices and watches external decoration changes without changing the base revision', async () => {
     const project = await store.createProject('Logo project', ['repo']);
     const logo = { repositoryId: project.repositories[0].id, path: 'logo.svg' };

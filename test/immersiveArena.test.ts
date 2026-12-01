@@ -58,11 +58,16 @@ describe('immersive Arena summaries', () => {
   it('routes Inbox permissions to the exact machine, run, request and session owner', () => {
     const home = machine('home', 'Home session');
     const remote = machine('remote', 'Remote session');
+    const updatedAt = remote.sessions[0].updatedAt;
+    remote.projects.push({ version: 1, revision: 1, id: 'archived-project', name: 'Finished', repositories: [],
+      createdAt: updatedAt, updatedAt, archivedAt: updatedAt });
+    remote.sessions[0].projectId = 'archived-project';
     remote.runs.active = [{
       runId: 'remote-run', sessionId: SESSION, participantId: AGENT, state: 'needs-you', enqueuedAt: 1,
       pendingPermissionCount: 1,
       pendingPermissions: [{ requestId: 'remote-request', participantId: AGENT, tool: 'Edit', detail: 'src/remote.ts' }],
     }];
+    expect(buildImmersiveArenaRows([home, remote], EMPTY_DEVICE_ARENA_STATE, 'sessions').map(row => row.machineId)).toEqual(['home']);
     const [row] = buildImmersiveArenaRows([home, remote], EMPTY_DEVICE_ARENA_STATE, 'inbox');
     expect(row).toMatchObject({
       key: 'attention:machine:remote:permission:remote-run:remote-request',

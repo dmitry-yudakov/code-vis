@@ -164,7 +164,10 @@ export const updateProjectRequestSchema = z.object({
 }).refine(value => value.logo === undefined ? value.expectedLogo === undefined
   : value.expectedLogo !== undefined && value.name === undefined && value.repositories === undefined, {
   message: 'Change a logo separately, comparing its previous value.',
-});
+}).or(z.object({
+  expectedRevision: z.number().int().nonnegative(),
+  archived: z.boolean(),
+}).strict());
 
 export const deleteProjectRequestSchema = z.object({
   expectedRevision: z.number().int().nonnegative(),

@@ -27,7 +27,7 @@ import type {
   DurableProject,
 } from '@/shared/types';
 import {
-  ARENA_ARCHIVE_PAGE_SIZE, buildMultiMachineInbox, groupArenaSessions, groupArchivedArenaSessions, unreadArenaAttention,
+  ARENA_ARCHIVE_PAGE_SIZE, activeProjectView, buildMultiMachineInbox, groupArenaSessions, groupArchivedArenaSessions, unreadArenaAttention,
   type ArenaActiveOrder, type ArenaAttentionItem, type DeviceArenaState,
 } from './arenaModel';
 import { SecurityLevelNotice } from './SecurityLevelNotice';
@@ -140,7 +140,10 @@ export function Arena({
 }) {
   const inbox = useMemo(() => buildMultiMachineInbox(machines, deviceState), [deviceState, machines]);
   const unread = unreadArenaAttention(inbox);
-  const sessions = machines.flatMap((machine) => machine.sessions);
+  const activeViews = useMemo(() => machines.map(machine => ({ owner: machine, ...activeProjectView(machine) })), [machines]);
+  const sessions = activeViews.flatMap(view => view.sessions);
+  const archivedProjects = machines.flatMap(machine => machine.projects.filter(project => project.archivedAt)
+    .map(project => ({ machine, project }))).sort((a, b) => b.project.archivedAt!.localeCompare(a.project.archivedAt!));
   const archivedSessions = machines.flatMap((machine) => machine.archivedSessions);
   const onlineMachines = machines.filter((machine) => machine.machine.state === 'online');
   const localMachine = machines.find((machine) => machine.machine.kind === 'local');
@@ -160,10 +163,10 @@ export function Arena({
 
   useEffect(() => {
     if (!projectDrag) return;
-    const machine = machines.find(entry => entry.machine.id === projectDrag.machineId);
-    if (!tiles || section !== 'sessions' || !machine || machine.projects.length < 2
-      || !machine.projects.some(project => project.id === projectDrag.projectId)) setProjectDrag(undefined);
-  }, [machines, projectDrag, section, tiles]);
+    const view = activeViews.find(entry => entry.owner.machine.id === projectDrag.machineId);
+    if (!tiles || section !== 'sessions' || !view || view.projects.length < 2
+      || !view.projects.some(project => project.id === projectDrag.projectId)) setProjectDrag(undefined);
+  }, [activeViews, projectDrag, section, tiles]);
 
   // One online machine is simply "here"; naming it on every screen says nothing.
   const offlineMachines = machines.length - onlineMachines.length;
@@ -212,12 +215,13 @@ export function Arena({
       {section === 'sessions' ? (
         <div className={`arena-groups ${tiles ? 'arena-tiles' : ''}`} role="tabpanel">
           <span className="sr-only" role="status">{moveAnnouncement}</span>
-          {!sessions.length && !machines.some(machine => machine.projects.length || machine.benchedSessions?.length) && <div className="arena-empty"><h2>No active sessions</h2><p>Create a project or start a new session.</p></div>}
-          {machines.map((machine) => {
+          {!sessions.length && !activeViews.some(view => view.projects.length || view.benchedSessions?.length) && <div className="arena-empty"><h2>No active sessions</h2><p>Create a project or start a new session.</p></div>}
+          {activeViews.map(view => {
+            const machine = view.owner;
             const machineId = machine.machine.id;
             const online = machine.machine.state === 'online';
-            const groups = groupArenaSessions(machine.projects, [...machine.sessions, ...(machine.benchedSessions ?? [])], machine.runs, online, machine.snapshotFresh !== false, true, activeOrder.get(machineId), now);
-            const projectsById = new Map(machine.projects.map(project => [project.id, project]));
+            const groups = groupArenaSessions(view.projects, [...view.sessions, ...(view.benchedSessions ?? [])], machine.runs, online, machine.snapshotFresh !== false, true, activeOrder.get(machineId), now);
+            const projectsById = new Map(view.projects.map(project => [project.id, project]));
             const orderedProjects = groups.filter(group => projectsById.has(group.id));
             const drag = projectDrag?.machineId === machineId ? projectDrag : undefined;
             const moveProject = (projectId: string, targetId: string) => {
@@ -422,7 +426,18 @@ export function Arena({
         </section>
       ) : (
         <div className="arena-groups" role="tabpanel">
-          {!archivedSessions.length && <div className="arena-empty"><h2>No archived sessions</h2><p>Archived work stays recoverable here until permanent cleanup is added.</p></div>}
+          {archivedProjects.length > 0 && <section className="arena-group" aria-labelledby="archived-projects-title">
+            <header><h3 id="archived-projects-title">Archived projects</h3></header>
+            <List disablePadding>
+              {archivedProjects.map(({ machine, project }) => <ListItem key={actionKey(machine.machine.id, project.id)} divider sx={{ gap: 1 }}>
+                <ListItemText primary={project.name} secondary={showMachines ? `${machine.machine.label}${machine.machine.state === 'offline' ? ' · Offline' : ''}` : undefined}
+                  sx={{ overflowWrap: 'anywhere' }} />
+                <Button disabled={machine.machine.state !== 'online'} aria-label={`Restore project ${project.name}`}
+                  onClick={() => onManageProject(machine.machine.id, project, 'restore')}>Restore project</Button>
+              </ListItem>)}
+            </List>
+          </section>}
+          {!archivedProjects.length && !archivedSessions.length && <div className="arena-empty"><h2>No archived sessions or projects</h2></div>}
           {archiveGroups.map((group, index) => (
             <section className="arena-group" aria-labelledby={`arena-archive-date-${index}`} key={group.date}>
               <header><div><h3 id={`arena-archive-date-${index}`}>{group.date}</h3><span>{group.sessions.length} archived</span></div></header>

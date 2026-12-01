@@ -90,6 +90,35 @@ describe('project and checkout routes', () => {
     expect((await (await GET(new Request('http://localhost/api/projects'))).json()).projects).toEqual([]);
   });
 
+  it('archives and restores the same project with its repositories and sessions across unrelated edits', async () => {
+    const store = getSessionStore(routeState.dataDir, 'Route host');
+    const project = await store.createProject('Quarterly review', ['a']);
+    const session = await store.createSession({ projectId: project.id, provider: 'claude' });
+    const second = await store.createSession({ projectId: project.id, provider: 'codex' });
+    const benched = await store.setSessionBenched(second.id, second.revision, true);
+    const third = await store.createSession({ projectId: project.id, provider: 'claude' });
+    const closed = await store.archiveSession(third.id, third.revision);
+    const update = (expectedRevision: number, fields: object) => PATCH(new Request('http://localhost', {
+      method: 'PATCH', body: JSON.stringify({ expectedRevision, ...fields }),
+    }), context(project.id));
+
+    expect((await update(0, { archived: true, name: 'Unexpected rename' })).status).toBe(400);
+    const archived = await update(0, { archived: true });
+    expect(archived.status).toBe(200);
+    const saved = (await archived.json()).project;
+    expect(saved).toMatchObject({ ...project, revision: 1, updatedAt: expect.any(String), archivedAt: expect.any(String) });
+    expect(await store.listProjects()).toEqual([saved]);
+    expect((await update(0, { archived: false })).status).toBe(409);
+    expect((await (await update(1, { archived: true })).json()).project).toEqual(saved);
+    expect((await (await update(1, { name: 'Reviewed' })).json()).project.archivedAt).toBe(saved.archivedAt);
+    const restored = (await (await update(2, { archived: false })).json()).project;
+    expect(restored).toEqual({ ...project, name: 'Reviewed', revision: 3, updatedAt: expect.any(String) });
+    expect(await store.getSession(session.id)).toEqual(session);
+    expect(await store.getSession(benched.id, { includeBenched: true })).toEqual(benched);
+    expect(await store.getArchivedSession(closed.id)).toEqual(closed);
+    expect((await update(2, { archived: true })).status).toBe(409);
+  });
+
   it('returns checkout discovery separately with host-local recency', async () => {
     const store = getSessionStore(routeState.dataDir, 'Route host');
     const project = await store.createProject('Work', ['b']);

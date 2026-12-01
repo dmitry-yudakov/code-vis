@@ -112,7 +112,7 @@ export function SessionSetup({ launcher, theme, onCapture, onController }: {
     if (command === 'capture') { onCapture(); return; }
     if (!settings) return;
     if (command === 'machine') launcher.setSettings({ machineId: cycle(launcher.machines.filter((entry) => entry.machine.state === 'online').map((entry) => entry.machine.id), settings.machineId) });
-    else if (command === 'project') launcher.setSettings({ projectId: cycle([undefined, ...launcher.machine?.projects.map((project) => project.id) ?? []], settings.projectId), checkoutId: undefined });
+    else if (command === 'project') launcher.setSettings({ projectId: cycle([undefined, ...launcher.projectChoices.map(project => project.id)], settings.projectId), checkoutId: undefined });
     else if (command === 'repository' && !settings.projectId) launcher.setSettings({ checkoutId: cycle([undefined, ...launcher.machine?.checkouts.map((checkout) => checkout.id) ?? []], settings.checkoutId) });
     else if (command === 'execution' && launcher.dockerOffered && launcher.machine?.machine.kind === 'local') launcher.setSettings({ execution: settings.execution === 'local' ? 'docker' : 'local' });
     else if (command === 'checkout') launcher.setSettings({ checkoutMode: settings.checkoutMode === 'current' && launcher.checkoutChoice.available ? 'worktree' : 'current' });

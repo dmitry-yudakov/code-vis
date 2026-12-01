@@ -99,7 +99,7 @@ body[data-wide-titlebar] .app-header :is(a, button, input, select, textarea, sum
 @media (max-width: 374px) {
   .project-search-folder { display: none; }
 }
-.project-record-option { display: grid; grid-template-columns: 32px minmax(0, 1fr) 28px 28px; align-items: center; gap: 3px; }
+.project-record-option { display: grid; grid-template-columns: 32px minmax(0, 1fr) repeat(3, 28px); align-items: center; gap: 3px; }
 .project-logo { width: 24px; height: 24px; flex: none; object-fit: contain; vertical-align: middle; border-radius: 4px; }
 .project-logo-name { min-width: 0; display: inline-flex; align-items: center; gap: 7px; overflow-wrap: anywhere; }
 .project-search-empty { padding: 24px 12px; color: var(--muted); text-align: center; font-size: 11px; }

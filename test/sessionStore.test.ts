@@ -354,6 +354,35 @@ describe('host-owned session store', () => {
     expect(arenaSessionSummary(session).lastMessage).toBeUndefined();
   });
 
+  it('keeps archive state across restart, failed writes and edits by a rollback build', async () => {
+    const dataDir = await directory();
+    const store = new SessionStore(dataDir);
+    const project = await store.createProject('Quarterly review', ['repo']);
+    const logo = { repositoryId: project.repositories[0].id, path: 'logo.svg' };
+    await store.updateProject(project.id, { expectedRevision: 0, expectedLogo: null, logo });
+    const archived = await store.setProjectArchived(project.id, 0, true);
+    const basePath = path.join(store.projectsDirectory, `${project.id}.json`);
+    expect(JSON.parse(await readFile(basePath, 'utf8'))).toEqual(project);
+    await store.close();
+
+    // The previous build sees the strict version-1 record and increments its own revision.
+    await writeFile(basePath, JSON.stringify({ ...project, revision: 1, name: 'Edited during rollback' }));
+    let fail = true;
+    const reopened = new SessionStore(dataDir, { beforeRename: () => { if (fail) throw new Error('Disk full'); } });
+    try {
+      const current = await reopened.getProject(project.id);
+      expect(current).toMatchObject({ name: 'Edited during rollback', archivedAt: archived.archivedAt, logo, revision: 2 });
+      await expect(reopened.deleteProject(project.id, archived.revision)).rejects.toMatchObject({ code: 'conflict' });
+      await expect(reopened.setProjectArchived(project.id, 2, false)).rejects.toThrow('Disk full');
+      expect(await reopened.getProject(project.id)).toEqual(current);
+      fail = false;
+      const restored = await reopened.setProjectArchived(project.id, 2, false);
+      expect(restored).toMatchObject({ id: project.id, logo, revision: 3 });
+      expect(restored.archivedAt).toBeUndefined();
+      expect(await reopened.getProject(project.id)).toEqual(restored);
+    } finally { await reopened.close(); }
+  });
+
   it('creates a fresh private store, keeps its host identity, and leaves older prototype records unread', async () => {
     const dataDir = await directory();
     const legacyPath = path.join(dataDir, 'sessions.json');

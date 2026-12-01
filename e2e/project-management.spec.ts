@@ -10,10 +10,57 @@ async function createProject(request: APIRequestContext, repository = false) {
   return project;
 }
 
-async function openAction(page: Page, name: string, action: 'Rename' | 'Delete') {
+async function openAction(page: Page, name: string, action: 'Rename' | 'Archive' | 'Delete') {
   await page.getByRole('region', { name, exact: true }).getByRole('button', { name: `Project actions for ${name}`, exact: true }).click();
   await page.getByRole('menuitem', { name: `${action} project`, exact: true }).click();
   return page.getByRole('dialog', { name: `${action} project`, exact: true });
+}
+
+for (const theme of ['light', 'dark']) for (const width of [1440, 390]) {
+  test(`archive and restore a project with an open draft: ${theme} ${width}`, async ({ page, request }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(value => localStorage.setItem('code-ai:theme', value), theme);
+    const project = await createProject(request, true);
+    const { session } = await (await request.post('/api/sessions', { data: { projectId: project.id, provider: 'claude' } })).json();
+    const sessionUrl = `/?session=${session.id}`;
+    await page.goto(sessionUrl);
+    const composer = page.getByRole('textbox', { name: 'Instruction', exact: true });
+    await composer.fill('Draft for next quarter');
+    let archive;
+    if (width === 390) {
+      await page.locator('.project-search-trigger').click();
+      await page.getByRole('button', { name: `Archive ${project.name}`, exact: true }).click();
+      archive = page.getByRole('dialog', { name: 'Archive project', exact: true });
+    } else {
+      await page.goto('/arena');
+      archive = await openAction(page, project.name, 'Archive');
+    }
+    await archive.getByRole('button', { name: 'Archive project', exact: true }).click();
+    await expect(page).toHaveURL('/arena');
+    const group = page.getByRole('region', { name: project.name, exact: true });
+    await expect(group).toHaveCount(0);
+    await page.getByRole('button', { name: 'Projects', exact: true }).click();
+    await expect(page.getByRole('listbox', { name: 'Projects' })).toBeVisible();
+    await expect(page.getByRole('option', { name: new RegExp(project.name) })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('tab', { name: 'Archived', exact: true }).click();
+    await expect(page).toHaveURL('/arena/archived');
+    await page.reload();
+    const restore = page.getByRole('button', { name: `Restore project ${project.name}`, exact: true });
+    await expect(restore).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('archived-project.png'), animations: 'disabled' });
+    expect(await page.locator('body').evaluate(node => node.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.goto(sessionUrl);
+    await expect(page.locator('.project-search-trigger')).toContainText(`${project.name} (archived)`);
+    await expect(composer).toHaveValue('Draft for next quarter');
+    await page.goto('/arena/archived');
+    await restore.click();
+    await page.getByRole('dialog', { name: 'Restore project' }).getByRole('button', { name: 'Restore project' }).click();
+    await expect(restore).toHaveCount(0);
+    await page.getByRole('tab', { name: /^Active/ }).click();
+    await expect(group.getByRole('link', { name: `Open project ${project.name}` })).toBeVisible();
+    await expect(group.locator(`a[href*="${session.id}"]`).first()).toBeVisible();
+  });
 }
 
 for (const theme of ['light', 'dark']) for (const width of [1440, 390]) {
@@ -68,6 +115,35 @@ for (const theme of ['light', 'dark']) for (const width of [1440, 390]) {
     expect((await request.get(`/api/projects/${project.id}`)).status()).toBe(404);
   });
 }
+
+test('empty projects handle an archive conflict and reappear in another open workspace on restore', async ({ page, request }) => {
+  const project = await createProject(request);
+  const other = await createProject(request, true);
+  const { session } = await (await request.post('/api/sessions', { data: { projectId: other.id, provider: 'claude' } })).json();
+  await page.goto('/arena');
+  const archive = await openAction(page, project.name, 'Archive');
+  const name = `${project.name} renamed`;
+  expect((await request.patch(`/api/projects/${project.id}`, { data: { name, expectedRevision: project.revision } })).ok()).toBe(true);
+  const confirm = archive.getByRole('button', { name: 'Archive project' });
+  await confirm.click();
+  await expect(archive.getByRole('alert')).toContainText('Project changed');
+  await expect(archive).toContainText(name);
+  await confirm.click();
+  await expect(archive).not.toBeVisible();
+  await page.goto('/arena/archived');
+  const workspace = await page.context().newPage();
+  await workspace.goto('/arena');
+  await workspace.getByRole('link', { name: `Open ${session.title}`, exact: true })
+    .and(workspace.locator(`[href*="${session.id}"]`)).click();
+  await workspace.locator('.project-search-trigger').click();
+  await expect(workspace.getByRole('listbox', { name: 'Projects' })).toBeVisible();
+  const option = workspace.getByRole('option', { name: new RegExp(name) });
+  await expect(option).toHaveCount(0);
+  await page.getByRole('button', { name: `Restore project ${name}`, exact: true }).click();
+  await page.getByRole('dialog', { name: 'Restore project' }).getByRole('button', { name: 'Restore project' }).click();
+  await expect(option).toBeVisible();
+  await workspace.close();
+});
 
 test('deleting a duplicate preserves the other project, active and archived sessions, and repository files', async ({ page, request }) => {
   const original = await createProject(request, true);
@@ -240,7 +316,10 @@ test('project management uses the owning executor and responds to offline transi
     methods.push(route.request().method());
     expect(route.request().postDataJSON().expectedRevision).toBe(remote.projects[0].revision);
     if (route.request().method() === 'PATCH') {
-      remote.projects[0] = { ...project, revision: 1, name: route.request().postDataJSON().name };
+      const { name, archived } = route.request().postDataJSON();
+      const previous = remote.projects[0];
+      remote.projects[0] = { ...previous, revision: previous.revision + 1, name: name ?? previous.name,
+        archivedAt: archived ? new Date().toISOString() : undefined };
       return route.fulfill({ json: { project: remote.projects[0] } });
     }
     if (++deletions === 1) return route.fulfill({ status: 404, json: { error: 'That machine is not attached.' } });
@@ -263,6 +342,20 @@ test('project management uses the owning executor and responds to offline transi
   await expect(page.getByRole('button', { name: 'Project actions for Remote renamed project', exact: true })).toBeDisabled();
   remote.machine.state = 'online';
   await pushArenaSnapshot(page);
+  const archive = await openAction(page, 'Remote renamed project', 'Archive');
+  await archive.getByRole('button', { name: 'Archive project' }).click();
+  await expect(archive).not.toBeVisible();
+  await page.getByRole('tab', { name: 'Archived', exact: true }).click();
+  const restore = page.getByRole('button', { name: 'Restore project Remote renamed project' });
+  remote.machine.state = 'offline';
+  await pushArenaSnapshot(page);
+  await expect(restore).toBeDisabled();
+  remote.machine.state = 'online';
+  await pushArenaSnapshot(page);
+  await restore.click();
+  await page.getByRole('dialog', { name: 'Restore project' }).getByRole('button', { name: 'Restore project' }).click();
+  await expect(restore).toHaveCount(0);
+  await page.getByRole('tab', { name: /^Active/ }).click();
   const deletion = await openAction(page, 'Remote renamed project', 'Delete');
   await deletion.getByRole('button', { name: 'Delete project', exact: true }).click();
   await expect(deletion.getByRole('alert')).toContainText('That machine is not attached.');
@@ -270,7 +363,7 @@ test('project management uses the owning executor and responds to offline transi
   await deletion.getByRole('button', { name: 'Delete project', exact: true }).click();
   await expect(deletion).not.toBeVisible();
   await expect(page.getByRole('region', { name: 'Remote renamed project', exact: true })).toHaveCount(0);
-  expect(methods).toEqual(['PATCH', 'DELETE', 'DELETE']);
+  expect(methods).toEqual(['PATCH', 'PATCH', 'PATCH', 'DELETE', 'DELETE']);
   // The home machine's project with the same id was not changed.
   expect((await (await request.get(`/api/projects/${project.id}`)).json()).project).toEqual(project);
 });

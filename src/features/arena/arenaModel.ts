@@ -34,6 +34,19 @@ export interface ArenaProjectGroup {
 
 export const ARENA_ARCHIVE_PAGE_SIZE = 40;
 
+/** Project archiving changes the Active view. Inbox and session lifecycle use the full snapshot. */
+export function activeProjectView(machine: ArenaMachineSnapshot): Pick<ArenaMachineSnapshot, 'projects' | 'sessions' | 'benchedSessions'> {
+  const archived = new Set(machine.projects.filter(project => project.archivedAt).map(project => project.id));
+  const { projects, sessions, benchedSessions } = machine;
+  if (!archived.size) return { projects, sessions, benchedSessions };
+  const visible = (session: ArenaSessionSummary) => !session.projectId || !archived.has(session.projectId);
+  return {
+    projects: projects.filter(project => !project.archivedAt),
+    sessions: sessions.filter(visible),
+    benchedSessions: benchedSessions?.filter(visible),
+  };
+}
+
 interface ArenaArchiveGroup {
   date: string;
   sessions: { machine: ArenaMachineSnapshot; session: ArenaSessionSummary; projectName: string }[];

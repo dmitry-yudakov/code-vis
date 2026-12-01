@@ -7,7 +7,7 @@ const normalized = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N
 export function observerProjects(machines: ArenaMachineSnapshot[], question: string) {
   const query = normalized(question);
   const candidates = machines.filter(entry => entry.machine.state === 'online' && entry.snapshotFresh !== false)
-    .flatMap(entry => entry.projects.map(project => ({
+    .flatMap(entry => entry.projects.filter(project => !project.archivedAt).map(project => ({
       row: { machineId: entry.machine.id, projectId: project.id, machine: entry.machine.label.slice(0, 100),
         project: project.name.slice(0, 200) },
       named: question.includes(project.id) || query.includes(normalized(project.name)),

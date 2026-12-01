@@ -104,6 +104,7 @@ export const durableProjectSchema = z.object({
   name: z.string().trim().min(1).max(200),
   repositories: z.array(repositoryBindingSchema).max(32),
   logo: projectLogoSchema.optional(),
+  archivedAt: dateTime.optional(),
   createdAt: dateTime,
   updatedAt: dateTime,
 }).strict().superRefine((project, ctx) => {

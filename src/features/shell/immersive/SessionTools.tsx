@@ -206,7 +206,7 @@ export function SessionTools({ controls, theme, enabled, request, onController, 
       if (action === 'machine') {
         setMachineId(nextValue(machines.map((item) => item.machine.id), machine?.machine.id || ''));
         setProjectId(''); setSourceCheckoutId(''); setPage(0);
-      } else if (action === 'project') { setProjectId(nextValue(['', ...machine?.projects.map((item) => item.id) || []], projectId)); setPage(0); }
+      } else if (action === 'project') { setProjectId(nextValue(['', ...machine?.projects.filter(item => !item.archivedAt).map(item => item.id) || []], projectId)); setPage(0); }
       else if (action === 'provider') { const next = nextValue(providers, provider); if (next) { setProvider(next); setMode(launchModes(machine!.providers[next].supportedModes)[0] || 'ask'); } }
       else if (action === 'mode') { const next = nextValue(modes, mode); if (next) setMode(next); }
       else if (action === 'creation-repository' && !project) { setSourceCheckoutId(nextValue(['', ...machine?.checkouts.map((item) => item.id) || []], sourceCheckoutId)); setPage(0); }

@@ -183,7 +183,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [localExecutionHealth, setLocalExecutionHealth] = useState<ExecutionHealth>();
   // Kept beside the health of whichever machine is shown: these are the home machine's own.
   const [localInstructions, setLocalInstructions] = useState<MachineInstructions>();
-  const [projects, setProjects] = useState<DurableProject[]>([]);
+  const [catalogProjects, setProjects] = useState<DurableProject[]>([]);
   const [checkouts, setCheckouts] = useState<CheckoutSummary[]>([]);
   const [recentCheckoutIds, setRecentCheckoutIds] = useState<string[]>([]);
   const [hostId, setHostId] = useState<string>();
@@ -214,6 +214,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const workspace = useWorkspaceViews(projectId, workspaceMachineId);
   const { preferences, update: updatePreferences } = useDevicePreferences();
   const arena = useArena();
+  const liveProjects = arena.machines.find(entry => entry.machine.id === machineId && entry.machine.state === 'online')?.projects;
+  const projects = useMemo(() => {
+    if (!liveProjects) return catalogProjects;
+    const liveById = new Map(liveProjects.map(project => [project.id, project]));
+    return catalogProjects.map(project => {
+      const live = liveById.get(project.id);
+      return live && live.revision > project.revision ? live : project;
+    });
+  }, [catalogProjects, liveProjects]);
   const [refreshingArena, setRefreshingArena] = useState(false);
   const [creatingArenaProject, setCreatingArenaProject] = useState(false);
   useEffect(() => { if (!arenaOpen) setCreatingArenaProject(false); }, [arenaOpen]);
@@ -1352,14 +1361,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     const destination = navigationKeyRef.current;
     const url = machineApiPath(`/api/projects/${encodeURIComponent(project.id)}`, targetMachineId, localMachineId);
     const response = await fetch(url, {
-      method: action === 'rename' ? 'PATCH' : 'DELETE',
+      method: action === 'delete' ? 'DELETE' : 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expectedRevision: project.revision, ...(action === 'rename' ? { name } : {}) }),
+      body: JSON.stringify({ expectedRevision: project.revision, name,
+        archived: action === 'archive' || action === 'restore' ? action === 'archive' : undefined }),
     });
     const data = await response.json() as { project?: DurableProject; detachedSessionCount?: number; error?: string };
     // A lost DELETE response can be retried after the record has already gone.
     const alreadyDeleted = action === 'delete' && response.status === 404 && data.error === 'Unknown project';
-    if ((!response.ok && !alreadyDeleted) || (action === 'rename' && !data.project)) {
+    if ((!response.ok && !alreadyDeleted) || (action !== 'delete' && !data.project)) {
       if (response.status === 409) {
         const latest = await fetch(url, { cache: 'no-store' }).then(result => result.ok ? result.json() : undefined)
           .catch(() => undefined) as { project?: DurableProject } | undefined;
@@ -1373,11 +1383,15 @@ export function AppShell({ children }: { children: ReactNode }) {
       throw new Error(data.error || `Could not ${action} the project.`);
     }
     if (machineIdRef.current === targetMachineId) {
-      setProjects(current => action === 'rename'
+      setProjects(current => action !== 'delete'
         ? current.map(item => item.id === project.id && item.revision <= data.project!.revision ? data.project! : item)
         : current.filter(item => item.id !== project.id));
     }
-    if (action === 'delete') {
+    if (action === 'archive' || action === 'restore') {
+      if (action === 'archive' && navigationKeyRef.current === destination && destination.startsWith('/?')
+        && machineIdRef.current === targetMachineId && projectIdRef.current === project.id) router.push(ARENA_SECTION_PATHS.sessions);
+      notify({ tone: 'success', message: action === 'archive' ? `Archived “${project.name}”.` : `Restored “${project.name}”.` });
+    } else if (action === 'delete') {
       if (navigationKeyRef.current === destination && destination.startsWith('/?')
         && machineIdRef.current === targetMachineId && projectIdRef.current === project.id) {
         // Re-resolve the same conversation in No project; its tab-local draft follows its id.
@@ -2941,14 +2955,18 @@ export function AppShell({ children }: { children: ReactNode }) {
     void send({ text: EXECUTE_PLAN_INSTRUCTION, mode: 'agent', participantId });
   }, [health, send, session?.participants]);
 
-  const immersiveChoices: ImmersiveSessionChoice[] = arena.machines.flatMap((entry) => entry.sessions.map((item) => ({
-    machineId: entry.machine.id,
-    projectId: item.projectId,
-    sessionId: item.id,
-    title: item.title,
-    updatedAt: item.updatedAt,
-    detail: `${entry.projects.find((project) => project.id === item.projectId)?.name || 'No project'} · ${entry.machine.label} · ${entry.machine.state === 'online' ? 'Online' : 'Offline'}`,
-  })));
+  const immersiveChoices: ImmersiveSessionChoice[] = arena.machines.flatMap((entry) => {
+    const byId = new Map(entry.projects.map(project => [project.id, project]));
+    return entry.sessions.flatMap(item => {
+      const project = item.projectId ? byId.get(item.projectId) : undefined;
+      if (project?.archivedAt && !(entry.machine.id === machineId && item.id === sessionId)) return [];
+      return [{
+        machineId: entry.machine.id, projectId: item.projectId, sessionId: item.id,
+        title: item.title, updatedAt: item.updatedAt,
+        detail: `${project?.name || 'No project'} · ${entry.machine.label} · ${entry.machine.state === 'online' ? 'Online' : 'Offline'}`,
+      }];
+    });
+  });
   const openImmersiveSession = (choice: ImmersiveSessionChoice) => {
     const targetMachine = arena.machines.find((entry) => entry.machine.id === choice.machineId);
     const target = targetMachine?.sessions.find((item) => item.id === choice.sessionId && item.projectId === choice.projectId);

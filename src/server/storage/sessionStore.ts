@@ -46,6 +46,9 @@ const LOCK_STALE_MS = 30_000;
 const HEARTBEAT_MS = 10_000;
 const MAX_SESSIONS = 1_000;
 const MAX_PROJECTS = 1_000;
+const projectArchiveRecordSchema = z.object({
+  archived: z.boolean(), updatedAt: z.string().datetime(), changes: z.number().int().positive(),
+}).strict();
 const projectLogoRecordSchema = z.object({ logo: projectLogoSchema, repository: repositoryBindingSchema }).strict()
   .refine(record => record.logo.repositoryId === record.repository.id);
 
@@ -457,6 +460,25 @@ export class SessionStore {
     });
   }
 
+  async setProjectArchived(id: string, expectedRevision: number, archived: boolean, actor?: ActivityActor): Promise<DurableProject> {
+    return this.enqueue(async () => {
+      const project = await this.getProject(id);
+      this.expectProjectRevision(project, expectedRevision);
+      if (Boolean(project.archivedAt) === archived) return project;
+      const now = this.now().toISOString();
+      const updatedAt = now > project.updatedAt ? now : project.updatedAt;
+      const previous = await this.readProjectArchive(id);
+      const file = this.projectArchivePath(id);
+      await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+      await atomicWrite(file, { archived, updatedAt, changes: (previous?.changes ?? 0) + 1 }, this.beforeRename);
+      workspaceChanged(this.dataDirectory);
+      if (actor) await recordActivity(this.dataDirectory, { actor, action: archived ? 'project.archive' : 'project.restore', projectId: id });
+      if (archived) project.archivedAt = updatedAt;
+      else delete project.archivedAt;
+      return { ...project, revision: project.revision + 1, updatedAt };
+    });
+  }
+
   async deleteProject(id: string, expectedRevision: number, actor?: ActivityActor): Promise<{ detachedSessionCount: number }> {
     return this.enqueue(async () => {
       const project = await this.getProject(id);
@@ -486,6 +508,7 @@ export class SessionStore {
       }
       await unlink(this.projectPath(id));
       await unlink(this.projectLogoPath(id)).catch(() => undefined);
+      await unlink(this.projectArchivePath(id)).catch(() => undefined);
       await syncDirectory(this.projectsDirectory);
       workspaceChanged(this.dataDirectory);
       if (actor) await recordActivity(this.dataDirectory, { actor, action: 'project.delete', projectId: id });
@@ -1353,6 +1376,13 @@ export class SessionStore {
       );
     }
     const project = result.data as DurableProject;
+    // Both files contribute to the public revision, even when a rollback edits only the v1 base.
+    const archive = await this.readProjectArchive(project.id);
+    if (archive) {
+      if (archive.archived) project.archivedAt = archive.updatedAt;
+      project.revision += archive.changes;
+      if (archive.updatedAt > project.updatedAt) project.updatedAt = archive.updatedAt;
+    }
     // Decorative metadata stays outside the strict v1 record so a managed rollback can read it.
     try {
       const record = projectLogoRecordSchema.parse(JSON.parse(await readFile(this.projectLogoPath(project.id), 'utf8')));
@@ -1441,7 +1471,8 @@ export class SessionStore {
 
   private async writeProject(project: DurableProject): Promise<void> {
     durableProjectSchema.parse(project);
-    const { logo: _logo, ...base } = project;
+    const { logo: _logo, archivedAt: _archivedAt, ...base } = project;
+    base.revision -= (await this.readProjectArchive(project.id))?.changes ?? 0;
     await atomicWrite(this.projectPath(project.id), base, this.beforeRename);
     if (!_logo) await unlink(this.projectLogoPath(project.id)).catch(() => undefined);
     workspaceChanged(this.dataDirectory);
@@ -1449,6 +1480,18 @@ export class SessionStore {
 
   private projectLogoPath(id: string): string {
     return path.join(this.storeDirectory, 'project-logos', `${id}.json`);
+  }
+
+  private projectArchivePath(id: string): string {
+    return path.join(this.storeDirectory, 'project-archives', `${id}.json`);
+  }
+
+  private async readProjectArchive(id: string) {
+    try {
+      return projectArchiveRecordSchema.parse(JSON.parse(await readFile(this.projectArchivePath(id), 'utf8')));
+    } catch (error) {
+      if (!isMissing(error)) throw new SessionStoreError('corrupt', 'Could not read the project archive state.');
+    }
   }
 
   private async mutate<T>(

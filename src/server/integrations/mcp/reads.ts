@@ -35,7 +35,7 @@ export function sessionRow(s: ArenaSessionSummary, snapshot: ExecutorSnapshot) {
     ...runFacts(run), ...(!run && s.lastActivity?.status === 'failed' ? { state: 'failed' } : {}), updatedAt: s.updatedAt };
 }
 export function projectRows(snapshot: ExecutorSnapshot) {
-  return snapshot.projects.map(p => ({ id: p.id, name: p.name, revision: p.revision,
+  return snapshot.projects.map(p => ({ id: p.id, name: p.name, revision: p.revision, archivedAt: p.archivedAt ?? null,
     repositories: p.repositories.map(r => ({ id: r.id, checkoutId: r.checkoutId, hostId: r.hostId, role: r.role })),
     bindingToken: projectBindingsFingerprint(p), current: true, worktree: p.repositories.length === 1 && Boolean(snapshot.worktrees?.available),
     activeSessions: snapshot.sessions.filter(s => s.projectId === p.id).length }));

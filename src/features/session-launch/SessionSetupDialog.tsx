@@ -91,7 +91,8 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
           : <NativeSelect disableUnderline inputProps={{ 'aria-label': 'Project' }} value={settings.projectId ?? ''} disabled={locked}
             sx={{ minWidth: 0, maxWidth: '100%', '& select': { textOverflow: 'ellipsis' } }}
             onChange={(event) => launcher.setSettings({ projectId: event.target.value || undefined, checkoutId: undefined })}>
-            <option value="">No project</option>{launcher.machine?.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+            <option value="">No project</option>{launcher.projectChoices.map(project => <option key={project.id} value={project.id}>
+              {project.name}{project.archivedAt ? ' (archived)' : ''}</option>)}
           </NativeSelect>}
         {targetDetails && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{targetDetails}</Typography>}
       </Box>

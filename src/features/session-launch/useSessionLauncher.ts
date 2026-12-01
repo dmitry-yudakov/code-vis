@@ -57,6 +57,7 @@ export function useSessionLauncher(options: LauncherOptions) {
   const draft = state.draft;
   const machine = options.machines.find((entry) => entry.machine.id === draft?.settings.machineId);
   const selectedProject = draft?.settings.codeai ? selfProject : machine?.projects.find((project) => project.id === draft?.settings.projectId);
+  const projectChoices = machine?.projects.filter(project => !project.archivedAt || project.id === draft?.settings.projectId) ?? [];
   const providers = draft?.settings.execution === 'docker' && machine?.machine.kind === 'local'
     ? options.executions?.docker.providers : machine?.machine.kind === 'local' ? options.executions?.local.providers ?? machine.providers : machine?.providers;
   const health = draft && providers?.[draft.settings.provider];
@@ -128,7 +129,8 @@ export function useSessionLauncher(options: LauncherOptions) {
     }
     if (requested?.projectId && !target?.projects.some((project) => project.id === requested.projectId)) return;
     // Keep an unavailable saved target visible and blocked until the user chooses another machine.
-    const settings = defaults(target ?? (!requested ? props.current.machines[0] : undefined), target?.projects.some((project) => project.id === projectId) ? projectId : undefined);
+    const targetProject = target?.projects.find(project => project.id === projectId);
+    const settings = defaults(target ?? (!requested ? props.current.machines[0] : undefined), requested || !targetProject?.archivedAt ? targetProject?.id : undefined);
     if (settings) {
       if (machineId) settings.machineId = machineId;
       initialSettings.current = structuredClone(settings);
@@ -303,7 +305,7 @@ export function useSessionLauncher(options: LauncherOptions) {
       level: machine?.securityLevel, mode: draft.settings.mode, choice: draft.settings.instructions }) : undefined;
   const blocked = state.busy || state.preparing || state.voicePending || !draft || (!autocloseOnly && machine?.machine.state !== 'online')
     || (!state.frozen && Boolean(blocker));
-  return { ...state, opener, availabilityError, blocker, hasDraftChanges, isOpen: state.open, dockerOffered: Boolean(options.executions?.docker.enabled), availability, machines: options.machines, machine, providers, modes, health, reports, selectedProject, checkoutChoice,
+  return { ...state, opener, availabilityError, blocker, hasDraftChanges, isOpen: state.open, dockerOffered: Boolean(options.executions?.docker.enabled), availability, machines: options.machines, machine, providers, modes, health, reports, selectedProject, projectChoices, checkoutChoice,
     hasContent, autocloseOnly, fallbackText, canSubmit: !blocked, settingsLocked: state.frozen || state.busy || Boolean(attempt.current?.session),
     turnSettingsLocked: state.frozen || state.busy,
     createdSession: attempt.current?.session, refreshAvailability, open, openForProject, openForObserver, openCodeAi, close: () => { captureGeneration.current++; if (current.current.preparing && !current.current.draft && !current.current.busy) { generation.current++; patch({ preparing: false }); } patch({ open: false }); }, clear,

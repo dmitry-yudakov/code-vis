@@ -132,6 +132,7 @@ export interface DurableProject {
   repositories: RepositoryBinding[];
   /** Image in one of this project's repositories, relative to its checkout root. */
   logo?: { repositoryId: string; path: string };
+  archivedAt?: string;
   createdAt: string;
   updatedAt: string;
 }

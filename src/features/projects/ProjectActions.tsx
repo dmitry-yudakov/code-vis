@@ -6,7 +6,7 @@ import MenuItem from '@mui/material/MenuItem';
 import { useId, useState } from 'react';
 import { ShellIcon } from '@/features/shell/ShellIcon';
 
-export type ProjectAction = 'rename' | 'delete';
+export type ProjectAction = 'rename' | 'archive' | 'restore' | 'delete';
 
 export function ProjectActions({ name, disabled, onAction }: {
   name: string;
@@ -29,6 +29,7 @@ export function ProjectActions({ name, disabled, onAction }: {
     <Menu anchorEl={anchor} open={Boolean(anchor) && !disabled} onClose={() => { anchor?.focus(); setAnchor(null); }}
       disableRestoreFocus slotProps={{ list: { id: `${id}-menu`, 'aria-labelledby': id } }}>
       <MenuItem onClick={() => choose('rename')}>Rename project</MenuItem>
+      <MenuItem onClick={() => choose('archive')}>Archive project</MenuItem>
       <MenuItem onClick={() => choose('delete')}>Delete project</MenuItem>
     </Menu>
   </>;

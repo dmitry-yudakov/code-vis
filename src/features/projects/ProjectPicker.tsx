@@ -123,10 +123,12 @@ export function ProjectPicker({ projects, checkouts, machineId, value, disabled,
 }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
-  const selectedIndex = projects.findIndex(project => project.id === value);
-  const selected = projects[selectedIndex];
+  const activeProjects = projects.filter(project => !project.archivedAt);
+  const selected = projects.find(project => project.id === value);
+  const selectedName = selected ? `${selected.name}${selected.archivedAt ? ' (archived)' : ''}` : 'No project';
+  const selectedIndex = activeProjects.findIndex(project => project.id === value);
   const firstWarmupRow = Math.max(0, selectedIndex + 1 - PICKER_LOGO_WARMUP_ROWS);
-  const warmupSources = projects.slice(firstWarmupRow, firstWarmupRow + PICKER_LOGO_WARMUP_ROWS)
+  const warmupSources = activeProjects.slice(firstWarmupRow, firstWarmupRow + PICKER_LOGO_WARMUP_ROWS)
     .filter(project => project !== selected).map(project => projectLogoSource(project, apiBase));
   const checkoutById = useMemo(() => new Map(checkouts.map(checkout => [checkout.id, checkout])), [checkouts]);
 
@@ -135,19 +137,20 @@ export function ProjectPicker({ projects, checkouts, machineId, value, disabled,
     {selected && <ProjectLogoButton project={selected} apiBase={apiBase} disabled={disabled} onClick={() => onLogo(selected)} />}
     {!disabled && <ProjectLogoWarmup sources={warmupSources} />}
     <DesktopPopover className="project-search-picker" triggerClassName="project-search-trigger" disabled={disabled}
-      label={`Project: ${selected?.name || 'No project'}`} width={390} placement="bottom-start" shortcutKey={shortcut ? 'k' : undefined}
+      label={`Project: ${selectedName}`} width={390} placement="bottom-start" shortcutKey={shortcut ? 'k' : undefined}
       focusOnKeyboardOpen
-      summary={<><span>{selected?.name || 'No project'}</span><ShellIcon name="chevronDown" /></>}>
+      summary={<><span>{selectedName}</span><ShellIcon name="chevronDown" /></>}>
       {(close) =>
         <ProjectSearch options={[
           { key: 'loose', name: 'No project', detail: 'Loose sessions', current: !value, open: () => { onChange(undefined); close(); } },
-          ...projects.map(project => ({
+          ...activeProjects.map(project => ({
             key: project.id, name: project.name, current: project.id === value,
             checkout: projectCheckout(project, machineId, checkoutById),
             open: () => { onChange(project.id); close(); },
             logoButton: <ProjectLogoButton project={project} apiBase={apiBase} loading="lazy" onClick={() => { close(); onLogo(project); }} />,
             actions: <>
               <IconButton type="button" aria-label={`Rename ${project.name}`} onClick={() => { close(); onManage(project, 'rename'); }}>✎</IconButton>
+              <IconButton type="button" aria-label={`Archive ${project.name}`} title="Archive project" onClick={() => { close(); onManage(project, 'archive'); }}><ShellIcon name="archive" /></IconButton>
               <IconButton type="button" aria-label={`Delete ${project.name}`} onClick={() => { close(); onManage(project, 'delete'); }}>×</IconButton>
             </>,
           })),
@@ -183,7 +186,7 @@ export function ArenaProjectPicker({ machines, shortcut, preloadLogos, onOpen }:
   const onlineMachines = machines.filter(({ machine }) => machine.state === 'online');
   const warmupSources = preloadLogos ? onlineMachines.flatMap(({ machine, projects }) => {
     const apiBase = machineApiBase(machine.id, localMachineId);
-    return projects.slice(0, PICKER_LOGO_WARMUP_ROWS).map(project => projectLogoSource(project, apiBase));
+    return projects.filter(project => !project.archivedAt).slice(0, PICKER_LOGO_WARMUP_ROWS).map(project => projectLogoSource(project, apiBase));
   }).slice(0, PICKER_LOGO_WARMUP_ROWS) : [];
   return <>
     {preloadLogos && <ProjectLogoWarmup sources={warmupSources} />}
@@ -193,7 +196,7 @@ export function ArenaProjectPicker({ machines, shortcut, preloadLogos, onOpen }:
       {close => <ProjectSearch options={onlineMachines.flatMap(({ machine, projects, checkouts }) => {
         const apiBase = machineApiBase(machine.id, localMachineId);
         const checkoutById = new Map(checkouts.map(checkout => [checkout.id, checkout]));
-        return projects.map(project => ({
+        return projects.filter(project => !project.archivedAt).map(project => ({
           key: `${machine.id}:${project.id}`, name: project.name,
           detail: machines.length > 1 ? machine.label : undefined,
           checkout: projectCheckout(project, machine.id, checkoutById),

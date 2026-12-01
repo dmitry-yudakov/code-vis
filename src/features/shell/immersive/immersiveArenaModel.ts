@@ -1,5 +1,5 @@
 import {
-  buildMultiMachineInbox, groupArenaSessions,
+  activeProjectView, buildMultiMachineInbox, groupArenaSessions,
   type ArenaAttentionItem, type ArenaSessionState, type DeviceArenaState,
 } from '@/features/arena/arenaModel';
 import type { ArenaMachineSnapshot, ArenaSessionSummary } from '@/shared/types';
@@ -41,7 +41,7 @@ function choice(machine: ArenaMachineSnapshot, item: ArenaSessionSummary): Immer
 function sessionRows(machines: readonly ArenaMachineSnapshot[], archived: boolean, now: number): ImmersiveArenaRow[] {
   return machines.flatMap((machine) => groupArenaSessions(
     machine.projects,
-    archived ? machine.archivedSessions : machine.sessions,
+    archived ? machine.archivedSessions : activeProjectView(machine).sessions,
     machine.runs,
     machine.machine.state === 'online', machine.snapshotFresh !== false,
     false, undefined, now,

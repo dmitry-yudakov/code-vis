@@ -39,7 +39,8 @@ export async function queueProject(config: AppConfig, grant: McpGrant) {
   if (!grant.queueProjectId) throw new McpError('forbidden', 'A project queue grant is required.', 403);
   const store = getSessionStore(config.dataDir, config.hostLabel);
   const project = await store.getProject(grant.queueProjectId);
-  return { id: project.id, name: project.name, bindingToken: projectBindingsFingerprint(project), repositories: project.repositories };
+  return { id: project.id, name: project.name, archivedAt: project.archivedAt ?? null,
+    bindingToken: projectBindingsFingerprint(project), repositories: project.repositories };
 }
 
 async function reviewBinding(config: AppConfig, grant: McpGrant, request: McpQueueSession) {

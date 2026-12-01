@@ -37,6 +37,8 @@ export const activityLabels = {
   'run.mode': 'Run mode change accepted',
   'project.create': 'Project created',
   'project.update': 'Project updated',
+  'project.archive': 'Project archived',
+  'project.restore': 'Project restored',
   'project.delete': 'Project deleted',
   'git.branch': 'Branch switch accepted',
   'git.stage': 'Files staged',

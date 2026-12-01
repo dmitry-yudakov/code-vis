@@ -210,6 +210,8 @@ describe('scoped running-server MCP bridge', () => {
     const store = getSessionStore(getConfig().dataDir); const p = await store.createProject('Empty', []);
     const a = await store.createSession({ provider: 'codex' }); const b = await store.createSession({ provider: 'claude', projectId: p.id });
     const projects = await call('list_projects'); expect(projects.body.rows[0]).toMatchObject({ id: p.id, activeSessions: 1 });
+    const archived = await store.setProjectArchived(p.id, p.revision, true);
+    expect((await call('list_projects')).body.rows[0]).toMatchObject({ id: p.id, archivedAt: archived.archivedAt, activeSessions: 1 });
     const first = await call('list_sessions', { limit: 1 }); expect(first.body.total).toBe(2);
     await store.archiveSession(b.id, b.revision);
     const next = await call('list_sessions', { limit: 1, cursor: first.body.nextCursor });

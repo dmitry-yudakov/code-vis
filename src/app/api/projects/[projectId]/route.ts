@@ -36,6 +36,10 @@ export async function PATCH(request: Request, context: ProjectRouteContext): Pro
     const { projectId } = await context.params;
     const config = getConfig();
     const store = getSessionStore(config.dataDir, config.hostLabel);
+    if ('archived' in parsed.data) {
+      const project = await store.setProjectArchived(projectId, parsed.data.expectedRevision, parsed.data.archived, await webActor(request));
+      return safeJsonResponse({ project });
+    }
     if (parsed.data.repositories) {
       const host = await store.host();
       const registry = getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth);

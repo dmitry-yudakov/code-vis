@@ -782,8 +782,12 @@ machine and then by project. The security notice can be dismissed; this device r
 choice for this machine and security level. **More → Machine settings** keeps security details,
 Docker controls, and global-instructions defaults available. Available Docker provider updates
 appear as a count on the More gear, including while a conversation is open.
-Each project heading has a three-dot menu with **Rename project** and **Delete project**; these
-actions are also available in the workspace's project picker. Deleting a project keeps repository
+Each project heading has a three-dot menu with **Rename project**, **Archive project** and
+**Delete project**. The workspace’s project picker offers the same actions. Archiving takes the
+project and its conversations out of Active. Existing links still open, and running conversations
+can still request approval in Inbox. To bring the project back, choose **Arena → Archived → Restore
+project**. Its repositories, drafts and each conversation’s active, benched or archived state are kept.
+Deleting a project keeps repository
 files and moves its active, benched, and archived conversations to **No project**. Deletion waits for active
 conversations to finish.
 Cards show Idle, Running, Needs you, Queued, or Failed state plus their repositories, agents, and
