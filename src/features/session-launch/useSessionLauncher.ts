@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ArenaMachineSnapshot, DurableProject, ExecutionHealth, PublicSession } from '@/shared/types';
+import type { ArenaMachineSnapshot, DrawingMark, DurableProject, ExecutionHealth, PublicSession } from '@/shared/types';
 import type { CodeAiSessionAvailability, PreparedCodeAiContext } from '@/shared/codeAiSession';
 import { nativeClaudeIsolationIssue } from '@/shared/globalInstructions';
 import { offeredModelSelection } from '@/shared/modelChoices';
@@ -11,6 +11,7 @@ import { validateTextFiles, type TextFile } from '@/shared/textFiles';
 import { autocloseCommand } from '@/features/conversation/chatCommands';
 import { prepareTextFile } from '@/features/conversation/textFiles';
 import { prepareImage, type PendingImage } from '@/features/conversation/imageAttachments';
+import { prepareImageForSend } from '@/features/diagram/annotations/imageCanvas';
 import { worktreeChoice } from '@/features/conversation/worktreeChoice';
 import { worktreeCreationError } from '@/features/conversation/worktreeCreationError';
 import { useImmersiveReports } from '@/features/reports/useImmersiveReports';
@@ -226,6 +227,10 @@ export function useSessionLauncher(options: LauncherOptions) {
     } catch (error) { if (serial === generation.current) patch({ error: error instanceof Error ? error.message : 'Could not attach files.' }); }
     finally { if (serial === generation.current) patch({ preparing: false }); }
   };
+  const setImageMarks = (id: string, marks: DrawingMark[]) => {
+    const images = current.current.draft?.images;
+    if (images) edit({ images: images.map(item => item.id === id ? { ...item, marks } : item) });
+  };
   const attachReport = (id: string) => {
     const draft = current.current.draft;
     if (!draft || draft.reportIds.includes(id)) return;
@@ -243,7 +248,7 @@ export function useSessionLauncher(options: LauncherOptions) {
     generation.current++; captureGeneration.current++; attempt.current = undefined; setSelfProject(undefined);
     patch({ draft: undefined, error: undefined, submitFailed: false, targetNotice: undefined, preparing: false, voicePending: false, open: false });
   };
-  const submit = async (start?: { waitForCheckout: boolean }) => {
+  const submit = async (start?: { waitForCheckout?: boolean; openAfterStart?: boolean }) => {
     const setup = current.current;
     if (!setup.draft || setup.busy || setup.preparing || setup.voicePending || !props.current.localMachineId) return;
     if (!setup.frozen) {
@@ -260,17 +265,24 @@ export function useSessionLauncher(options: LauncherOptions) {
     const backgroundQueue = Boolean(draft.settings.waitForCheckout && !current.current.inline);
     const serial = generation.current; const origin = props.current.origin;
     props.current.onSubmit();
-    if (!attempt.current) attempt.current = { settings: structuredClone(draft.settings), content: { text: draft.text,
-      images: draft.images.map(({ dataUrl }) => ({ dataUrl })), files: structuredClone(draft.files), reportIds: [...draft.reportIds] },
-      creationRequestId: createUuid(), messageId: createUuid() };
-    else attempt.current.content = { text: draft.text, images: draft.images.map(({ dataUrl }) => ({ dataUrl })), files: structuredClone(draft.files), reportIds: [...draft.reportIds] };
     patch({ busy: true, frozen: true, error: undefined, submitFailed: false, targetNotice: undefined, ...(backgroundQueue ? { open: false } : {}) });
     if (backgroundQueue) props.current.onQueuePending();
     try {
+      // Editing a rejected message clears messageAttempted. An unchanged retry reuses its encoded pixels.
+      if (!attempt.current || (!setup.frozen && !attempt.current.messageAttempted)) {
+        const images = await Promise.all(draft.images.map(prepareImageForSend)).catch((error: unknown) => {
+          throw new LaunchFailure(error instanceof Error ? error.message : 'Could not prepare the attached image.', true);
+        });
+        if (generation.current !== serial) return;
+        const content = { text: draft.text, images: images.map(({ dataUrl }) => ({ dataUrl })), files: draft.files, reportIds: draft.reportIds };
+        if (attempt.current) attempt.current.content = content;
+        else attempt.current = { settings: structuredClone(draft.settings), content, creationRequestId: createUuid(), messageId: createUuid() };
+      }
       const result = await launchSession(attempt.current, props.current.localMachineId, fetch, (session) => { if (generation.current === serial) props.current.onCreated(session, draft.settings); });
       if (generation.current !== serial) return;
-      const autoOpen = (!result.started || current.current.inline === true) && current.current.open && props.current.origin === origin;
-      props.current.onResult(result, draft.settings, autoOpen);
+      const autoOpen = (!result.started || current.current.inline || (start?.openAfterStart && !backgroundQueue))
+        && current.current.open && props.current.origin === origin;
+      props.current.onResult(result, draft.settings, Boolean(autoOpen));
       attempt.current = undefined; generation.current++; captureGeneration.current++;
       patch({ open: false, busy: false, preparing: false, voicePending: false, frozen: false, draft: undefined, targetNotice: undefined, outcome: { ...result, settings: draft.settings } });
     } catch (error) {
@@ -309,7 +321,7 @@ export function useSessionLauncher(options: LauncherOptions) {
     hasContent, autocloseOnly, fallbackText, canSubmit: !blocked, settingsLocked: state.frozen || state.busy || Boolean(attempt.current?.session),
     turnSettingsLocked: state.frozen || state.busy,
     createdSession: attempt.current?.session, refreshAvailability, open, openForProject, openForObserver, openCodeAi, close: () => { captureGeneration.current++; if (current.current.preparing && !current.current.draft && !current.current.busy) { generation.current++; patch({ preparing: false }); } patch({ open: false }); }, clear,
-    setText: (text: string) => edit({ text }), setSettings, setVoicePending, addFiles,
+    setText: (text: string) => edit({ text }), setSettings, setVoicePending, addFiles, setImageMarks,
     removeFile: (index: number) => edit({ files: current.current.draft?.files.filter((_, i) => i !== index) ?? [] }),
     removeImage: (id: string) => edit({ images: current.current.draft?.images.filter((image) => image.id !== id) ?? [] }),
     attachReport, removeReport: (id: string) => edit({ reportIds: current.current.draft?.reportIds.filter((value) => value !== id) ?? [] }),

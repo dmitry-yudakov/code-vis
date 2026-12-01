@@ -832,11 +832,16 @@ Files are limited to four, 128 KiB each, 256 KiB per message, and 8 MiB saved pe
 binary, invalid UTF-8, and unsafe filenames are rejected without discarding valid attachments.
 The regular composer accepts the same text files, and Retry restores their exact text.
 
-An empty submission opens an idle conversation. Text or attachments start the first turn in the
-background while preserving your current task; an **Open session** toast and Arena lead to it.
-Evidence alone supplies a visible fallback instruction. Cancel retains setup in memory; Clear
-setup discards it. Setup evidence is separate from the current conversation and is not saved to
-browser storage. Retries retain the captured session/message IDs when delivery is uncertain.
+Choose **Expand setup** for more writing space, or click an attached image to open its full-screen
+drawing canvas. **Back to setup** keeps the drawing with the draft. You can close setup and reopen
+it on the same page to keep editing. **Discard draft** in Settings clears the draft.
+
+An empty submission opens an idle conversation. In compact setup, **Start in background** sends
+the first message and offers an **Open session** action. In full-size setup, **Start session**
+opens the conversation. Starting with an image and no typed text uses the fallback instruction
+shown below the composer. The first message includes any marks drawn on the image.
+Setup evidence stays in browser memory. Retries retain the captured session/message IDs when
+delivery is uncertain.
 A fresh Arena/Inbox snapshot marks an accepted Local instruction without an active or terminal run
 as **Execution status unavailable**; deliberate Retry explains that it may already have run.
 

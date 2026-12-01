@@ -420,6 +420,74 @@ async function imagePixels(page: Page, dataUrl: string, points: Array<[number, n
   }, { dataUrl, points });
 }
 
+test('expands a new session draft and sends its marked screenshot only after Start', async ({ page, request }, testInfo) => {
+  const { project } = await projectWith(request, `Setup canvas ${Date.now()}`, 'alpha');
+  await page.goto('/arena');
+  await page.getByRole('button', { name: `New session in ${project.name}`, exact: true }).click();
+  const setup = page.getByRole('dialog', { name: 'New session', exact: true });
+  const image = setup.getByRole('button', { name: 'Open image 1 on canvas' });
+  const created: string[] = [];
+  const turns: string[] = [];
+  page.on('request', req => {
+    if (req.method() === 'POST' && req.url().endsWith('/api/sessions')) created.push(req.url());
+    if (req.url().endsWith('/api/agent/message')) turns.push(req.postDataJSON().sessionId);
+  });
+  await setup.getByRole('textbox').fill('Review the mark');
+  await setup.getByRole('button', { name: 'Expand setup' }).click();
+  await expect(setup.getByRole('textbox')).toHaveValue('Review the mark');
+  expect((await setup.boundingBox())!.width).toBe(page.viewportSize()!.width);
+  await expect(setup.getByRole('button', { name: 'Start session', exact: true })).toBeVisible();
+  await setup.screenshot({ path: testInfo.outputPath('full-setup.png'), animations: 'disabled' });
+  await setup.getByRole('button', { name: 'Compact setup' }).click();
+  const file = await pngFile(page, testInfo.outputPath('setup.png'), 320, 200);
+  const secondFile = await pngFile(page, testInfo.outputPath('another.png'), 120, 80);
+  await setup.locator('input[type=file]').setInputFiles([file, secondFile]);
+  const second = setup.getByRole('button', { name: 'Open image 2 on canvas' });
+  const originalSecond = await second.locator('img').getAttribute('src');
+  await image.click();
+  const point = await drawOnImage(page);
+  await page.getByRole('dialog', { name: 'Image 1', exact: true }).screenshot({ path: testInfo.outputPath('marked-image.png') });
+  await page.getByRole('button', { name: 'Back to setup' }).click();
+  await expect(image).toContainText('1 mark');
+  await second.click();
+  await expect(page.getByRole('dialog', { name: 'Image 2', exact: true }).locator('.ink-layer')).toHaveAttribute('aria-label', 'Drawing layer with 0 marks');
+  await page.getByRole('button', { name: 'Back to setup' }).click();
+  await setup.getByRole('button', { name: 'Close setup' }).click();
+  await page.getByRole('button', { name: `New session in ${project.name}`, exact: true }).click();
+  await image.click();
+  await expect(page.locator('polyline[data-mark-id]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(setup.getByRole('textbox')).toHaveValue('Review the mark');
+  await expect(setup.getByLabel('Project', { exact: true })).toHaveValue(project.id);
+
+  await replaceEncoder(page, 'oversized');
+  await setup.getByRole('button', { name: 'Start session', exact: true }).click();
+  await expect(setup.getByRole('alert')).toBeVisible();
+  await expect(image).toContainText('1 mark');
+  expect(created).toHaveLength(0);
+  expect(turns).toHaveLength(0);
+  await restoreEncoder(page);
+  await page.route('**/api/agent/message', route => route.fulfill({ status: 400, json: { error: 'First message rejected.' } }), { times: 1 });
+  const rejected = page.waitForRequest('**/api/agent/message');
+  await setup.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(setup.getByRole('alert')).toHaveText('First message rejected.');
+  const originalPayload = (await rejected).postDataJSON();
+  await replaceEncoder(page, 'oversized');
+  const posted = page.waitForRequest('**/api/agent/message');
+  await setup.getByRole('button', { name: 'Retry', exact: true }).click();
+  const payload = (await posted).postDataJSON();
+  await restoreEncoder(page);
+  expect(payload).toEqual(originalPayload);
+  expect(payload.text).toBe('Review the mark');
+  expect(payload.imageAttachments).toHaveLength(2);
+  expect(payload.imageAttachments[1].dataUrl).toBe(originalSecond);
+  await expect(page).toHaveURL(new RegExp(payload.sessionId));
+  const [ink] = await imagePixels(page, payload.imageAttachments[0].dataUrl, [point]);
+  expect(ink).toEqual([198, 113, 57, 255]);
+  expect(created).toHaveLength(1);
+  expect(turns).toEqual([payload.sessionId, payload.sessionId]);
+});
+
 test('opens screenshot chips on the canvas, keeps ink per image and session, and sends the marked pixels', async ({ page, request }) => {
   test.setTimeout(90_000);
   const { project, session } = await projectWith(request, `Image canvas ${Date.now()}`, 'alpha');

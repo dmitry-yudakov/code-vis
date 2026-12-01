@@ -40,7 +40,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
       const transfer = new DataTransfer(); transfer.items.add(new File([bytes], 'screen.png', { type: 'image/png' }));
       element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
     });
-    await expect(dialog.getByRole('button', { name: 'Preview image 1' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Open image 1 on canvas' })).toBeVisible();
     await dialog.getByRole('button', { name: 'Attach', exact: true }).click();
     await expect(page.getByRole('menuitem', { name: 'Files or screenshot…', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
@@ -51,7 +51,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     await expect(shortcut).toBeFocused();
     await shortcut.click();
     await expect(message).toHaveValue('Review this screenshot');
-    await expect(dialog.getByRole('button', { name: 'Preview image 1' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Open image 1 on canvas' })).toBeVisible();
     await expect(settings).toHaveAttribute('aria-expanded', 'false');
     await settings.click();
     await page.screenshot({ path: testInfo.outputPath('settings.png'), animations: 'disabled' });
@@ -59,7 +59,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     await expect(dialog).toBeHidden();
     await shortcut.click();
     await expect(message).toHaveValue('');
-    await expect(dialog.getByRole('button', { name: 'Preview image 1' })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Open image 1 on canvas' })).toHaveCount(0);
     expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   });
 }

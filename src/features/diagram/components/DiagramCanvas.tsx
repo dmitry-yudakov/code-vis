@@ -108,9 +108,9 @@ export function DiagramCanvas({
   initialMarks: DrawingMark[];
   initialView?: CanvasViewState;
   onMarksChange(marks: DrawingMark[]): void;
-  onViewChange(view: CanvasViewState): void;
-  onSnapshot(snapshot?: Snapshot): void;
-  onArtifactError(status: 'parse-error' | 'render-error', error: string): void;
+  onViewChange?(view: CanvasViewState): void;
+  onSnapshot?(snapshot?: Snapshot): void;
+  onArtifactError?(status: 'parse-error' | 'render-error', error: string): void;
 }) {
   const image = target.kind === 'image' ? target.image : undefined;
   const canvasId = target.kind === 'image' ? target.image.id : canvasTargetId(target);
@@ -194,7 +194,7 @@ export function DiagramCanvas({
     reportedRef.current = true;
     onMarksChange(state.marks);
   }, [state.marks, onMarksChange]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => onViewChange({ zoom, pan, fitted }), [fitted, onViewChange, pan, zoom]);
+  useEffect(() => onViewChange?.({ zoom, pan, fitted }), [fitted, onViewChange, pan, zoom]);
 
   const imageSnapshot = useMemo(() => image ? imageCanvasSnapshot(image) : undefined,
     [image?.dataUrl, image?.width, image?.height]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -203,10 +203,10 @@ export function DiagramCanvas({
     let current = true;
     setRenderError(undefined);
     setSnapshot(undefined);
-    onSnapshot(undefined);
+    onSnapshot?.(undefined);
     if (imageSnapshot) {
       setSnapshot(imageSnapshot);
-      onSnapshot(imageSnapshot);
+      onSnapshot?.(imageSnapshot);
       return;
     }
     if (sketchSheet) {
@@ -216,19 +216,19 @@ export function DiagramCanvas({
         viewBox: sketchSheet.split(' ').map(Number) as [number, number, number, number],
       };
       setSnapshot(sheet);
-      onSnapshot(sheet);
+      onSnapshot?.(sheet);
       return;
     }
     if (!artifact || artifact.status !== 'ready') return;
     void renderMermaid(`codeai-${artifact.id.replaceAll('-', '')}`, artifact.source, theme).then((result) => {
       if (!current) return;
       setSnapshot(result);
-      onSnapshot(result);
+      onSnapshot?.(result);
     }).catch((error: unknown) => {
       if (!current) return;
       const message = error instanceof Error ? error.message.replaceAll(/\s+/g, ' ').slice(0, 300) : 'Mermaid could not render this diagram.';
       setRenderError(message);
-      onArtifactError('parse-error', message);
+      onArtifactError?.('parse-error', message);
     });
     return () => { current = false; };
   }, [artifact?.id, artifact?.source, artifact?.status, sketchSheet, imageSnapshot, theme, onArtifactError, onSnapshot]);
@@ -305,6 +305,7 @@ export function DiagramCanvas({
   useEffect(() => {
     const shortcuts: Record<string, DrawingTool> = { v: 'pointer', h: 'pan', p: 'pen', r: 'rectangle', a: 'arrow', t: 'text', e: 'eraser' };
     const keydown = (event: KeyboardEvent) => {
+      if (shellRef.current?.closest('[inert], [aria-hidden="true"]')) return;
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       if (event.key === 'Escape') {
         cancelResize();

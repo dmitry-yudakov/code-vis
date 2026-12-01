@@ -389,7 +389,7 @@ for (const theme of ['light', 'dark']) test(`${theme}: setup Enter starts a file
   await expect(dialog.getByRole('img')).toHaveCount(1);
   await input.fill('Fix the reported issue');
   await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeInViewport();
-  const preview = dialog.getByRole('button', { name: 'Preview image 1' });
+  const preview = dialog.getByRole('button', { name: 'Open image 1 on canvas' });
   const previewBounds = (await preview.boundingBox())!;
   const thumbnail = (await preview.locator('img').boundingBox())!;
   expect(thumbnail.x + thumbnail.width).toBeLessThanOrEqual(previewBounds.x + previewBounds.width + 1);
@@ -609,7 +609,7 @@ test('narrow setup retains valid files and guards Shift Enter, composition, repe
   ]);
   await expect(dialog).toContainText('good.txt'); await expect(dialog.getByRole('alert')).toContainText('bad.txt');
   const box = (await dialog.boundingBox())!; expect(box.width).toBeLessThanOrEqual(390); expect(box.x).toBeGreaterThanOrEqual(0);
-  await expect(dialog.getByRole('button', { name: 'Retry', exact: true })).toBeInViewport();
+  await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeInViewport();
   await dialog.getByRole('textbox').fill('Keep this message'); await dialog.getByRole('textbox').press('Shift+Enter');
   await expect(dialog.getByRole('textbox')).toHaveValue('Keep this message\n');
   let creates = 0; page.on('request', (req) => { if (req.url().endsWith('/api/sessions') && req.method() === 'POST') creates++; });

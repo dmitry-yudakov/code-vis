@@ -310,7 +310,7 @@ test('keyboard opening keeps exactly one composer picker visible', async ({ page
   finally { await page.mouse.up(); }
 });
 
-for (const theme of ['light', 'dark'] as const) test(`loading controls, long models and image preview ${theme}`, async ({ page }) => {
+for (const theme of ['light', 'dark'] as const) test(`loading controls, long models and setup image canvas ${theme}`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.addInitScript((appearance) => { localStorage.clear(); localStorage.setItem('code-ai:theme', appearance); }, theme);
   let release!: () => void;
@@ -353,11 +353,13 @@ for (const theme of ['light', 'dark'] as const) test(`loading controls, long mod
     element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
   });
   await expect(setup.locator('.attachment-chip.image')).toBeVisible();
-  await setup.getByRole('button', { name: 'Preview image 1' }).click();
-  await setup.locator('.session-setup-preview img').scrollIntoViewIfNeeded();
-  await expect(setup.locator('.session-setup-preview img')).toBeInViewport();
-  await expectScreenshot(setup, `preview-${theme}-360.png`);
+  await setup.getByRole('button', { name: 'Open image 1 on canvas' }).click();
+  const editor = page.getByRole('dialog', { name: 'Image 1', exact: true });
+  await expect(editor.locator('.mermaid-layer image')).toBeInViewport();
+  await expect(editor.getByRole('button', { name: 'Pen (P)' })).toBeInViewport();
+  await editor.screenshot({ path: testInfo.outputPath('setup-canvas.png') });
+  await expectScreenshot(editor, `setup-canvas-${theme}-360.png`);
   await page.keyboard.press('Escape');
-  await expect(setup.locator('.session-setup-preview')).toHaveCount(0);
+  await expect(editor).toHaveCount(0);
   await expect(setup).toBeVisible();
 });

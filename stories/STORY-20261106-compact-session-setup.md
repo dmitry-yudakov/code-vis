@@ -116,3 +116,26 @@ including a selected model on phone and expanded Settings. Independent read-only
 production issues. No provider execution or launch protocol changed.
 
 The running application has not been rebuilt or restarted; real-provider checks were not run.
+
+## Full-size setup and screenshot drawing — December 1
+
+**Status:** Shipped
+
+Expand a quick-creation draft to write a longer first message. Selecting a screenshot opens the
+same full-size draft directly on its drawing canvas. The launcher owns the draft until submission.
+
+- [x] Switching size, opening the canvas and returning to setup preserve the draft and create zero sessions.
+- [x] The user can draw on a screenshot, close and reopen setup, and send the marked pixels once.
+- [x] Failed preparation retains editable ink. Retrying an unchanged rejected message uses its original session, message ID and image bytes.
+- [x] Starting from full-size setup opens the new conversation. Compact launches and queued submissions keep their existing behavior.
+
+The view switch and canvas live in `src/features/session-launch/SessionSetupDialog.tsx:87`.
+The launcher prepares marked images before creating the session in
+`src/features/session-launch/useSessionLauncher.ts:251`. Verify with the new-session draft journey
+in `e2e/images.spec.ts:423`, the inline focus check in `e2e/chat-commands.spec.ts:288`, and the
+compact, queued and mobile setup regressions.
+
+Verification passed on the isolated production build with 43 focused unit checks, 21 Chrome
+journeys and TypeScript. The new browser case failed on the previous build at the missing expand
+button. It now checks the delivered ink color, an untouched second attachment and exact retries.
+Desktop and phone screenshots were inspected, and the independent review findings were resolved.
