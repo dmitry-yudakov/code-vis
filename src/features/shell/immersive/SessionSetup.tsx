@@ -57,9 +57,9 @@ export function SessionSetup({ launcher, theme, onCapture, onController }: {
       `Model: ${settings?.modelSelection.model ?? 'Default'}`, `Effort: ${settings?.modelSelection.effort ?? 'Default'}`,
       settings?.execution === 'docker' ? 'Docker Agent edits directly without individual approvals.' : ''].join('\n\n')
     : [launcher.autocloseOnly ? 'Apply auto-close for this setup.'
-      : launcher.hasContent ? 'Start in background; keep this workspace open.' : 'An empty submission opens the new conversation.',
+      : launcher.hasContent ? 'Start in background; keep this workspace open.' : 'Enter a first message.',
       settings?.allowAgentArchive !== undefined ? `Auto-close ${settings.allowAgentArchive ? 'enabled' : 'disabled'}.` : '',
-      launcher.fallbackText || 'Type with the headset keyboard, or dictate and review your words.'].filter(Boolean).join('\n\n'));
+      'Type with the headset keyboard, or dictate and review your words.'].filter(Boolean).join('\n\n'));
   const text = settings ? `${launcher.machine?.machine.label ?? 'Offline'} · ${launcher.selectedProject?.name ?? settings.checkoutId ?? 'No project'} · ${settings.execution} · ${settings.provider} · ${settings.mode}\n\n${detail}` : detail;
   const surface = useTextureResource((ledger) => ({ geometry: ledger.trackGeometry(new THREE.PlaneGeometry(1.52, 1.92)),
     material: ledger.trackMaterial(new THREE.MeshBasicMaterial({ color: immersiveTheme[theme].raised, toneMapped: false })) }), [theme]);
@@ -88,7 +88,8 @@ export function SessionSetup({ launcher, theme, onCapture, onController }: {
     if (action === 'open') return launcher.busy;
     if (action === 'submit') return !launcher.canSubmit;
     if (action === 'clear') return launcher.busy || launcher.frozen;
-    if (['machine', 'project', 'repository', 'execution'].includes(action) && settings?.codeai) return true;
+    if (['machine', 'project', 'repository', 'execution'].includes(action) && (settings?.codeai || settings?.source)) return true;
+    if (['checkout', 'provider', 'instructions'].includes(action) && settings?.source) return true;
     if (['mode', 'model', 'effort'].includes(action)) return launcher.turnSettingsLocked;
     if (['machine', 'project', 'repository', 'execution', 'checkout', 'provider', 'instructions'].includes(action)) return locked;
     if (action === 'capture') return launcher.captureToken() === undefined;

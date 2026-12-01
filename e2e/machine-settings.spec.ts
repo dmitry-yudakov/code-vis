@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { fetchArenaSnapshot, fulfillArenaSnapshot } from './arena-stream';
 import { expect, test } from './arena-stream';
 import { openMachineSettings } from './machine-settings';
@@ -92,7 +93,7 @@ test('new-session forms hide global instructions in their settings', async ({ pa
   await expect(setup.getByLabel('Global instructions')).toBeHidden();
   await setup.getByRole('button', { name: 'Settings', exact: true }).click();
   await setup.getByLabel('Global instructions').selectOption('isolated');
-  await setup.getByRole('button', { name: 'Create and open' }).click();
+  await startWithMessage(page, 'Review this project.');
   await expect(setup).toBeHidden();
   await page.locator('.new-session-menu > button').click();
   const form = page.locator('.desktop-picker-paper:visible');

@@ -145,7 +145,7 @@ for (const mode of ['text', 'Voice', 'Live voice'] as const) {
       await observer.getByRole('button', { name: 'Ask', exact: true }).click();
     } else await observer.getByRole('button', { name: mode, exact: true }).click();
     const setup = page.getByRole('dialog', { name: 'New session', exact: true });
-    const first = setup.getByRole('textbox', { name: 'First message (optional)' });
+    const first = setup.getByRole('textbox', { name: 'First message' });
     await expect(first).toHaveValue(text);
     await expect(setup.getByLabel('Project', { exact: true })).toHaveValue(project.id);
     await expect(observer).toBeHidden();
@@ -176,7 +176,7 @@ test('Observer preserves an edited setup draft when another new session is reque
   const newSession = page.getByRole('button', { name: `New session in ${project.name}`, exact: true });
   await newSession.click();
   const setup = page.getByRole('dialog', { name: 'New session', exact: true });
-  const first = setup.getByRole('textbox', { name: 'First message (optional)' });
+  const first = setup.getByRole('textbox', { name: 'First message' });
   await first.fill('Keep the existing setup draft.');
   await setup.getByRole('button', { name: 'Close setup', exact: true }).click();
   const observer = await open(page);

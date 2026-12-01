@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { sessionTab, selectedSessionId } from './session-tabs';
 import { expect, test } from '@playwright/test';
 import { openMachineSettings } from './machine-settings';
@@ -52,18 +53,22 @@ test('Docker can be enabled without restarting, persists on reload, and disablin
   expect((await (await request.get('/api/health')).json()).executions.docker.enabled).toBe(true);
   await dialog.getByRole('button', { name: 'Close settings' }).click();
   await page.getByRole('button', { name: 'New session', exact: true }).click();
-  const execution = page.getByRole('combobox', { name: 'Execution', exact: true });
+  const create = page.getByRole('dialog', { name: 'New session', exact: true });
+  await create.getByRole('button', { name: 'Settings', exact: true }).click();
+  await create.getByRole('textbox', { name: 'First message' }).fill('Inspect this checkout.');
+  await create.getByLabel('Repository', { exact: true }).selectOption({ label: 'alpha' });
+  const execution = create.getByRole('combobox', { name: 'Execution', exact: true });
   await expect(execution).toHaveValue('local');
   await execution.selectOption('docker');
-  await expect(page.getByRole('button', { name: 'Create and open' })).toBeDisabled();
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Start in background' })).toBeDisabled();
+  await create.getByRole('button', { name: 'Close setup', exact: true }).click();
   await openMachineSettings(page);
   await toggle.click();
   await expect(toggle).not.toBeChecked();
   await dialog.getByRole('button', { name: 'Close settings' }).click();
   await page.getByRole('button', { name: 'New session', exact: true }).click();
   await expect(execution).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Create and open' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Start in background' })).toBeEnabled();
   const rejected = await request.post('/api/sessions', { data: { provider: 'claude', execution: 'docker' } });
   expect(rejected.status()).toBe(409);
   await page.reload();
@@ -100,16 +105,20 @@ test('Docker creation explains direct edits and an unavailable backend cannot cr
   });
   await page.goto('/arena');
   await page.getByRole('button', { name: 'New session', exact: true }).click();
-  const execution = page.getByRole('combobox', { name: 'Execution', exact: true });
+  const create = page.getByRole('dialog', { name: 'New session', exact: true });
+  await create.getByRole('button', { name: 'Settings', exact: true }).click();
+  await create.getByRole('textbox', { name: 'First message' }).fill('Inspect this checkout.');
+  await create.getByLabel('Repository', { exact: true }).selectOption({ label: 'alpha' });
+  const execution = create.getByRole('combobox', { name: 'Execution', exact: true });
   await expect(execution).toHaveValue('local');
   await execution.selectOption('docker');
   await expect(page.getByText('Agent edits this repository directly and runs commands without individual approvals. Mounted files, including ignored files, are accessible.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create and open' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Start in background' })).toBeDisabled();
   await expect(page.getByRole('dialog', { name: 'New session', exact: true }).getByText('Docker is unavailable or has not been provisioned.', { exact: true })).toBeVisible();
   await execution.selectOption('local');
-  await expect(page.getByRole('button', { name: 'Create and open' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Start in background' })).toBeEnabled();
   ready = true;
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
+  await create.getByRole('button', { name: 'Close setup', exact: true }).click();
   const dialog = await openMachineSettings(page);
   const settings = page.getByRole('region', { name: 'Docker execution', exact: true });
   await settings.getByRole('button', { name: 'Check again' }).click();
@@ -120,7 +129,7 @@ test('Docker creation explains direct edits and an unavailable backend cannot cr
   await execution.selectOption('docker');
   await page.getByRole('dialog').getByLabel('Project', { exact: true }).selectOption('');
   await page.getByRole('dialog').getByLabel('Repository', { exact: true }).selectOption({ label: 'alpha' });
-  await expect(page.getByRole('button', { name: 'Create and open' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Start in background' })).toBeEnabled();
 });
 
 // Real session storage and binding admission, with only Docker execution/readiness represented by
@@ -141,6 +150,11 @@ async function continuation(scope: Scope, target: 'Docker' | 'Local') {
 
 async function continueIn(scope: Scope, target: 'Docker' | 'Local') {
   await (await continuation(scope, target)).click();
+  const page = 'page' in scope ? scope.page() : scope;
+  const setup = page.getByRole('dialog', { name: 'New session' });
+  await expect(setup.getByRole('textbox', { name: 'First message' })).toBeEmpty();
+  await expect(setup.getByRole('button', { name: 'Start session', exact: true })).toBeDisabled();
+  await startWithMessage(page, 'Continue reviewing the checkout.');
 }
 
 async function expectContinuationDisabled(scope: Scope, target: 'Docker' | 'Local') {
@@ -217,30 +231,33 @@ test('project creation offers Docker without a host provider and keeps the selec
   const readiness = { localAvailable: false, dockerReady: false };
   const { project, creations } = await dockerUiFixture(page, request, readiness);
   await page.goto(`/?project=${project.id}`);
-  const welcome = page.locator('.welcome-screen');
-  await expect(welcome.getByRole('heading', { level: 1 })).toContainText(project.name);
-  await expect(welcome.getByRole('button', { name: 'Create and open' })).toBeDisabled();
-  await welcome.getByRole('combobox', { name: 'Execution', exact: true }).selectOption('docker');
-  await expect(welcome.getByRole('button', { name: 'Open Docker setup' })).toBeVisible();
-  await expect(welcome.getByRole('button', { name: 'Create and open' })).toBeDisabled();
+  await page.locator('.new-session-menu > button').click();
+  const form = page.getByRole('form', { name: 'Create project session' });
+  await expect(form.getByRole('button', { name: 'Write first message' })).toBeDisabled();
+  await form.getByRole('combobox', { name: 'Execution', exact: true }).selectOption('docker');
+  await expect(form.getByRole('button', { name: 'Open Docker setup' })).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Write first message' })).toBeDisabled();
   readiness.dockerReady = true;
   await page.reload();
-  await welcome.getByRole('combobox', { name: 'Execution', exact: true }).selectOption('docker');
-  await expect(welcome.getByRole('group', { name: 'Provider', exact: true }).getByRole('button', { name: 'Claude', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await welcome.getByRole('button', { name: 'Create and open' }).click();
+  await page.locator('.new-session-menu > button').click();
+  await form.getByRole('combobox', { name: 'Execution', exact: true }).selectOption('docker');
+  await expect(form.getByRole('group', { name: 'Provider', exact: true }).getByRole('button', { name: 'Claude', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await form.getByRole('button', { name: 'Write first message' }).click();
+  await startWithMessage(page, 'Review this checkout.');
   const conversation = page.getByRole('complementary', { name: 'Conversation', exact: true });
   await expect(execution(conversation)).toHaveText('Docker');
   await expect(page.locator('.project-search-trigger')).toContainText(project.name);
-  expect(creations[0]).toEqual({ provider: 'claude', execution: 'docker', projectId: project.id, checkoutMode: 'current' });
+  expect(creations[0]).toMatchObject({ provider: 'claude', execution: 'docker', projectId: project.id, checkoutMode: 'current' });
   await expectContinuationDisabled(conversation, 'Local');
   await page.locator('.new-session-menu > button').click();
   const picker = page.locator('.desktop-picker-paper:visible');
   await expect(picker.getByRole('combobox', { name: 'Execution', exact: true })).toHaveValue('docker');
-  await expect(picker.getByRole('button', { name: 'Start session' })).toBeEnabled();
+  await expect(picker.getByRole('button', { name: 'Write first message' })).toBeEnabled();
   await picker.getByRole('combobox', { name: 'Execution', exact: true }).selectOption('local');
-  await expect(picker.getByRole('button', { name: 'Start session' })).toBeDisabled();
+  await expect(picker.getByRole('button', { name: 'Write first message' })).toBeDisabled();
   await picker.getByRole('combobox', { name: 'Execution', exact: true }).selectOption('docker');
-  await picker.getByRole('button', { name: 'Start session' }).click();
+  await picker.getByRole('button', { name: 'Write first message' }).click();
+  await startWithMessage(page, 'Review the current checkout.');
   await expect(page.getByRole('tablist', { name: 'Open session views', exact: true }).getByRole('tab')).toHaveCount(2);
   expect(creations[1].projectId).toBe(project.id);
   expect(creations[1].execution).toBe('docker');
@@ -250,7 +267,9 @@ test('project creation offers Docker without a host provider and keeps the selec
 test('continuation opens fresh sessions in both directions with an editable recap and preserves source drafts', async ({ page, request }) => {
   const { project, creations } = await dockerUiFixture(page, request);
   await page.goto(`/?project=${project.id}`);
-  await page.locator('.welcome-screen').getByRole('button', { name: 'Create and open' }).click();
+  await page.locator('.new-session-menu > button').click();
+  await page.getByRole('form', { name: 'Create project session' }).getByRole('button', { name: 'Write first message' }).click();
+  await startWithMessage(page, 'Review this checkout.');
   const conversation = page.getByRole('complementary', { name: 'Conversation', exact: true });
   await expect(execution(conversation)).toHaveText('Local');
   const sourceId = await selectedSessionId(page);
@@ -265,20 +284,19 @@ test('continuation opens fresh sessions in both directions with an editable reca
   await expect(execution(conversation)).toHaveText('Docker');
   const dockerId = await selectedSessionId(page);
   expect(dockerId).not.toBe(sourceId);
-  expect(creations[1]).toEqual({ provider: 'claude', execution: 'docker', sourceSessionId: sourceId });
-  await expect(conversation.locator('.chat-message')).toHaveCount(0);
-  await expect(conversation.locator('textarea')).toHaveValue(/Remember this source request/);
-  await expect(conversation.locator('textarea')).toHaveValue(/Unsent original draft\./);
-  expect((await conversation.locator('textarea').inputValue()).length).toBeLessThanOrEqual(7_600);
+  expect(creations[1]).toMatchObject({ provider: 'claude', execution: 'docker', sourceSessionId: sourceId });
+  const continuedMessage = conversation.locator('.chat-message.user').first();
+  await expect(continuedMessage).toContainText('Continue reviewing the checkout.');
+  await expect(continuedMessage).toContainText('Remember this source request');
+  await expect(continuedMessage).toContainText('Unsent original draft.');
   expect((await (await request.get(`/api/sessions/${sourceId}`)).json()).session).toEqual(sourceBefore);
   expect((await (await request.get(`/api/sessions/${dockerId}`)).json()).session.repositories).toEqual(sourceBefore.repositories);
-  expect((await (await request.get('/api/agent/runs')).json()).active).toEqual([]);
+  await expect.poll(async () => (await (await request.get('/api/agent/runs')).json()).active).toEqual([]);
   await conversation.locator('textarea').fill('Edited recap for Local.');
   await continueIn(conversation, 'Local');
   await expect(execution(conversation)).toHaveText('Local');
-  expect(creations[2]).toEqual({ provider: 'claude', execution: 'local', sourceSessionId: dockerId });
-  await expect(conversation.locator('textarea')).toHaveValue(/Edited recap for Local\./);
-  await expect(conversation.locator('.chat-message')).toHaveCount(0);
+  expect(creations[2]).toMatchObject({ provider: 'claude', execution: 'local', sourceSessionId: dockerId });
+  await expect(conversation.locator('.chat-message.user').first()).toContainText('Edited recap for Local.');
   await sessionTab(page, sourceId).click();
   await expect(conversation.locator('textarea')).toHaveValue(draft);
 });
@@ -286,7 +304,9 @@ test('continuation opens fresh sessions in both directions with an editable reca
 test('a new Docker session never inherits Agent, and continuing carries the agent\'s own model', async ({ page, request }) => {
   const { project } = await dockerUiFixture(page, request);
   await page.goto(`/?project=${project.id}`);
-  await page.locator('.welcome-screen').getByRole('button', { name: 'Create and open' }).click();
+  await page.locator('.new-session-menu > button').click();
+  await page.getByRole('form', { name: 'Create project session' }).getByRole('button', { name: 'Write first message' }).click();
+  await startWithMessage(page, 'Review this checkout.');
   const conversation = page.getByRole('complementary', { name: 'Conversation', exact: true });
   const executionLine = execution(conversation);
   await expect(executionLine).toHaveText('Local');
@@ -320,7 +340,8 @@ test('a new Docker session never inherits Agent, and continuing carries the agen
   await page.locator('.new-session-menu > button').click();
   const picker = page.locator('.desktop-picker-paper:visible');
   await picker.getByRole('combobox', { name: 'Execution', exact: true }).selectOption('docker');
-  await picker.getByRole('button', { name: 'Start session' }).click();
+  await picker.getByRole('button', { name: 'Write first message' }).click();
+  await startWithMessage(page, 'Review the current checkout.');
   await expect(executionLine).toHaveText('Docker');
   await expect(modePicker).toHaveText('Ask');
 
@@ -338,24 +359,26 @@ test('a new Docker session never inherits Agent, and continuing carries the agen
 test('loose Docker creation selects a checkout and failed creation keeps its options open', async ({ page, request }) => {
   const { checkouts, creations, failures } = await dockerUiFixture(page, request);
   await page.goto('/?project=none');
-  const welcome = page.locator('.welcome-screen');
+  const welcome = page.locator('.welcome-screen').getByRole('form', { name: 'Create project session' });
   await welcome.getByRole('combobox', { name: 'Execution', exact: true }).selectOption('docker');
   await welcome.getByRole('combobox', { name: 'Repository', exact: true }).selectOption('');
-  await expect(welcome.getByRole('button', { name: 'Create and open' })).toBeDisabled();
+  await expect(welcome.getByRole('button', { name: 'Write first message' })).toBeDisabled();
   await welcome.getByRole('combobox', { name: 'Repository', exact: true }).selectOption(checkouts[0].id);
   failures.create = true;
   let resumeCreation!: () => void;
   failures.wait = new Promise<void>((resolve) => { resumeCreation = resolve; });
-  await welcome.getByRole('button', { name: 'Create and open' }).click();
-  await expect(welcome.getByRole('button', { name: 'Creating…' })).toBeDisabled();
-  await expect(welcome.getByRole('combobox', { name: 'Execution', exact: true })).toBeDisabled();
+  await welcome.getByRole('button', { name: 'Write first message' }).click();
+  await startWithMessage(page, 'Review this checkout.');
+  const setup = page.getByRole('dialog', { name: 'New session' });
+  await expect(setup.getByRole('status')).toContainText('Starting session');
   resumeCreation();
   failures.wait = undefined;
-  await expect(welcome.getByRole('alert')).toHaveText('Repository is no longer available.');
-  await expect(welcome.getByRole('combobox', { name: 'Execution', exact: true })).toHaveValue('docker');
-  await expect(welcome.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
+  await expect(setup.getByRole('alert')).toHaveText('Repository is no longer available.');
+  await setup.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(setup.getByRole('combobox', { name: 'Execution', exact: true })).toHaveValue('docker');
+  await expect(setup.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
   failures.create = false;
-  await welcome.getByRole('button', { name: 'Retry', exact: true }).click();
+  await setup.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(execution(page)).toHaveText('Docker');
-  expect(creations[0]).toEqual({ provider: 'claude', execution: 'docker', checkoutId: checkouts[0].id, checkoutMode: 'current' });
+  expect(creations[0]).toMatchObject({ provider: 'claude', execution: 'docker', checkoutId: checkouts[0].id, checkoutMode: 'current' });
 });

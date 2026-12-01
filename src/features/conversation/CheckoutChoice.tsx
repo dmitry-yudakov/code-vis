@@ -1,20 +1,6 @@
 
 import NativeSelect from '@mui/material/NativeSelect';
-import { useRef } from 'react';
-import { createUuid } from '@/shared/uuid';
 import { WORKTREE_BASELINE, worktreeChoice } from './worktreeChoice';
-
-/** Keep the identity on retries; changed choices or a deliberate new creation get a new one. */
-export function useCreationRequestId() {
-  const pending = useRef<{ key: string; id: string } | undefined>(undefined);
-  return {
-    forRequest(key: string) {
-      if (pending.current?.key !== key) pending.current = { key, id: createUuid() };
-      return pending.current.id;
-    },
-    reset() { pending.current = undefined; },
-  };
-}
 
 export function CheckoutChoice({ value, choice, disabled, onChange }: {
   value: 'current' | 'worktree'; choice: ReturnType<typeof worktreeChoice>; disabled?: boolean;

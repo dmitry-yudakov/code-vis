@@ -60,7 +60,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     await expect(input).toHaveValue('/archive');
     await input.press('Enter');
     const setup = page.getByRole('region', { name: 'New session', exact: true });
-    const first = setup.getByRole('textbox', { name: 'First message (optional)', exact: true });
+    const first = setup.getByRole('textbox', { name: 'First message', exact: true });
     await expect(setup).toBeVisible();
     await expect(first).toBeFocused();
     await expect(first).toBeInViewport();
@@ -227,6 +227,10 @@ test('new creates a fresh conversation and keeps the source history', async ({ p
   const { sessions: [session], input } = await open(page, request);
   await input.fill('/new');
   await input.press('Enter');
+  const setup = page.getByRole('dialog', { name: 'New session' });
+  await expect(setup.getByRole('button', { name: 'Start session', exact: true })).toBeDisabled();
+  await setup.getByRole('textbox').fill('Review the repository.');
+  await setup.getByRole('button', { name: 'Start session', exact: true }).click();
   await expect(page).not.toHaveURL(new RegExp(session.id));
   await expect(input).toBeEmpty();
   await expect(input).toBeFocused();
@@ -235,7 +239,7 @@ test('new creates a fresh conversation and keeps the source history', async ({ p
   const next = await saved(request, nextId);
   expect(next.projectId).toBe(session.projectId);
   expect(next.repositories).toEqual(session.repositories);
-  expect(next.messages).toHaveLength(0);
+  expect(next.messages[0]).toMatchObject({ role: 'user', text: 'Review the repository.' });
 });
 
 test('failed archive and new commands retain evidence and retry once', async ({ page, request }) => {
@@ -254,10 +258,12 @@ test('failed archive and new commands retain evidence and retry once', async ({ 
     ? route.fulfill({ status: 503, json: { error: 'Creation unavailable.' } }) : route.continue(), { times: 1 });
   await input.fill('/new');
   await input.press('Enter');
-  await expect(composer.getByRole('alert')).toContainText('Could not create');
-  await expect(input).toHaveValue('/new');
-  await expect(attachment).toBeVisible();
-  await input.press('Enter');
+  const setup = page.getByRole('dialog', { name: 'New session' });
+  await setup.getByRole('textbox').fill('Retry this task.');
+  await setup.getByRole('button', { name: 'Start session', exact: true }).click();
+  await expect(setup.getByRole('alert')).toContainText('Creation unavailable.');
+  await expect(setup.getByRole('textbox')).toHaveValue('Retry this task.');
+  await setup.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(page).not.toHaveURL(new RegExp(session.id));
   expect((await saved(request, session.id)).messages).toHaveLength(0);
 });
@@ -281,7 +287,7 @@ test('agent archival also focuses inline setup for the final session', async ({ 
   await input.fill('Finish the task [archive-complete]');
   await input.press('Enter');
   await expect(page.getByRole('region', { name: 'New session', exact: true })
-    .getByRole('textbox', { name: 'First message (optional)', exact: true })).toBeFocused({ timeout: 15_000 });
+    .getByRole('textbox', { name: 'First message', exact: true })).toBeFocused({ timeout: 15_000 });
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
@@ -289,7 +295,7 @@ test('archive controls focus inline setup, retain failed setup and support Undo'
   const { project, sessions: [session] } = await open(page, request);
   await page.getByRole('button', { name: /^Archive this session:/ }).click();
   const setup = page.getByRole('region', { name: 'New session', exact: true });
-  const first = setup.getByRole('textbox', { name: 'First message (optional)', exact: true });
+  const first = setup.getByRole('textbox', { name: 'First message', exact: true });
   await expect(first).toBeFocused();
   await setup.getByRole('button', { name: 'Expand setup' }).click();
   const full = page.getByRole('dialog', { name: 'New session', exact: true });

@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { expect, test, fulfillArenaSnapshot, type APIRequestContext } from './arena-stream';
 import { selectWorkspaceView } from './workspace-navigation';
 import type { ArenaSnapshot, CheckoutsResponse, DurableProject, PublicSession } from '../src/shared/types';
@@ -109,7 +110,8 @@ for (const theme of ['light', 'dark']) for (const width of [1440, 390]) {
     await expect(page).toHaveURL(`/?project=${project.id}`);
     await expect(files).toBeVisible();
     await page.locator('.app-header').getByRole('button', { name: 'New session', exact: true }).click();
-    await page.getByRole('button', { name: 'Start session', exact: true }).click();
+    await page.getByRole('button', { name: 'Write first message', exact: true }).click();
+    await startWithMessage(page, 'Review the current checkout.');
     await expect(page).toHaveURL(/session=/);
     const { sessions } = await (await request.get(`/api/sessions?projectId=${project.id}`)).json() as { sessions: PublicSession[] };
     expect(sessions).toHaveLength(1);
@@ -138,7 +140,7 @@ test('opening a project file leaves it at least half the workspace beside a wide
   expect(await page.locator('.app-shell').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
 
-test('a repository-free project opens and can create its first session', async ({ page, request }) => {
+test('a repository-free project opens and explains what its first message needs', async ({ page, request }) => {
   const { project } = await projectFixture(request, 0);
   await page.goto('/arena');
   const open = page.getByRole('link', { name: `Open project ${project.name}`, exact: true });
@@ -150,8 +152,10 @@ test('a repository-free project opens and can create its first session', async (
   const setup = page.getByRole('dialog', { name: 'New session', exact: true });
   await setup.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(setup.getByLabel('Project', { exact: true })).toHaveValue(project.id);
-  await setup.getByRole('button', { name: 'Create and open', exact: true }).click();
-  await expect(page).toHaveURL(/session=/);
+  await setup.getByRole('textbox').fill('Review this project.');
+  await expect(setup.getByRole('button', { name: 'Start in background' })).toBeDisabled();
+  await expect(setup.getByText('Choose a primary repository before starting a message.', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(`/?project=${project.id}`);
 });
 
 for (const theme of ['light', 'dark']) for (const width of [1440, 390]) for (const entry of ['Files', 'Repository']) {
@@ -186,7 +190,8 @@ for (const theme of ['light', 'dark']) for (const width of [1440, 390]) for (con
     await page.reload();
     await expect(page.getByRole('complementary', { name: 'Files', exact: true }).locator('.repository-name')).toHaveText('alpha');
     await page.locator('.app-header').getByRole('button', { name: 'New session', exact: true }).click();
-    await page.getByRole('button', { name: 'Start session', exact: true }).click();
+    await page.getByRole('button', { name: 'Write first message', exact: true }).click();
+    await startWithMessage(page, 'Review the current checkout.');
     await expect(page).toHaveURL(/session=/);
     const { sessions } = await (await request.get(`/api/sessions?projectId=${project.id}`)).json() as { sessions: PublicSession[] };
     expect(sessions).toHaveLength(1);
@@ -305,7 +310,8 @@ test('project management changes future session defaults and preserves existing 
   await page.reload();
   await expect(page.getByRole('complementary', { name: 'Files', exact: true }).locator('.repository-name')).toHaveText('beta');
   await page.locator('.app-header').getByRole('button', { name: 'New session', exact: true }).click();
-  await page.getByRole('button', { name: 'Start session', exact: true }).click();
+  await page.getByRole('button', { name: 'Write first message', exact: true }).click();
+  await startWithMessage(page, 'Review the current checkout.');
   await expect(page).toHaveURL(/session=/);
   const sessionId = new URL(page.url()).searchParams.get('session');
   const created = (await (await request.get(`/api/sessions/${sessionId}`)).json()).session as PublicSession;

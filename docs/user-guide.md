@@ -264,8 +264,7 @@ older content. Latest and Send return to current activity.
 Cancel is available while reading an active run. **Session tools** in the conversation header opens
 shared setup and the active session's permissions. Setup has Message, Attachments, and Settings
 pages, plus agent settings; typing and reviewed dictation use a separate draft. Enter submits here,
-while the regular conversation field keeps its newline behavior. An empty launch opens the new
-conversation inside XR; content starts in the background and offers an in-world Open action.
+while the regular conversation field keeps its newline behavior. Enter or dictate a first message to start a conversation. A background start offers an in-world Open action.
 **Session tools → CodeAI → New CodeAI session** reaches the managed home installation even while
 working in another project. Reports use the existing three-second capture countdown with setup
 hidden, and stale captures stay saved without attaching to a later draft. Prepare images/text files
@@ -825,7 +824,7 @@ and starts a fresh 48-hour window. The threshold is fixed for now. If Docker rec
 Docker conversations stay active until recovery succeeds.
 Use **New session** there to open setup, choose the machine/project or repository, execution,
 checkout, provider, mode, and model/effort. **Advanced settings** holds the session’s
-[Global instructions](#global-instructions) choice. The optional
+[Global instructions](#global-instructions) choice. The required
 **First message** field accepts Enter to submit and Shift+Enter for a newline. Attach screenshots
 by choosing, pasting, or dropping them, and attach nonempty UTF-8 text files through the same picker.
 Files are limited to four, 128 KiB each, 256 KiB per message, and 8 MiB saved per session; PDF,
@@ -836,10 +835,10 @@ Choose **Expand setup** for more writing space, or click an attached image to op
 drawing canvas. **Back to setup** keeps the drawing with the draft. You can close setup and reopen
 it on the same page to keep editing. **Discard draft** in Settings clears the draft.
 
-An empty submission opens an idle conversation. In compact setup, **Start in background** sends
+Starting or queueing a new session requires a first message. You can attach and annotate images
+before writing it. In compact setup, **Start in background** sends
 the first message and offers an **Open session** action. In full-size setup, **Start session**
-opens the conversation. Starting with an image and no typed text uses the fallback instruction
-shown below the composer. The first message includes any marks drawn on the image.
+opens the conversation. The first message includes your text and any marks drawn on attached images.
 Setup evidence stays in browser memory. Retries retain the captured session/message IDs when
 delivery is uncertain.
 A fresh Arena/Inbox snapshot marks an accepted Local instruction without an active or terminal run
@@ -849,7 +848,7 @@ Under `npm run start:managed`, **More → New CodeAI session** opens the same se
 installation, from any project or executor. It prepares CodeAI’s own project and uses Local
 execution. Reports captured in other conversations can be selected there. Missing installation
 discovery and maintenance explain why creation is blocked. Background submission preserves the
-source conversation, and an empty submission opens the new CodeAI conversation.
+source conversation.
 
 **Inbox** in the activity bar follows you into every session and aggregates all online attached machines. It
 puts live permission requests first, then
@@ -1251,8 +1250,8 @@ Docker homes retain their history in place. When Claude Code or Codex publishes 
 `npm run docker:upgrade -- <provider> <version>`: the new CLI is checked offline before turns
 use it, and **Roll back** returns to the previous one.
 The line under the composer names the execution; its menu offers
-**Continue in Docker…/Local…**, opening a fresh session on the same repositories with a recap ready
-to review and send, or says why it cannot yet. Docker sessions persist execution and
+**Continue in Docker…/Local…**. Enter a first message and review or edit the continuation context before
+starting a fresh session on the same repositories. Docker sessions persist execution and
 one fixed primary checkout. Agent is autonomous inside the container; its dependency installs and
 build outputs also change the host checkout. Ask/Plan mount the entire checkout read-only.
 Dependencies may need reinstalling when switching between macOS and Linux. The Local contract

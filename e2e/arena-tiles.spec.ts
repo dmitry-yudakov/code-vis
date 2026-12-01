@@ -64,7 +64,7 @@ for (const theme of ['light', 'dark']) test(`quick reply commands complete local
   await expect(page).toHaveURL(/\/arena$/);
 });
 
-test('quick reply new, archive and close reuse session actions without provider messages', async ({ page, request }) => {
+test('quick reply archive and close act immediately while new opens a first-message draft', async ({ page, request }) => {
   const { created } = await sessions(request, 3);
   await openTiles(page);
   let posts = 0;
@@ -80,15 +80,19 @@ test('quick reply new, archive and close reuse session actions without provider 
   const source = created[2], input = cardFor(page, source.id).getByRole('textbox');
   await input.fill('/new');
   await input.press('Enter');
+  expect(posts).toBe(0);
+  const setup = page.getByRole('dialog', { name: 'New session' });
+  await setup.getByRole('textbox').fill('Inspect this project.');
+  await setup.getByRole('button', { name: 'Start session', exact: true }).click();
   await expect(page).toHaveURL(/\?session=/);
   const nextId = new URL(page.url()).searchParams.get('session')!;
   const next = (await (await request.get(`/api/sessions/${nextId}`)).json()).session as PublicSession;
   expect(next.id).not.toBe(source.id);
   expect(next.projectId).toBe(source.projectId);
   expect(next.repositories).toEqual(source.repositories);
-  expect(next.messages).toHaveLength(0);
+  expect(next.messages[0]).toMatchObject({ text: 'Inspect this project.' });
   expect((await request.get(`/api/sessions/${source.id}`)).ok()).toBe(true);
-  expect(posts).toBe(0);
+  expect(posts).toBe(1);
 });
 
 test('inline quick reply retries its exact cleaned payload after uncertain delivery and reload', async ({ page, request }) => {

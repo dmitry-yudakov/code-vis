@@ -52,9 +52,11 @@ describe('continuing a session in another execution', () => {
       repositories: [{ ...project.repositories[0], checkoutId: 'different-checkout' }],
     });
     const targetExecution = execution === 'local' ? 'docker' : 'local';
-    const response = await create({ provider: 'claude', execution: targetExecution, sourceSessionId: source.id });
+    const input = { provider: 'claude', execution: targetExecution, sourceSessionId: source.id, creationRequestId: crypto.randomUUID() };
+    const response = await create(input);
     expect(response.status).toBe(201);
     const { session } = await response.json();
+    expect((await (await create(input)).json()).session.id).toBe(session.id);
     expect(session.id).not.toBe(source.id);
     expect(session).toMatchObject({ projectId: project.id, execution: targetExecution, repositories: source.repositories, messages: [] });
     expect(session.primaryAgentId).not.toBe(source.primaryAgentId);

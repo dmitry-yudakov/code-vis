@@ -461,7 +461,8 @@ Updated 2026-12-01. When a story ships, change the line that names it; each stor
   all 32 focused unit checks, 14 production-browser cases, TypeScript, isolated build, both-theme
   desktop/phone screenshot inspection and independent review pass.
   The December 1 follow-up expands an unsent draft to full screen and opens attached images
-  directly on a drawing canvas. Start session opens the conversation with the marked image.
+  directly on a drawing canvas. Starting or queueing requires a written or dictated first message,
+  including from New chat, continuation, and the workspace session picker.
   A wider tab-return focus failure also reproduces on the pre-change build and is recorded
   in the story. The running app has not been rebuilt or restarted.
 - **Shipped:** [Story 127](stories/STORY-20261104-arena-project-actions.md) — Arena creates projects

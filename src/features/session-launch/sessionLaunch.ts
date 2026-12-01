@@ -1,12 +1,10 @@
 import type { AgentExecution, AgentMode, AgentProvider, AgentRole, GlobalInstructionsChoice, ModelSelection, PublicSession } from '@/shared/types';
-import type { SessionLaunchMode } from '@/shared/agentModes';
+import { MAX_MESSAGE_TEXT_CHARS } from '@/shared/limits';
 import type { PreparedCodeAiContext } from '@/shared/codeAiSession';
 import type { TextFile } from '@/shared/textFiles';
 import { validateTextFiles } from '@/shared/textFiles';
 import { machineApiPath } from '@/features/machines/routes';
-import { IMAGE_ONLY_INSTRUCTION } from '@/features/conversation/imageAttachments';
 import { launchInstructions } from '@/features/shell/devicePreferences';
-import { REPORT_ONLY_INSTRUCTION } from '@/features/reports/reportModel';
 
 export interface LaunchSettings {
   machineId: string;
@@ -18,7 +16,8 @@ export interface LaunchSettings {
   allowAgentArchive?: boolean;
   provider: AgentProvider;
   role?: AgentRole;
-  mode: SessionLaunchMode;
+  mode: AgentMode;
+  source?: Pick<PublicSession, 'id' | 'repositories'> & { context?: string; replaceView?: boolean };
   /** Remember the device choice; filter unsupported choices only at the wire/UI boundary. */
   instructions?: GlobalInstructionsChoice;
   modelSelection: ModelSelection;
@@ -30,21 +29,13 @@ export interface LaunchContent {
   files: TextFile[];
   reportIds: string[];
 }
-export interface LaunchAttempt<Mode extends AgentMode = SessionLaunchMode> {
-  settings: Omit<LaunchSettings, 'mode'> & { mode: Mode };
+export interface LaunchAttempt {
+  settings: LaunchSettings;
   content: LaunchContent;
   creationRequestId: string;
   messageId: string;
   session?: PublicSession;
   messageAttempted?: boolean;
-}
-export const FILE_ONLY_INSTRUCTION = 'Read the attached text files and explain what matters for this repository.';
-export const MIXED_EVIDENCE_INSTRUCTION = 'Review the attached evidence and explain what matters for this repository.';
-export function launchText(content: LaunchContent): string {
-  if (content.text.trim()) return content.text.trim();
-  const kinds = Number(Boolean(content.images.length)) + Number(Boolean(content.files.length)) + Number(Boolean(content.reportIds.length));
-  return kinds > 1 ? MIXED_EVIDENCE_INSTRUCTION : content.images.length ? IMAGE_ONLY_INSTRUCTION
-    : content.files.length ? FILE_ONLY_INSTRUCTION : content.reportIds.length ? REPORT_ONLY_INSTRUCTION : '';
 }
 export class LaunchFailure extends Error {
   constructor(message: string, public readonly editable: boolean, public readonly uncertain = false,
@@ -53,13 +44,16 @@ export class LaunchFailure extends Error {
 export interface LaunchResult { session: PublicSession; started: boolean; queued?: boolean; runId?: string }
 
 /** Explicit captured target throughout. Never reads or selects the open conversation. */
-export async function launchSession(attempt: LaunchAttempt<AgentMode>, localMachineId: string,
+export async function launchSession(attempt: LaunchAttempt, localMachineId: string,
   request: typeof fetch = fetch, onCreated?: (session: PublicSession) => void): Promise<LaunchResult> {
   const { settings, content } = attempt;
-  if (settings.waitForCheckout && !launchText(content)) throw new LaunchFailure('Add a first message to queue work.', true);
+  const instruction = content.text.trim();
+  if (!instruction) throw new LaunchFailure('Enter a first message.', true);
+  const text = settings.source?.context ? instruction + '\n\n' + settings.source.context : instruction;
+  if (text.length > MAX_MESSAGE_TEXT_CHARS) throw new LaunchFailure('Shorten the first message or its continuation context before starting.', true);
   const instructions = launchInstructions(settings.instructions, settings.execution, settings.provider);
   validateTextFiles(content.files);
-  const payloadBytes = new TextEncoder().encode(JSON.stringify({ ...content, text: launchText(content), settings,
+  const payloadBytes = new TextEncoder().encode(JSON.stringify({ ...content, text, settings,
     sessionId: '00000000-0000-0000-0000-000000000000', participantId: '00000000-0000-0000-0000-000000000000', messageId: attempt.messageId })).length;
   if (payloadBytes > 5_999_000) throw new LaunchFailure('The complete message is too large. Remove evidence before starting.', true);
 
@@ -73,7 +67,8 @@ export async function launchSession(attempt: LaunchAttempt<AgentMode>, localMach
           action: 'create', preparedContext: settings.codeai, provider: settings.provider, role: settings.role, instructions,
           ...(settings.allowAgentArchive ? { allowAgentArchive: true } : {}),
           checkoutMode: settings.checkoutMode, creationRequestId: attempt.creationRequestId,
-        } : { projectId: settings.projectId, checkoutId: settings.projectId ? undefined : settings.checkoutId,
+        } : { ...(settings.source ? { sourceSessionId: settings.source.id }
+          : { projectId: settings.projectId, checkoutId: settings.projectId ? undefined : settings.checkoutId }),
           provider: settings.provider, role: settings.role, instructions, execution: settings.execution,
           ...(settings.allowAgentArchive ? { allowAgentArchive: true } : {}),
           checkoutMode: settings.checkoutMode, creationRequestId: attempt.creationRequestId }),
@@ -91,8 +86,6 @@ export async function launchSession(attempt: LaunchAttempt<AgentMode>, localMach
   const session = attempt.session;
   if (session.archivedAt) throw new LaunchFailure('This session is archived. Open it in Archived to restore it, or clear setup.', true);
   if (session.benchedAt) throw new LaunchFailure('This session is benched. Resume it from Arena, or clear setup.', true);
-  const text = launchText(content);
-  if (!text) return { session, started: false };
   if (!session.repositories.some((binding) => binding.role === 'primary')) {
     throw new LaunchFailure('The session was created. Choose a repository in it before sending an instruction.', true);
   }

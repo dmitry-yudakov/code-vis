@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { expect, test } from './arena-stream';
 import type { APIRequestContext, Page } from '@playwright/test';
 import type { CheckoutsResponse, DurableProject, PublicSession } from '../src/shared/types';
@@ -179,7 +180,8 @@ test('a chosen role survives failed addition, reload, and both new-session forms
   await expect(form.getByLabel('Role', { exact: true })).toHaveValue('tester');
   await form.getByLabel('Role', { exact: true }).selectOption('custom');
   const created = page.waitForResponse(response => response.url().endsWith('/api/sessions') && response.request().method() === 'POST');
-  await form.getByRole('button', { name: 'Start session', exact: true }).click();
+  await form.getByRole('button', { name: 'Write first message', exact: true }).click();
+  await startWithMessage(page, 'Review the current checkout.');
   const first = (await (await created).json()).session as PublicSession;
   expect(first.participants.find(item => item.id === first.primaryAgentId)).toMatchObject({ role: 'custom' });
   await page.goto('/arena');
@@ -196,7 +198,7 @@ test('a chosen role survives failed addition, reload, and both new-session forms
   await setup.getByRole('group', { name: 'Provider', exact: true }).getByRole('button', { name: 'Claude', exact: true }).click();
   await expect(model).toContainText('Sonnet');
   const next = page.waitForResponse(response => response.url().endsWith('/api/sessions') && response.request().method() === 'POST');
-  await setup.getByRole('button', { name: 'Create and open', exact: true }).click();
+  await startWithMessage(page, 'Review this project.');
   const second = (await (await next).json()).session as PublicSession;
   expect(second.participants.find(item => item.id === second.primaryAgentId)).toMatchObject({ role: 'coder' });
   await expect(page).toHaveURL(new RegExp(second.id));

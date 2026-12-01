@@ -130,7 +130,7 @@ export const createSessionRequestSchema = z.object({
   instructions: globalInstructionsChoiceSchema.optional(),
   allowAgentArchive: z.boolean().optional(),
 }).strict().refine((input) => input.sourceSessionId
-  ? Boolean(input.execution && !input.checkoutId && !input.projectId && input.checkoutMode !== 'worktree' && !input.creationRequestId)
+  ? Boolean(input.execution && !input.checkoutId && !input.projectId && input.checkoutMode !== 'worktree')
   : !(input.checkoutId && input.projectId) && (!input.expectedPrimaryCheckoutId || Boolean(input.projectId)), {
   message: 'Choose a source session and execution, a project, or a direct checkout.',
 }).refine((input) => input.checkoutMode === 'worktree'

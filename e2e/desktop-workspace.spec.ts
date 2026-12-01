@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import type { CheckoutsResponse, PublicSession } from '../src/shared/types';
 
@@ -272,8 +273,9 @@ for (const appearance of ['light', 'dark']) {
       await expect.poll(() => page.locator('body').evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(width);
     }
     await page.locator('.app-header').getByRole('button', { name: 'New session', exact: true }).click();
-    await page.getByRole('button', { name: 'Start session', exact: true }).click();
+    await page.getByRole('button', { name: 'Write first message', exact: true }).click();
+    await startWithMessage(page, 'Review the current checkout.');
     await expect(page.getByRole('textbox', { name: 'Instruction' })).toBeFocused();
-    await expect(page.getByRole('region', { name: 'Get started' })).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Conversation' })).toContainText('Review the current checkout.');
   });
 }

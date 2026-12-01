@@ -139,3 +139,15 @@ Verification passed on the isolated production build with 43 focused unit checks
 journeys and TypeScript. The new browser case failed on the previous build at the missing expand
 button. It now checks the delivered ink color, an untouched second attachment and exact retries.
 Desktop and phone screenshots were inspected, and the independent review findings were resolved.
+
+## Require a first message — December 1
+
+**Status:** Implemented and verified
+
+- [x] Starting or queueing from setup requires nonblank message text. Attachments remain editable while waiting for text.
+- [x] New chat, continuation and settings-first creation reach a first-message draft before creating a session. Continuations keep their editable recap separate from the required instruction.
+- [x] Setup sends the entered message and its attachments, preserves retries, and applies a standalone auto-close command without creating a session.
+
+The shared launcher checks the draft before sending a creation request. The machine API still supports separate creation and message delivery for integrations.
+
+Verification included 173 unit tests, 39 Chrome cases, TypeScript on the staged changes, and an isolated production build. Browser coverage included desktop and phone layouts, foreground focus, zero requests for attachment-only drafts, retained source settings, Docker continuation, and managed worktree retry and restore.

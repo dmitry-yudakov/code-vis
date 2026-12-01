@@ -140,7 +140,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     const newSession = page.locator('.app-header').getByRole('button', { name: 'New session', exact: true });
     await newSession.click();
     const menu = page.locator('.desktop-picker-paper:visible');
-    await expect(menu.getByRole('button', { name: 'Start session', exact: true })).toBeEnabled();
+    await expect(menu.getByRole('button', { name: 'Write first message', exact: true })).toBeEnabled();
     const queueSetup = menu.getByRole('button', { name: 'Queue session…', exact: true });
     await expect(queueSetup).toBeInViewport();
     await page.screenshot({ path: testInfo.outputPath('project-queue-menu.png'), animations: 'disabled' });
@@ -148,7 +148,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     const dialog = page.getByRole('dialog', { name: 'New session', exact: true });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByLabel('Project', { exact: true })).toHaveValue(project.id);
-    const input = dialog.getByRole('textbox', { name: 'First message (optional)' });
+    const input = dialog.getByRole('textbox', { name: 'First message' });
     await expect(input).toBeFocused();
     const queue = dialog.getByRole('button', { name: 'Queue session', exact: true });
     await expect(queue).toBeDisabled();
@@ -181,7 +181,7 @@ for (const modifier of ['Control', 'Meta']) {
     await page.goto('/arena');
     await page.getByRole('button', { name: `New session in ${project.name}`, exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'New session', exact: true });
-    const message = dialog.getByRole('textbox', { name: 'First message (optional)' });
+    const message = dialog.getByRole('textbox', { name: 'First message' });
     await message.press(`${modifier}+Enter`);
     await expect(dialog).toBeVisible();
     expect(creations).toBe(0);
@@ -295,13 +295,13 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     const shortcut = page.getByRole('button', { name: `New session in ${target.name}`, exact: true });
     await shortcut.click();
     const dialog = page.getByRole('dialog', { name: 'New session', exact: true });
-    const message = dialog.getByRole('textbox', { name: 'First message (optional)' });
+    const message = dialog.getByRole('textbox', { name: 'First message' });
     const queue = dialog.getByRole('button', { name: 'Queue session', exact: true });
     await expect(dialog.getByLabel('Start session', { exact: true })).toHaveCount(0);
     await expect(queue).toBeVisible();
     await expect(queue).toHaveClass(/MuiButton-outlined/);
     await expect(queue).toBeDisabled();
-    await expect(dialog.getByRole('button', { name: 'Create and open', exact: true })).toBeEnabled();
+    await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeDisabled();
     await message.fill('Work after the current task');
     await expect(queue).toBeEnabled();
     await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeEnabled();
@@ -310,7 +310,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     await message.focus();
     await message.fill('');
     await expect(queue).toBeDisabled();
-    await expect(dialog.getByRole('button', { name: 'Create and open', exact: true })).toBeEnabled();
+    await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeDisabled();
     await message.fill('Work after the current task');
     await dialog.getByRole('button', { name: 'Close setup', exact: true }).click();
     await shortcut.click();
@@ -353,7 +353,7 @@ for (const recovery of ['rejected', 'uncertain', 'edit-and-send'] as const) {
     await shortcut.click();
     await page.getByRole('button', { name: 'Queue session…', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'New session', exact: true });
-    const message = dialog.getByRole('textbox', { name: 'First message (optional)' });
+    const message = dialog.getByRole('textbox', { name: 'First message' });
     await message.fill('Queue this task');
     await dialog.getByRole('button', { name: 'Queue session', exact: true }).click();
     await page.getByRole('button', { name: 'Review setup', exact: true }).click();
@@ -371,7 +371,7 @@ for (const recovery of ['rejected', 'uncertain', 'edit-and-send'] as const) {
       // A definitive rejection permits a new instruction; Enter must use the normal start action.
       await message.fill('');
       await expect(dialog.getByRole('button', { name: 'Queue session', exact: true })).toBeDisabled();
-      await expect(dialog.getByRole('button', { name: 'Create and open', exact: true })).toBeEnabled();
+      await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeDisabled();
       await message.fill('Start the edited task now');
       await expect(dialog.getByText('Starts after earlier sessions on this repository are benched or archived.', { exact: true })).toHaveCount(0);
       await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeEnabled();

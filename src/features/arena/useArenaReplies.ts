@@ -7,7 +7,7 @@ import { LaunchFailure, launchSession, type LaunchAttempt } from '@/features/ses
 import { createUuid } from '@/shared/uuid';
 import { reconcileMessageAcceptance } from '@/features/conversation/draftLifecycle';
 import { MAX_IMAGES_PER_MESSAGE } from '@/shared/limits';
-import { prepareImage } from '@/features/conversation/imageAttachments';
+import { IMAGE_ONLY_INSTRUCTION, prepareImage } from '@/features/conversation/imageAttachments';
 import { ARENA_REPLY_STORAGE_KEY, createArenaReplyStore, parseArenaReplies, serializeArenaReplies, type ArenaReplyState } from './arenaReplyDrafts';
 import { chatCommand } from '@/features/conversation/chatCommands';
 
@@ -146,11 +146,11 @@ export function useArenaReplies(localMachineId: string | undefined, blockedReaso
       if (!agent || agent.kind !== 'agent') throw new Error('The original agent is unavailable. Open the session and copy this reply to an available agent.');
       const delivery = draft.delivery ?? { messageId: createUuid(), participantId: session.primaryAgentId, mode, modelSelection: options.modelSelection,
         ...(draft.images?.length ? { imageCount: draft.images.length } : {}) };
-      const attempt: LaunchAttempt<AgentMode> = {
+      const attempt: LaunchAttempt = {
           session: { ...session, primaryAgentId: recipientId }, messageId: delivery.messageId, creationRequestId: delivery.messageId,
           settings: { machineId: machine.machine.id, projectId: session.projectId, execution: session.execution || 'local',
             checkoutMode: 'current', provider: agent.provider, mode: delivery.mode, modelSelection: delivery.modelSelection },
-          content: { text, images: (draft.images || []).map(({ dataUrl }) => ({ dataUrl })), files: [], reportIds: [] },
+          content: { text: text || (draft.images?.length ? IMAGE_ONLY_INSTRUCTION : ''), images: (draft.images || []).map(({ dataUrl }) => ({ dataUrl })), files: [], reportIds: [] },
       };
       patch(key, { delivery });
       // Existing background delivery owns acceptance reconciliation, stable UUID retries and stream detachment.

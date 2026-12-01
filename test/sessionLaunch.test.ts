@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LaunchFailure, launchSession, launchText, type LaunchAttempt } from '@/features/session-launch/sessionLaunch';
-import type { AgentMode, PublicSession } from '@/shared/types';
+import { LaunchFailure, launchSession, type LaunchAttempt } from '@/features/session-launch/sessionLaunch';
+import type { PublicSession } from '@/shared/types';
 const session: PublicSession = { version: 12, revision: 0, id: crypto.randomUUID(), title: 'New session', primaryAgentId: crypto.randomUUID(),
   repositories: [{ id: crypto.randomUUID(), hostId: 'home', checkoutId: 'repo', role: 'primary' }],
   participants: [], messages: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), annotations: {}, sketches: [], pinnedDiagramIds: [] };
@@ -30,7 +30,7 @@ describe('captured background session launch', () => {
     expect(JSON.parse(String(request.mock.calls[1][1]?.body))).not.toHaveProperty('allowAgentArchive');
   });
   it.each(['edits', 'full'] as const)('keeps an existing session’s %s mode during background delivery', async mode => {
-    const setup: LaunchAttempt<AgentMode> = attempt();
+    const setup = attempt();
     setup.session = session; setup.settings.mode = mode;
     const request = vi.fn<typeof fetch>().mockResolvedValueOnce(accepted());
     await launchSession(setup, 'home', request);
@@ -45,12 +45,26 @@ describe('captured background session launch', () => {
     expect(JSON.parse(String(request.mock.calls[0][1]?.body))).not.toHaveProperty('instructions');
     expect(setup.settings.instructions).toBe('isolated');
   });
-  it('opens only the idle session for whitespace and does not post a turn', async () => {
-    const setup = attempt(); setup.content = { text: '  \n', files: [], images: [], reportIds: [] };
-    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ session }));
-    expect(await launchSession(setup, 'home', request)).toEqual({ session, started: false });
-    expect(request).toHaveBeenCalledTimes(1);
-    expect(request.mock.calls[0][0]).toBe('/api/machines/remote/sessions');
+  it.each([false, true])('rejects whitespace before creating a session, including with attachments (queue: %s)', async queue => {
+    const setup = attempt(); setup.settings.waitForCheckout = queue;
+    setup.content = { text: '  \n', files: [{ name: 'notes.txt', text: 'notes' }], images: [{ dataUrl: 'image' }], reportIds: ['report'] };
+    const request = vi.fn<typeof fetch>();
+    await expect(launchSession(setup, 'home', request)).rejects.toMatchObject({ editable: true, message: 'Enter a first message.' });
+    expect(request).not.toHaveBeenCalled();
+  });
+  it('requires new text for a continuation, then sends it with the requested context to the inherited repositories', async () => {
+    const setup = attempt();
+    setup.settings.source = { id: crypto.randomUUID(), repositories: session.repositories, context: 'Earlier discussion' };
+    setup.content.text = '';
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ session })).mockResolvedValueOnce(accepted());
+    await expect(launchSession(setup, 'home', request)).rejects.toThrow('Enter a first message.');
+    expect(request).not.toHaveBeenCalled();
+    setup.content.text = 'Review the next change.';
+    await launchSession(setup, 'home', request);
+    const creation = JSON.parse(String(request.mock.calls[0][1]?.body));
+    expect(creation).toMatchObject({ creationRequestId: setup.creationRequestId, sourceSessionId: setup.settings.source.id });
+    expect(creation).not.toHaveProperty('checkoutId');
+    expect(JSON.parse(String(request.mock.calls[1][1]?.body)).text).toBe('Review the next change.\n\nEarlier discussion');
   });
   it('freezes target/choices and detaches its accepted stream without consuming provider output', async () => {
     const setup = attempt();
@@ -101,11 +115,7 @@ describe('captured background session launch', () => {
     expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({ action: 'create', preparedContext: setup.settings.codeai });
     expect(request).toHaveBeenCalledTimes(1);
   });
-  it('shows explicit file-only and mixed-evidence fallback instructions', () => {
-    const content = attempt().content; content.text = '';
-    expect(launchText(content)).toContain('text files');
-    expect(launchText({ ...content, reportIds: ['report'] })).toContain('attached evidence');
-  });
+
 });
 
 
@@ -114,7 +124,7 @@ describe('compatibility and in-flight acceptance', () => {
     const setup = attempt(); setup.settings.waitForCheckout = true;
     setup.content = { text: '  ', images: [], files: [], reportIds: [] };
     const request = vi.fn<typeof fetch>();
-    await expect(launchSession(setup, 'home', request)).rejects.toMatchObject({ editable: true, message: 'Add a first message to queue work.' });
+    await expect(launchSession(setup, 'home', request)).rejects.toMatchObject({ editable: true, message: 'Enter a first message.' });
     expect(request).not.toHaveBeenCalled();
     const ordinary = attempt();
     request.mockResolvedValueOnce(Response.json({ session })).mockResolvedValueOnce(accepted());

@@ -49,7 +49,7 @@ test('MUI dialogs retain backdrop protection, textarea focus and nested model se
   await expect(settings).toBeHidden();
   await page.getByRole('button', { name: 'New session', exact: true }).click();
   const setup = page.getByRole('dialog', { name: 'New session', exact: true });
-  const message = setup.getByRole('textbox', { name: 'First message (optional)' });
+  const message = setup.getByRole('textbox', { name: 'First message' });
   await expect(message).toBeFocused();
   await message.fill('Retained MUI draft');
   await setup.getByRole('button', { name: 'Settings', exact: true }).click();

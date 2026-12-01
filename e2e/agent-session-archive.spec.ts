@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { sessionTab } from './session-tabs';
 import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
@@ -42,7 +43,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     await page.goto('/arena');
     await page.getByRole('button', { name: `New session in ${target.project.name}`, exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'New session', exact: true });
-    const input = dialog.getByRole('textbox', { name: 'First message (optional)', exact: true });
+    const input = dialog.getByRole('textbox', { name: 'First message', exact: true });
     const suggestions = page.getByRole('listbox', { name: 'Chat commands', exact: true });
     await input.fill('/');
     await expect(suggestions.getByRole('option')).toHaveCount(1);
@@ -64,7 +65,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     await expect(input).toBeEmpty();
     await expect(input).toBeFocused();
     await expect(attachment).toBeVisible();
-    await expect(dialog.getByText('Initial message: Read the attached text files', { exact: false })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeDisabled();
     expect((await (await request.get(`/api/sessions?projectId=${target.project.id}`)).json()).sessions).toHaveLength(0);
     await input.fill('/autoclose o');
     await input.press('ArrowDown');
@@ -111,7 +112,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     await page.screenshot({ path: testInfo.outputPath('setup-permission.png'), animations: 'disabled' });
     expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     const creation = page.waitForResponse(response => response.url().endsWith('/api/sessions') && response.request().method() === 'POST');
-    await dialog.getByRole('button', { name: 'Create and open', exact: true }).click();
+    await startWithMessage(page, 'Review this project.');
     const session = (await (await creation).json()).session as PublicSession;
     expect(session.allowAgentArchive).toBe(true);
     const conversation = page.getByRole('complementary', { name: 'Conversation', exact: true });

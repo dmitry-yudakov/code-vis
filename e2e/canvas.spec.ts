@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { sessionTab, selectedSessionId } from './session-tabs';
 import { selectWorkspaceView } from './workspace-navigation';
 import { expect, test } from '@playwright/test';
@@ -21,7 +22,8 @@ async function startSession(page: Page) {
   const before = await openViews.count();
   // Toasts sit under the header's menus, so none can cover Start session.
   await page.locator('.new-session-menu > button').click();
-  await page.getByRole('button', { name: 'Start session' }).click();
+  await page.getByRole('button', { name: 'Write first message' }).click();
+  await startWithMessage(page, 'Review the current checkout.');
   await expect(openViews).toHaveCount(before + 1);
   // The conversation is already open, so its composer can be typed into before the new session
   // replaces the old one. The menu closes once creation has been applied.
@@ -881,7 +883,7 @@ test('orchestrates cross-project attention, archives from the Inbox, and starts 
   await create.getByLabel('Project').selectOption({ label: betaProject });
   await create.getByRole('group', { name: 'Provider', exact: true }).getByRole('button', { name: 'Claude', exact: true }).click();
   await create.getByLabel('Mode', { exact: true }).selectOption('plan');
-  await create.getByRole('button', { name: 'Create and open' }).click();
+  await startWithMessage(page, 'Review this project.');
   await expect(page).toHaveURL(/\/\?(?:session|project)=/);
   await expect(page.locator('.project-search-trigger')).toContainText(betaProject);
   await expect(modePicker(page.getByRole('complementary', { name: 'Conversation' }))).toHaveText('Plan');
@@ -1076,7 +1078,7 @@ test('stacks notices as toasts in the canvas corner and lets only what can wait 
   // On a phone the stack rises above the panel overlays, and the header's menus above the stack.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('.new-session-menu > button').click();
-  await page.getByRole('button', { name: 'Start session' }).click({ trial: true });
+  await page.getByRole('button', { name: 'Write first message' }).click({ trial: true });
   await page.locator('.new-session-menu > button').click();
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.clock.fastForward(60_000);
@@ -1867,7 +1869,7 @@ test('starts new sessions and agents at this device\'s last mode, model, and eff
   const create = page.getByRole('dialog', { name: 'New session', exact: true });
   await expect(create.getByLabel('Mode', { exact: true })).toHaveValue('plan');
   await create.getByLabel('Mode', { exact: true }).selectOption('agent');
-  await create.getByRole('button', { name: 'Create and open' }).click();
+  await startWithMessage(page, 'Review this project.');
   await expect(page).toHaveURL(/\/\?(?:session|project)=/);
   await expect(modePicker(conversation)).toHaveText('Agent');
   await startSession(page);

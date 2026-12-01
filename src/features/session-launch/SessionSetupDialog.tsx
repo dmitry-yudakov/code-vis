@@ -34,8 +34,8 @@ import { launchInstructions } from '@/features/shell/devicePreferences';
 import { AGENT_MODE_LABELS } from '@/features/agents/toolActivity';
 import { ProviderChips } from '@/features/agents/ProviderChips';
 import { AGENT_ROLES, AGENT_ROLE_LABELS } from '@/shared/participants';
-import type { AgentRole } from '@/shared/types';
-import { SESSION_LAUNCH_MODES, type SessionLaunchMode } from '@/shared/agentModes';
+import type { AgentMode, AgentRole } from '@/shared/types';
+import { SESSION_LAUNCH_MODES } from '@/shared/agentModes';
 import { isolatesLocalCodex } from '@/shared/globalInstructions';
 import type { SessionLauncher } from './useSessionLauncher';
 
@@ -107,7 +107,7 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
     {launcher.preparing && !draft && <p role="status">Preparing CodeAI project…</p>}
     {open && draft && settings && <>
       <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
-        {settings.codeai ? <Typography variant="body2" color="text.secondary">{projectName}</Typography>
+        {settings.codeai || settings.source ? <Typography variant="body2" color="text.secondary">{projectName}</Typography>
           : <NativeSelect disableUnderline inputProps={{ 'aria-label': 'Project' }} value={settings.projectId ?? ''} disabled={locked}
             sx={{ minWidth: 0, maxWidth: '100%', '& select': { textOverflow: 'ellipsis' } }}
             onChange={(event) => launcher.setSettings({ projectId: event.target.value || undefined, checkoutId: undefined })}>
@@ -118,9 +118,8 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
       </Box>
       <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
         {commandInput.list}
-        <TextField multiline fullWidth variant="standard" inputRef={input} value={draft.text} rows={expanded ? 10 : 4}
-          slotProps={{ input: { disableUnderline: true }, htmlInput: { maxLength: 8_000, 'aria-label': 'First message (optional)', ...commandInput.aria } }} disabled={launcher.frozen}
-          placeholder="What would you like to work on?"
+        <TextField label="First message" required multiline fullWidth variant="standard" inputRef={input} value={draft.text} rows={expanded ? 10 : 4}
+          slotProps={{ input: { disableUnderline: true }, htmlInput: { maxLength: 8_000, 'aria-label': 'First message', ...commandInput.aria } }} disabled={launcher.frozen}
           onChange={commandInput.onChange}
           onFocus={commandInput.onFocus}
           onBlur={commandInput.onBlur}
@@ -158,18 +157,22 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
           </Box>}
         </DesktopPopover>
       </Paper>
+      {settings.source?.context !== undefined && <details><summary>Continuation context</summary>
+        <TextField multiline fullWidth label="Context to include" disabled={locked} value={settings.source.context}
+          onChange={event => launcher.setSettings({ source: { ...settings.source!, context: event.target.value } })} />
+      </details>}
       {settings.allowAgentArchive !== undefined && <Typography role="status" variant="body2" color="text.secondary" sx={{ mt: 1 }}>
         Auto-close {settings.allowAgentArchive ? 'enabled' : 'disabled'}.
       </Typography>}
       <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mt: 1 }}>
         <ProviderChips value={settings.provider} available={(['claude', 'codex'] as const).filter(provider => launcher.providers?.[provider]?.available)}
-          disabled={locked} onChange={provider => launcher.setSettings({ provider })} />
+          disabled={locked || Boolean(settings.source)} onChange={provider => launcher.setSettings({ provider })} />
         <NativeSelect disableUnderline inputProps={{ 'aria-label': 'Role' }} value={settings.role ?? 'coder'} disabled={locked}
           onChange={event => launcher.setSettings({ role: event.target.value as AgentRole })}>
           {AGENT_ROLES.map(role => <option key={role} value={role}>{AGENT_ROLE_LABELS[role]}</option>)}
         </NativeSelect>
-        <NativeSelect disableUnderline inputProps={{ 'aria-label': 'Mode' }} value={settings.mode} disabled={launcher.turnSettingsLocked} onChange={(event) => launcher.setSettings({ mode: event.target.value as SessionLaunchMode })}>
-          {SESSION_LAUNCH_MODES.filter((mode) => mode !== 'auto' || launcher.modes.includes(mode)).map((mode) => <option key={mode} value={mode} disabled={!launcher.modes.includes(mode)}>{AGENT_MODE_LABELS[mode]}</option>)}
+        <NativeSelect disableUnderline inputProps={{ 'aria-label': 'Mode' }} value={settings.mode} disabled={launcher.turnSettingsLocked} onChange={(event) => launcher.setSettings({ mode: event.target.value as AgentMode })}>
+          {(settings.source ? launcher.modes : SESSION_LAUNCH_MODES).filter((mode) => mode !== 'auto' || launcher.modes.includes(mode)).map((mode) => <option key={mode} value={mode} disabled={!launcher.modes.includes(mode)}>{AGENT_MODE_LABELS[mode]}</option>)}
         </NativeSelect>
         <ModelMenu choices={launcher.health} selection={settings.modelSelection} disabled={launcher.turnSettingsLocked} onChange={(modelSelection) => launcher.setSettings({ modelSelection })} />
         <Button sx={{ ml: 'auto' }} aria-expanded={settingsOpen} aria-controls={settingsId} onClick={() => setSettingsOpen(!settingsOpen)}><span aria-hidden="true">⚙</span>&nbsp;Settings</Button>
@@ -182,7 +185,7 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
       </Typography>}
       <Collapse in={settingsOpen} id={settingsId}>
         <div className="session-setup-fields">
-        {settings.codeai ? <Typography component="p" variant="body2" color="text.secondary">{launcher.machine?.machine.label} · Local</Typography> : <>
+        {settings.codeai || settings.source ? <Typography component="p" variant="body2" color="text.secondary">{launcher.machine?.machine.label} · {settings.execution === 'docker' ? 'Docker' : 'Local'}</Typography> : <>
           {(launcher.machines.length > 1 || !launcher.machine || launcher.machine.machine.state !== 'online') && <label><span>Machine</span><NativeSelect inputProps={{ 'aria-label': 'Machine' }} value={settings.machineId} disabled={locked} onChange={(event) => launcher.setSettings({ machineId: event.target.value })}>
             {!launcher.machine && <option value={settings.machineId} disabled>Unavailable machine</option>}
             {launcher.machines.map((entry) => <option key={entry.machine.id} value={entry.machine.id} disabled={entry.machine.state !== 'online'}>{entry.machine.label}{entry.machine.state !== 'online' && ' · Offline'}</option>)}
@@ -194,13 +197,13 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
             <option value="local">Local</option><option value="docker">Docker</option>
           </NativeSelect></label>}
         </>}
-        <CheckoutChoice value={settings.checkoutMode} choice={launcher.checkoutChoice} disabled={locked} onChange={(checkoutMode) => launcher.setSettings({ checkoutMode })} />
+        {!settings.source && <CheckoutChoice value={settings.checkoutMode} choice={launcher.checkoutChoice} disabled={locked} onChange={(checkoutMode) => launcher.setSettings({ checkoutMode })} />}
         <Tooltip describeChild title="After each successful reply, a separate check may archive this session and release queued work. You can restore it later.">
           <FormControlLabel sx={{ gridColumn: '1 / -1', '&&': { flexDirection: 'row', gap: 0, m: 0 } }} label="Allow agent to archive"
             control={<Checkbox checked={Boolean(settings.allowAgentArchive)} disabled={locked}
               onChange={(_, checked) => launcher.setSettings({ allowAgentArchive: checked })} />} />
         </Tooltip>
-        <label><span>Global instructions</span><NativeSelect inputProps={{ 'aria-label': 'Global instructions' }} value={launchInstructions(settings.instructions, settings.execution, settings.provider) ?? 'default'} disabled={locked} onChange={(event) => launcher.setSettings({ instructions: event.target.value === 'default' ? undefined : event.target.value as 'global' | 'isolated' })}>
+        <label><span>Global instructions</span><NativeSelect inputProps={{ 'aria-label': 'Global instructions' }} value={launchInstructions(settings.instructions, settings.execution, settings.provider) ?? 'default'} disabled={locked || Boolean(settings.source)} onChange={(event) => launcher.setSettings({ instructions: event.target.value === 'default' ? undefined : event.target.value as 'global' | 'isolated' })}>
           <option value="default">Default</option><option value="global">Use</option><option value="isolated" title={settings.execution === 'local' && settings.provider === 'codex' ? 'Local Codex always loads your global AGENTS.md. Use Docker for an isolated Codex.' : undefined} disabled={isolatesLocalCodex('isolated', settings.execution, settings.provider)}>Isolate{settings.execution === 'local' && settings.provider === 'codex' ? ' · Docker only for Codex' : ''}</option>
         </NativeSelect></label>
         </div>
@@ -222,7 +225,6 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
           </label>)}
         </Box>
       </Collapse>
-      {launcher.fallbackText && <p className="session-setup-fallback">Initial message: {launcher.fallbackText}</p>}
       {settings.execution === 'docker' && <p>Agent edits this repository directly and runs commands without individual approvals. Mounted files, including ignored files, are accessible.</p>}
       {launcher.createdSession && <Button onClick={launcher.openCreated}>Open created session</Button>}
     </>}
@@ -251,7 +253,7 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
           void startSession();
           if (launcher.autocloseOnly) input.current?.focus();
         }}>
-          {launcher.submitFailed ? 'Retry' : launcher.autocloseOnly ? 'Apply auto-close' : launcher.hasContent ? inline || expanded ? 'Start session' : 'Start in background' : 'Create and open'}
+          {launcher.submitFailed ? 'Retry' : launcher.autocloseOnly ? 'Apply auto-close' : inline || expanded || draft.launch === 'open' ? 'Start session' : 'Start in background'}
         </Button>
       </>}
     </DialogActions>
@@ -271,6 +273,6 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
         const target = launcher.frozen ? submitButton.current : input.current;
         if (target && focusedDraft.current !== target) { target.focus(); focusedDraft.current = target; }
       },
-      onExited: () => { if (!immersive) restoreFocus(); },
+      onExited: () => { if (!immersive && launcher.opener.current) restoreFocus(); },
     } }}>{content}</Dialog>;
 }

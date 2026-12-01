@@ -12,7 +12,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     const shortcut = page.getByRole('button', { name: `New session in ${target.name}`, exact: true });
     await shortcut.click();
     const dialog = page.getByRole('dialog', { name: 'New session', exact: true });
-    const message = dialog.getByRole('textbox', { name: 'First message (optional)' });
+    const message = dialog.getByRole('textbox', { name: 'First message' });
     const settings = dialog.getByRole('button', { name: 'Settings', exact: true });
     await expect(message).toBeFocused();
     await expect(settings).toHaveAttribute('aria-expanded', 'false');
@@ -25,7 +25,7 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     await expect(dialog.getByLabel('Global instructions')).toBeHidden();
     await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: 'Clear setup', exact: true })).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: 'Create and open', exact: true })).toBeInViewport();
+    await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeInViewport();
     expect((await dialog.boundingBox())!.height).toBeLessThan(550);
     await settings.click();
     await expect(dialog.getByRole('button', { name: /Model and effort/ })).toHaveCount(1);
@@ -156,7 +156,7 @@ test('general setup remembers its machine and keeps an offline remembered target
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   await page.route(`**/api/machines/${remoteId}/sessions`, async route => {
-    const response = await request.post('/api/sessions', { data: { provider: 'claude', creationRequestId: route.request().postDataJSON().creationRequestId } });
+    const response = await request.post('/api/sessions', { data: { provider: 'claude', ...route.request().postDataJSON() } });
     await held; return route.fulfill({ response });
   });
   await page.goto('/arena');
@@ -166,7 +166,10 @@ test('general setup remembers its machine and keeps an offline remembered target
   const settings = dialog.getByRole('button', { name: 'Settings', exact: true });
   await settings.click();
   await dialog.getByLabel('Machine', { exact: true }).selectOption(remoteId);
-  await dialog.getByRole('button', { name: 'Create and open', exact: true }).click();
+  await dialog.getByLabel('Repository', { exact: true }).selectOption({ label: 'alpha' });
+  await page.route(`**/api/machines/${remoteId}/agent/message`, route => route.fulfill({ headers: { 'X-CodeAI-Run-Id': 'remote-run' }, body: '' }));
+  await dialog.getByRole('textbox').fill('Inspect the remote checkout.');
+  await dialog.getByRole('button', { name: 'Start in background', exact: true }).click();
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   release();
   await expect(page.getByRole('button', { name: 'Open session', exact: true })).toBeVisible();
@@ -176,22 +179,24 @@ test('general setup remembers its machine and keeps an offline remembered target
   await settings.click();
   await expect(dialog.getByLabel('Machine', { exact: true })).toHaveValue(remoteId);
   remote.machine.state = 'offline'; await pushArenaSnapshot(page);
-  await expect(dialog.getByRole('button', { name: 'Create and open', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeDisabled();
   await expect(dialog.getByRole('status').filter({ hasText: 'target machine is offline' })).toBeVisible();
   await expect(dialog.getByLabel('Machine', { exact: true })).toHaveValue(remoteId);
   await dialog.getByRole('textbox').fill('/autoclose');
   await dialog.getByRole('button', { name: 'Apply auto-close', exact: true }).click();
   await expect(dialog.getByRole('checkbox', { name: 'Allow agent to archive', exact: true })).toBeChecked();
-  await expect(dialog.getByRole('button', { name: 'Create and open', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeDisabled();
   await dialog.getByLabel('Machine', { exact: true }).selectOption(local.machine.id);
-  await expect(dialog.getByRole('button', { name: 'Create and open', exact: true })).toBeEnabled();
+  await dialog.getByLabel('Repository', { exact: true }).selectOption({ label: 'alpha' });
+  await dialog.getByRole('textbox').fill('Inspect the local checkout.');
+  await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeEnabled();
   // Reload drops the unsubmitted retargeting; the saved offline choice must still win.
   await page.reload(); await newSession.click(); await settings.click();
   await expect(dialog.getByLabel('Machine', { exact: true })).toHaveValue(remoteId);
-  await expect(dialog.getByRole('button', { name: 'Create and open', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeDisabled();
   snapshot.machines.pop();
   await page.reload(); await newSession.click(); await settings.click();
   await expect(dialog.getByLabel('Machine', { exact: true })).toHaveValue(remoteId);
   await expect(dialog.getByLabel('Machine', { exact: true })).toContainText('Unavailable machine');
-  await expect(dialog.getByRole('button', { name: 'Create and open', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeDisabled();
 });

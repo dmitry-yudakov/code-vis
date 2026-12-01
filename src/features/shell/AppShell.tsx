@@ -12,7 +12,6 @@ import NativeSelect from '@mui/material/NativeSelect';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 
-import { worktreeCreationError } from '@/features/conversation/worktreeCreationError';
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type SetStateAction } from 'react';
@@ -25,8 +24,7 @@ import type {
 } from '@/shared/types';
 import { validateTextFiles, type TextFile } from '@/shared/textFiles';
 import type { ActiveFileContext } from '@/shared/activeFileContext';
-import { prepareTextFile } from '@/features/conversation/textFiles';
-import { FILE_ONLY_INSTRUCTION } from '@/features/session-launch/sessionLaunch';
+import { FILE_ONLY_INSTRUCTION, prepareTextFile } from '@/features/conversation/textFiles';
 import type { ImmersiveReportSummary } from '@/shared/immersiveReport';
 import { MAX_IMAGES_PER_MESSAGE, MAX_REPORTS_PER_MESSAGE } from '@/shared/limits';
 import { IMAGE_ONLY_INSTRUCTION, carriesFiles, prepareImage, type PendingImage } from '@/features/conversation/imageAttachments';
@@ -282,9 +280,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [vrSettingsTarget, setVrSettingsTarget] = useState<HTMLDivElement | null>(null);
   // The creation forms fall back to an available provider when this one is not.
   const newProvider = preferences.provider ?? 'claude';
-  const [creatingSession, setCreatingSession] = useState(false);
-  const [sessionCreateError, setSessionCreateError] = useState<string>();
-  const creatingSessionRef = useRef(false);
   const cancellingRuns = useRef(new Set<string>());
   const [loading, setLoading] = useState(true);
   const [immersiveActive, setImmersiveActive] = useState(false);
@@ -1180,125 +1175,50 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [apiPath, applyServerSnapshot, immersiveActive, machineId, notifyError, session?.id, Boolean(session?.history)]);
 
 
-  const createSession = useCallback(async (
-    requestedProvider: AgentProvider = newProvider,
-    options: {
-      checkoutMode?: 'current' | 'worktree'; creationRequestId?: string;
-      projectId?: string; mode?: AgentMode; role?: AgentRole; modelSelection?: ModelSelection; fromArena?: boolean; machineId?: string; execution?: AgentExecution; checkoutId?: string; sourceSessionId?: string; initialComposer?: string;
-      /** Named by a form that offers the choice; a continuation copies its source's on the server. */
-      instructions?: LaunchInstructions;
-      allowAgentArchive?: boolean;
-    } = {},
-  ): Promise<boolean> => {
-    if (creatingSessionRef.current) return false;
-    creatingSessionRef.current = true;
-    supersede('session-create');
-    setCreatingSession(true);
-    setSessionCreateError(undefined);
-    try {
-      const requestedProjectId = options.fromArena ? options.projectId : projectId;
-      const targetMachineId = options.machineId || machineId;
-      const targetMachine = options.fromArena
-        ? arena.machines.find((entry) => entry.machine.id === targetMachineId)
-        : undefined;
-      if (options.fromArena && (!targetMachine || targetMachine.machine.state !== 'online')) {
-        throw new Error('That execution machine is offline.');
-      }
-      const response = await fetch(machineApiPath('/api/sessions', targetMachineId, localMachineId), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: requestedProvider, ...(options.execution ? { execution: options.execution } : {}),
-          ...(options.checkoutMode ? { checkoutMode: options.checkoutMode } : {}),
-          ...(options.creationRequestId ? { creationRequestId: options.creationRequestId } : {}),
-          ...(options.role ? { role: options.role } : {}),
-          ...(options.instructions && options.instructions !== 'default' ? { instructions: options.instructions } : {}),
-          ...(options.allowAgentArchive ? { allowAgentArchive: true } : {}),
-          ...(options.sourceSessionId ? { sourceSessionId: options.sourceSessionId }
-            : { ...(requestedProjectId ? { projectId: requestedProjectId } : {}), ...(options.checkoutId ? { checkoutId: options.checkoutId } : {}) }) }),
-      });
-      const data = await response.json() as { session?: PublicSession; error?: string; worktreeConflict?: unknown };
-      if (!response.ok || !data.session) throw new Error(worktreeCreationError(data, arena.machines));
-      let targetCatalog = targetMachine;
-      if (data.session.worktree) {
-        try {
-          const catalog = await fetch(machineApiPath('/api/checkouts', targetMachineId, localMachineId), { cache: 'no-store' });
-          if (catalog.ok) {
-            const updated = await catalog.json() as CheckoutsResponse;
-            if (targetMachineId === machineId) setCheckouts(updated.checkouts);
-            if (targetMachine) targetCatalog = { ...targetMachine, checkouts: updated.checkouts };
-          }
-        } catch { /* A saved session still opens; its catalog can refresh after reconnecting. */ }
-      }
-      // What a form created a session with becomes this device's last choice, Default included.
-      const named = options.instructions;
-      if (named) updatePreferences((current) => ({ ...current, instructions: named === 'default' ? undefined : named }));
-      const targetProjectId = data.session.projectId;
-      const targetWorkspaceMachineId = targetMachineId && targetMachineId !== localMachineId ? targetMachineId : undefined;
-      // The session and its first agent start at the given choices, else this device's last ones,
-      // and keep them as their own when the device's last choices change.
-      const sessionMode = options.mode ?? inheritedMode(preferences.mode, options.execution);
-      const agentSelection = options.modelSelection ?? preferences.models?.[requestedProvider] ?? {};
-      const primaryAgentId = data.session.primaryAgentId;
-      workspace.openInProject(targetProjectId, data.session.id, (current) => ({
-        ...current,
-        defaultMode: sessionMode,
-        modelSelections: { [primaryAgentId]: agentSelection },
-        ...(options.initialComposer !== undefined ? { composer: options.initialComposer } : {}),
-      }), targetWorkspaceMachineId);
-      if (targetCatalog && targetMachineId !== machineId) selectMachineCatalog(targetCatalog);
-      if (targetMachineId === machineId && targetProjectId === projectId) applyServerSnapshot(data.session);
-      else {
-        setLoading(true);
-        setProjectId(targetProjectId);
-        sessionsRef.current = [];
-        setSessions([]);
-        setRepositoryTree(undefined);
-      }
-      panelLayout.openConversationFor(data.session.id, getArtifacts(data.session).length + getSketches(data.session).length > 0);
-      navigateWorkspace({ sessionId: data.session.id, machineId: targetMachineId });
-      void arena.refresh();
-      return true;
-    } catch (error) {
-      setSessionCreateError(error instanceof Error ? error.message : 'Could not create a session.');
-      notifyError(error, 'Could not create a session.', 'session-create');
-      return false;
-    } finally {
-      creatingSessionRef.current = false;
-      setCreatingSession(false);
-    }
-  }, [applyServerSnapshot, arena.machines, arena.refresh, localMachineId, machineId, navigateWorkspace, newProvider, panelLayout.openConversationFor, preferences, projectId, selectMachineCatalog, updatePreferences, workspace.openInProject]);
-
-  /** The Arena's and VR's New session forms. What a session was created with becomes this device's last choice. */
-  const createChosenSession = useCallback(async ({ provider, ...options }: SessionCreation & {
-    execution?: AgentExecution; checkoutId?: string; instructions?: LaunchInstructions;
-  }) => {
-    const created = await createSession(provider, { ...options, fromArena: true });
-    if (created) updatePreferences((current) => ({ ...current, provider, mode: options.mode }));
-    return created;
-  }, [createSession, updatePreferences]);
+  // Settings-first entry points share the same unsent draft and delivery/retry owner as Arena.
+  const prepareSession = async (provider: AgentProvider, options: {
+    machineId?: string; projectId?: string; checkoutId?: string; execution?: AgentExecution;
+    checkoutMode?: 'current' | 'worktree'; role?: AgentRole; instructions?: LaunchInstructions;
+    mode?: AgentMode; modelSelection?: ModelSelection; allowAgentArchive?: boolean;
+    source?: LaunchSettings['source'];
+  }, targetProjectId = options.projectId) => {
+    const targetMachineId = options.machineId ?? machineId;
+    if (!targetMachineId) return false;
+    const execution = options.execution ?? 'local';
+    return launcher.openConfigured({
+      machineId: targetMachineId, projectId: targetProjectId, checkoutId: options.checkoutId,
+      execution, checkoutMode: options.checkoutMode ?? 'current', provider, role: options.role ?? preferences.role,
+      mode: options.mode ?? inheritedMode(preferences.mode, execution), modelSelection: options.modelSelection ?? preferences.models?.[provider] ?? {},
+      instructions: options.instructions === 'default' ? undefined : options.instructions ?? (options.source ? undefined : preferences.instructions),
+      allowAgentArchive: options.allowAgentArchive, source: options.source,
+    });
+  };
+  const prepareChosenSession = ({ provider, ...options }: SessionCreation) => prepareSession(provider, options);
 
   const newChat = async () => {
-    if (!session || !activeAgent || sessionRunning || creatingSession || participantBusy || recovery.busy) return false;
-    const created = await createSession(activeAgent.provider, {
-      execution: session.execution || 'local', sourceSessionId: session.id, role: activeAgent.role, mode, modelSelection,
+    if (!session || !activeAgent || sessionRunning || launcher.busy || participantBusy || recovery.busy) return false;
+    return prepareSession(activeAgent.provider, {
+      projectId: session.projectId, execution: session.execution, instructions: session.instructions,
+      role: activeAgent.role, mode, modelSelection, source: { id: session.id, repositories: session.repositories, replaceView: true },
     });
-    if (created) workspace.closeInProject(session.projectId, session.id, workspaceMachineId);
-    return created;
   };
 
   const continueSession = (execution: AgentExecution) => {
-    if (!session || sessionRunning || creatingSession) return;
+    if (!session || sessionRunning || launcher.busy) return;
     const composer = composerDraft.getSnapshot();
     const recap = session.messages.slice(-6).map((message) => {
       const author = session.participants.find((participant) => participant.id === message.authorId)?.displayName || message.role;
       const text = message.role === 'user' ? message.text : message.rawMarkdown;
       return `${author}: ${text.slice(0, 900)}${text.length > 900 ? '…' : ''}`;
     }).join('\n\n');
-    const initialComposer = `Continue from “${session.title.slice(0, 200)}” (${session.execution === 'docker' ? 'Docker' : 'Local'} session ${session.id}). This is a fresh provider session using the same repositories.\n\nRecent visible conversation (may be incomplete):\n${recap || 'No messages yet.'}${composer.trim() ? `\n\nUnsent draft:\n${composer.slice(0, 1_400)}` : ''}\n\nPlease continue from this context.`.slice(0, 7_600);
+    const context = `Continue from “${session.title.slice(0, 200)}” (${session.execution === 'docker' ? 'Docker' : 'Local'} session ${session.id}). This is a fresh provider session using the same repositories.\n\nRecent visible conversation (may be incomplete):\n${recap || 'No messages yet.'}${composer.trim() ? `\n\nUnsent draft:\n${composer.slice(0, 1_400)}` : ''}`.slice(0, 7_600);
     // The agent's stored choice, not the one this execution offers: the other execution may list more.
     const agentSelection = agentModelSelection(view, preferences, activeAgent);
     // Accept edits and Full access stay in their session; Local continuations can inherit Auto.
-    void createSession(activeProvider, { execution, sourceSessionId: session.id, initialComposer, mode: inheritedMode(mode, execution), modelSelection: agentSelection });
+    void prepareSession(activeProvider, {
+      execution, projectId: session.projectId, instructions: session.instructions, mode: inheritedMode(mode, execution), modelSelection: agentSelection,
+      source: { id: session.id, repositories: session.repositories, context },
+    });
   };
 
   const switchProject = (next?: string) => {
@@ -2438,13 +2358,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     newChat: async (targetMachineId, target, options) => {
       const agent = findAgentParticipant(target.participants, target.primaryAgentId);
       if (!agent) return false;
-      const created = await createSession(agent.provider, {
-        fromArena: true, machineId: targetMachineId, projectId: target.projectId,
-        sourceSessionId: target.id, execution: target.execution || 'local', role: agent.role,
-        mode: options.mode, modelSelection: options.modelSelection,
+      return prepareSession(agent.provider, {
+        machineId: targetMachineId, projectId: target.projectId, execution: target.execution, instructions: target.instructions,
+        role: agent.role, mode: options.mode, modelSelection: options.modelSelection,
+        source: { id: target.id, repositories: target.repositories, replaceView: true },
       });
-      if (created) workspace.closeInProject(target.projectId, target.id, targetMachineId === localMachineId ? undefined : targetMachineId);
-      return created;
     },
     saved: (targetMachineId, saved) => { applyServerSnapshot(saved, targetMachineId); void arena.refresh(); },
   });
@@ -2485,8 +2403,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [localMachineId, machineId, navigateWorkspace, projectId, selectMachineCatalog, workspace.openInProject]);
 
   const [launchFocus, setLaunchFocus] = useState<{ sessionId: string; request: string }>();
-  const launchNavigation = useRef('');
-  launchNavigation.current = JSON.stringify([pathname, machineId, projectId, sessionId]);
+  // A background catalog refresh can change the hidden workspace selection while Arena stays open.
+  const launchOrigin = pathname.startsWith('/arena') ? pathname : JSON.stringify([pathname, machineId, projectId, sessionId]);
+  const launchNavigation = useRef(launchOrigin);
+  launchNavigation.current = launchOrigin;
   const announceLaunch = (result: import('@/features/session-launch/sessionLaunch').LaunchResult, settings: LaunchSettings) => notify({
     key: `launch:${result.session.id}`, tone: 'success', message: result.queued ? 'Session queued. It will start after earlier sessions are benched or archived.'
       : result.started && settings.waitForCheckout && result.queued === undefined ? 'Session submitted. Open it to check progress.'
@@ -2516,6 +2436,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       }
       if (settings.machineId === machineId && saved.projectId === projectId) applyServerSnapshot(data.session, settings.machineId);
       openArenaSession(catalog, summary);
+      if (settings.source?.replaceView) workspace.closeInProject(saved.projectId, settings.source.id, settings.machineId === localMachineId ? undefined : settings.machineId);
       if (settings.machineId === machineId && saved.projectId === projectId) {
         setProjects(catalog.projects); setCheckouts(catalog.checkouts);
       }
@@ -2536,7 +2457,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       machineId: settings.codeai ? current.machineId : settings.machineId,
       models: { ...current.models, [settings.provider]: settings.modelSelection } }));
   };
-  const launchOrigin = JSON.stringify([pathname, machineId, projectId, sessionId]);
   const launcher = useSessionLauncher({
     authorized: deviceAccess.authenticated, localMachineId, machines: arena.machines, executions: localExecutionHealth,
     preferences, currentMachineId: machineId, currentProjectId: projectId,
@@ -3090,7 +3010,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         }] : []),
         ...(focusedRunOutcome.missingProviderSession ? [{
           label: 'Continue in new session',
-          disabled: sessionRunning || creatingSession,
+          disabled: sessionRunning || launcher.busy,
           onSelect: () => continueSession(session?.execution || 'local'),
         }] : []),
         ...(focusedRunOutcome.continueMode && !sessionRunning ? [{
@@ -3213,15 +3133,15 @@ export function AppShell({ children }: { children: ReactNode }) {
                   project={selectedProject}
                   checkouts={orderedCheckouts}
                   hostId={hostId}
-                  creating={creatingSession}
-                  error={sessionCreateError}
+                  creating={launcher.busy}
+                  error={launcher.error}
                   newProvider={newProvider}
                   preferredRole={preferences.role}
                   onNewRole={chooseNewRole}
                   preferredInstructions={preferences.instructions}
                   onQueueSetup={machineId && selectedProject ? () => launcher.openForProject(machineId, selectedProject.id) : undefined}
                   onNewProvider={chooseNewProvider}
-                  onNew={createSession}
+                  onNew={(provider, options) => prepareSession(provider, options, projectId)}
                 />
               </>
             )}
@@ -3257,8 +3177,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             sessionControls={{
               repositoryContext,
               machines: arena.machines, machineId, sessionId: session?.id, sessionTitle: session?.title, projectId: session?.projectId,
-              creating: creatingSession,
-              creationError: sessionCreateError,
+              creating: launcher.busy,
+              creationError: launcher.error,
               status: immersiveStatus, permissions: focusedPermissionTargets, results: permissionDecisions.results,
               online: immersiveMachine?.machine.state === 'online', checkouts: orderedCheckouts,
               needsRepository: Boolean(session && !session.repositories.some((item) => item.role === 'primary')),
@@ -3288,7 +3208,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               preferredMode: preferences.mode,
               onNewSetup: launcher.open, codeAiSetupStatus: launcher.availabilityError || (launcher.availability?.available ? launcher.availability.phase : launcher.availability?.message),
               onRefreshCodeAiSetup: () => { void launcher.refreshAvailability(); }, onCodeAiSetup: launcher.availability?.available ? () => { void launcher.openCodeAi(); } : undefined,
-              onCreate: createChosenSession,
+              onCreate: prepareChosenSession,
               onAttach: (checkoutId) => updateRepositories((current) => [
                 ...current.filter((item) => item.checkoutId !== checkoutId).map((item) => ({ ...item, role: 'reference' as const })),
                 { id: crypto.randomUUID(), checkoutId, hostId: hostId!, role: 'primary' },
@@ -3678,7 +3598,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             onOpenMachineSettings={workspaceMachineId ? undefined : openMachineSettings}
             worktrees={health?.worktrees}
             key={projectId || 'loose'}
-            submitLabel="Create and open"
+            submitLabel="Write first message"
             executionHealth={health?.executions}
             providerHealth={health?.providers}
             project={selectedProject}
@@ -3688,10 +3608,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             preferredRole={preferences.role}
             onNewRole={chooseNewRole}
             preferredInstructions={preferences.instructions}
-            creating={creatingSession}
-            error={sessionCreateError}
+            creating={launcher.busy}
+            error={launcher.error}
             onNewProvider={chooseNewProvider}
-            onNew={createSession}
+            onNew={(provider, options) => prepareSession(provider, options, projectId)}
           />}
         </div>
       ) : (
@@ -3802,7 +3722,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               onRefreshPermissions={() => void permissionDecisions.refreshFailures()}
               running={sessionRunning}
               cancelReady={Boolean(focusedRunId)}
-              continuing={creatingSession}
+              continuing={launcher.busy}
               continuationUnavailable={continuationUnavailable}
               instructions={instructionsChoice}
               onContinue={() => continueSession(continuationExecution)}

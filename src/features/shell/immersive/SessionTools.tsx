@@ -14,7 +14,6 @@ import type { SessionLaunchMode } from '@/shared/agentModes';
 import { WorkspacePager, WorldButton } from './WorkspacePanel';
 import { CHECKPOINT_SCOPE } from '@/shared/turnCheckpoint';
 import { WORKTREE_BASELINE, worktreeChoice } from '@/features/conversation/worktreeChoice';
-import { useCreationRequestId } from '@/features/conversation/CheckoutChoice';
 
 const nextValue = <T,>(values: T[], current: T) => values[(values.indexOf(current) + 1) % values.length];
 
@@ -56,7 +55,6 @@ export function SessionTools({ controls, theme, enabled, request, onController, 
   const [sourceCheckoutId, setSourceCheckoutId] = useState('');
   const [checkoutMode, setCheckoutMode] = useState<'current' | 'worktree'>('current');
   const [creationFailed, setCreationFailed] = useState(false);
-  const creationRequest = useCreationRequestId();
   const [selected, setSelected] = useState<PermissionTarget>();
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -80,7 +78,7 @@ export function SessionTools({ controls, theme, enabled, request, onController, 
   // New session opens at this device's last provider and mode when this machine can run them, and in
   // the open session's project, so a session started from a conversation can send without attaching.
   function startLauncher() {
-    setCheckoutMode('current'); setCreationFailed(false); creationRequest.reset();
+    setCheckoutMode('current'); setCreationFailed(false);
     const next = launchChoice({ provider: controls.preferredProvider, mode: controls.preferredMode }, machine?.providers, { provider, mode });
     setProvider(next.provider);
     setMode(next.mode);
@@ -215,10 +213,8 @@ export function SessionTools({ controls, theme, enabled, request, onController, 
         busyRef.current = true; setBusy(true);
         const options = { machineId: machine.machine.id, projectId: projectId || undefined, provider, mode, checkoutMode,
           ...(!project && sourceCheckoutId ? { checkoutId: sourceCheckoutId } : {}) };
-        void controls.onCreate({ ...options, ...(checkoutMode === 'worktree' ? {
-          creationRequestId: creationRequest.forRequest(JSON.stringify(options)),
-        } : {}) })
-          .then((created) => { setCreationFailed(!created); if (!created) setPage(Number.MAX_SAFE_INTEGER); else creationRequest.reset(); })
+        void controls.onCreate(options)
+          .then(opened => { setCreationFailed(!opened); if (!opened) setPage(Number.MAX_SAFE_INTEGER); })
           .finally(() => { busyRef.current = false; setBusy(false); });
       }
     } else if (tab === 'permissions') {

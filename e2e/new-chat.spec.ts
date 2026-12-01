@@ -7,7 +7,7 @@ async function openSource(page: Page, request: APIRequestContext, loose = false)
   const { project } = await (await request.post('/api/projects', { data: {
     name: `New chat ${Date.now()}`, checkoutIds: [checkouts.find((checkout) => checkout.name === 'alpha')!.id],
   } })).json() as { project: DurableProject };
-  const data = { ...(loose ? {} : { projectId: project.id }), provider: 'codex', role: 'tester', instructions: 'global' };
+  const data = { ...(loose ? { checkoutId: checkouts.find(checkout => checkout.name === 'alpha')!.id } : { projectId: project.id }), provider: 'codex', role: 'tester', instructions: 'global' };
   const { session } = await (await request.post('/api/sessions', { data })).json() as { session: PublicSession };
   const { session: sibling } = await (await request.post('/api/sessions', { data })).json() as { session: PublicSession };
   await page.goto(`/?session=${sibling.id}`);
@@ -48,9 +48,20 @@ for (const choice of [
     await conversation.locator('textarea').fill('Keep this draft in the old chat.');
 
     const createdResponse = page.waitForResponse((response) => response.url().endsWith('/api/sessions') && response.request().method() === 'POST');
+    let sent: { text: string; mode: string } | undefined;
+    await page.route('**/api/agent/message', route => {
+      sent = route.request().postDataJSON();
+      return route.fulfill({ headers: { 'X-CodeAI-Run-Id': 'new-chat-mode' }, body: '' });
+    });
     await newChat.click();
+    const setup = page.getByRole('dialog', { name: 'New session' });
+    const start = setup.getByRole('button', { name: 'Start session', exact: true });
+    await expect(start).toBeDisabled();
+    await expect(setup.getByRole('textbox', { name: 'First message' })).toBeEmpty();
+    await setup.getByRole('textbox').fill('Review this checkout.');
+    await start.click();
     const response = await createdResponse;
-    expect(response.request().postDataJSON()).toEqual({ provider: 'codex', role: 'tester', execution: 'local', sourceSessionId: session.id });
+    expect(response.request().postDataJSON()).toMatchObject({ creationRequestId: expect.any(String), provider: 'codex', role: 'tester', execution: 'local', sourceSessionId: session.id });
     expect(response.status()).toBe(201);
     const { session: created } = await response.json() as { session: PublicSession };
     expect(created.projectId).toBe(session.projectId);
@@ -65,7 +76,7 @@ for (const choice of [
     await expect(sessionTab(page, session.id)).toHaveAttribute('aria-selected', 'false');
     await expect(page.getByRole('tab', { name: sibling.title, exact: true })).toBeVisible();
     await expect(conversation.locator('textarea')).toHaveValue('');
-    await expect(conversation.locator('.chat-message')).toHaveCount(0);
+    expect(sent).toMatchObject({ text: 'Review this checkout.', mode: choice.mode });
     await expect(conversation.getByLabel(/^Mode: /)).toHaveText(choice.label);
     await expect(conversation.locator('.model-menu > button')).toHaveText('Test model · High');
     await page.reload();
@@ -92,6 +103,22 @@ for (const choice of [
   });
 }
 
+test('settings-first creation preserves a pending quick draft for the same project', async ({ page, request }) => {
+  const { session } = await openSource(page, request);
+  const menu = page.locator('.new-session-menu');
+  await menu.getByRole('button', { name: 'New session' }).click();
+  await page.getByRole('button', { name: 'Queue session…' }).click();
+  const setup = page.getByRole('dialog', { name: 'New session' });
+  await setup.getByRole('textbox').fill('Keep this pending background task.');
+  await setup.getByRole('button', { name: 'Close setup' }).click();
+  await menu.getByRole('button', { name: 'New session' }).click();
+  await page.getByRole('button', { name: 'Write first message' }).click();
+  await expect(setup.getByText(/A setup draft is already pending/)).toBeVisible();
+  await expect(setup.getByRole('textbox')).toHaveValue('Keep this pending background task.');
+  await expect(setup.getByRole('button', { name: 'Start in background' })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(session.id));
+});
+
 test('disables New chat while creating and keeps the original tab and draft after failure', async ({ page, request }) => {
   await offerCodex(page);
   const { session, sibling } = await openSource(page, request);
@@ -109,12 +136,17 @@ test('disables New chat while creating and keeps the original tab and draft afte
     await route.fulfill({ status: 409, json: { error: 'New chat fixture failure.' } });
   });
   await newChat.click();
-  await expect(newChat).toBeDisabled();
-  await newChat.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  const setup = page.getByRole('dialog', { name: 'New session' });
+  await setup.getByRole('textbox').fill('Try starting a fresh chat.');
+  await setup.getByRole('button', { name: 'Start session', exact: true }).click();
+  await expect.poll(() => creations).toBe(1);
+  await expect(setup.getByRole('button', { name: 'Start session', exact: true })).toHaveCount(0);
+  await expect(setup.getByRole('status')).toContainText('Starting session');
   expect(creations).toBe(1);
-  await expect(page.getByRole('tab', { name: session.title, exact: true })).toBeVisible();
   release();
   await expect(page.getByText('New chat fixture failure.', { exact: true })).toBeVisible();
+  await expect(setup.getByRole('textbox')).toHaveValue('Try starting a fresh chat.');
+  await setup.getByRole('button', { name: 'Close setup' }).click();
   await expect(newChat).toBeEnabled();
   await expect(conversation.locator('textarea')).toHaveValue('Keep me.');
   await expect(sessionTab(page, session.id)).toHaveAttribute('aria-selected', 'true');

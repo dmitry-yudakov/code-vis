@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { openMachineSettings } from './machine-settings';
 import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
@@ -32,7 +33,8 @@ async function startSession(page: Page, instructions?: 'Use' | 'Isolate') {
     await page.locator('.desktop-picker-paper:visible').getByLabel('Global instructions').selectOption({ label: instructions });
   }
   const created = page.waitForResponse(response => response.url().endsWith('/api/sessions') && response.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Start session' }).click();
+  await page.getByRole('button', { name: 'Write first message' }).click();
+  await startWithMessage(page, 'Review the current checkout.');
   const { session } = await (await created).json();
   await expect(page).toHaveURL(`/?session=${session.id}`);
   await expect(page.locator('.new-session-menu > button[aria-expanded="true"]')).toHaveCount(0);
@@ -125,7 +127,7 @@ test('shows the global instructions in Machine settings, switches them, and isol
   await expect(create.getByLabel('Global instructions').locator('option[value="isolated"]')).toHaveJSProperty('disabled', false);
   await create.getByLabel('Global instructions').selectOption({ label: 'Default' });
   const created = page.waitForRequest((sent) => sent.url().endsWith('/api/sessions') && sent.method() === 'POST');
-  await create.getByRole('button', { name: 'Create and open' }).click();
+  await startWithMessage(page, 'Review this project.');
   expect((await created).postDataJSON()).not.toHaveProperty('instructions');
   await expect(line).toHaveText('global instructions');
   await ask(page, WITH);
@@ -153,7 +155,7 @@ test('shows the global instructions in Machine settings, switches them, and isol
   await expect(isolate).toHaveText('Isolate · Docker only for Codex');
   await expect(isolate).toHaveAttribute('title', 'Local Codex always loads your global AGENTS.md. Use Docker for an isolated Codex.');
   const codexCreated = page.waitForRequest((sent) => sent.url().endsWith('/api/sessions') && sent.method() === 'POST');
-  await create.getByRole('button', { name: 'Create and open' }).click();
+  await startWithMessage(page, 'Review this project.');
   expect((await codexCreated).postDataJSON()).toMatchObject({ provider: 'codex' });
   expect((await codexCreated).postDataJSON()).not.toHaveProperty('instructions');
   // Local Codex always loads its own file, and the device still remembers Isolate for the next form.

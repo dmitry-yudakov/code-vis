@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -190,7 +191,8 @@ test('runs Native modes without repeated message badges, isolates Claude, and ke
   const { project } = await created.json();
   await page.goto(`${origin}/?project=${project.id}`);
   await page.locator('.new-session-menu > button').click();
-  await page.getByRole('button', { name: 'Start session' }).click();
+  await page.getByRole('button', { name: 'Write first message' }).click();
+  await startWithMessage(page, 'Review the current checkout.');
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
   await expect(conversation.locator('.execution-line')).toContainText('Native');
   for (const mode of ['Agent', 'Accept edits', 'Auto', 'Full access']) {
@@ -210,7 +212,8 @@ test('runs Native modes without repeated message badges, isolates Claude, and ke
   await page.locator('.new-session-menu > button').click();
   await page.locator('.desktop-picker-paper:visible').getByText('Advanced settings', { exact: true }).click();
   await page.locator('.desktop-picker-paper:visible').getByLabel('Global instructions').selectOption('isolated');
-  await page.getByRole('button', { name: 'Start session' }).click();
+  await page.getByRole('button', { name: 'Write first message' }).click();
+  await startWithMessage(page, 'Review the current checkout.');
   await expect(conversation.locator('.mode-menu > button')).toHaveText('Ask');
   await conversation.locator('.mode-menu > button').click();
   for (const mode of ['Agent', 'Accept edits', 'Auto', 'Full access']) {

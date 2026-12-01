@@ -18,7 +18,7 @@ import type {
 import { launchInstructions, namedLaunchInstructions, type LaunchInstructions } from '@/features/shell/devicePreferences';
 import { LOCAL_CODEX_ISOLATION_MESSAGE, isolatesLocalCodex } from '@/shared/globalInstructions';
 import { AGENT_ROLES, AGENT_ROLE_LABELS } from '@/shared/participants';
-import { CheckoutChoice, useCreationRequestId } from './CheckoutChoice';
+import { CheckoutChoice } from './CheckoutChoice';
 import { worktreeChoice } from './worktreeChoice';
 
 interface SessionCreationProps {
@@ -41,7 +41,7 @@ interface SessionCreationProps {
   onOpenMachineSettings?(): void;
   onNew(provider: AgentProvider, options: {
     role?: AgentRole;
-    checkoutMode?: 'current' | 'worktree'; creationRequestId?: string;
+    checkoutMode?: 'current' | 'worktree';
     execution: AgentExecution; checkoutId?: string;
     /** Absent only when the form had to set the choice aside. */
     instructions?: LaunchInstructions;
@@ -50,12 +50,11 @@ interface SessionCreationProps {
 }
 
 export function SessionCreationForm({ initialExecution = 'local', executionHealth, providerHealth, project, checkouts, hostId, worktrees,
-  newProvider, preferredRole, onNewRole, preferredInstructions, creating, submitLabel = 'Start session', error, onNewProvider, onNew, onOpenMachineSettings }: SessionCreationProps) {
+  newProvider, preferredRole, onNewRole, preferredInstructions, creating, submitLabel = 'Write first message', error, onNewProvider, onNew, onOpenMachineSettings }: SessionCreationProps) {
   const dockerEnabled = Boolean(executionHealth?.docker.enabled);
   const [execution, setExecution] = useState<AgentExecution>(initialExecution === 'docker' && dockerEnabled ? 'docker' : 'local');
   const [checkoutId, setCheckoutId] = useState(initialExecution === 'docker' ? checkouts[0]?.id || '' : '');
   const [checkoutMode, setCheckoutMode] = useState<'current' | 'worktree'>('current');
-  const requestId = useCreationRequestId();
   const busyRef = useRef(false);
   const [failed, setFailed] = useState(false);
   const [chosenInstructions, setChosenInstructions] = useState(preferredInstructions);
@@ -85,9 +84,7 @@ export function SessionCreationForm({ initialExecution = 'local', executionHealt
         instructions: namedLaunchInstructions(chosenInstructions, execution, provider),
         ...(allowAgentArchive ? { allowAgentArchive: true } : {}),
       };
-      void onNew(provider, { ...options, ...(checkoutMode === 'worktree' ? {
-        creationRequestId: requestId.forRequest(JSON.stringify({ provider, projectId: project?.id, ...options })),
-      } : {}) }).then((created) => { setFailed(!created); if (created) requestId.reset(); })
+      void onNew(provider, options).then(opened => setFailed(!opened))
         .finally(() => { busyRef.current = false; });
     }}>
       <label>

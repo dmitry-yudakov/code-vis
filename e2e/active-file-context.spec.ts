@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { expect, test, fulfillArenaSnapshot, type APIRequestContext, type Page } from './arena-stream';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -57,7 +58,8 @@ for (const theme of ['light', 'dark']) for (const width of [1440, 390]) {
     await expect(page.getByRole('list', { name: 'Repository files', exact: true })).toBeVisible();
     await openFile(page, 'package.json');
     await page.locator('.app-header').getByRole('button', { name: 'New session', exact: true }).click();
-    await page.getByRole('button', { name: 'Start session', exact: true }).click();
+    await page.getByRole('button', { name: 'Write first message', exact: true }).click();
+    await startWithMessage(page, 'Review the current checkout.');
     await expect(page).toHaveURL(/session=/);
     await showChat(page);
     await expect(chip(page)).toContainText('alpha · package.json');
@@ -166,7 +168,8 @@ test('project seeding gives each conversation a fresh viewer and returning re-re
   const create = async () => {
     const priorUrl = page.url();
     await page.locator('.app-header').getByRole('button', { name: 'New session', exact: true }).click();
-    await page.getByRole('button', { name: 'Start session', exact: true }).click();
+    await page.getByRole('button', { name: 'Write first message', exact: true }).click();
+    await startWithMessage(page, 'Review the current checkout.');
     await expect.poll(() => page.url()).not.toBe(priorUrl);
     await expect(page).toHaveURL(/session=/);
     const toggle = page.locator('.app-header').getByRole('button', { name: 'File view', exact: true });

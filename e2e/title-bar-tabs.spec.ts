@@ -638,7 +638,7 @@ test('phone session archive persists after reload and header session actions fit
   await expect(sessionTab(page, sessions[0].id)).toHaveCount(0);
   await expect(selector).toHaveText('Sessions');
   await expect(page.getByRole('region', { name: 'New session', exact: true })
-    .getByRole('textbox', { name: 'First message (optional)', exact: true })).toBeFocused();
+    .getByRole('textbox', { name: 'First message', exact: true })).toBeFocused();
   await page.reload();
   await expect(selector).toHaveText('Sessions');
   await selector.click();

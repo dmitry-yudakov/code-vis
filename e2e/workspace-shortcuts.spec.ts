@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import type { CheckoutsResponse, DurableProject, PublicSession } from '../src/shared/types';
 
@@ -116,7 +117,8 @@ for (const modifier of ['Control', 'Meta']) {
     await page.keyboard.press(`${modifier}+Shift+Enter`);
     const creation = page.waitForResponse(response => new URL(response.url()).pathname === '/api/sessions'
       && response.request().method() === 'POST');
-    await page.getByRole('form', { name: 'Create project session' }).getByRole('button', { name: 'Start session', exact: true }).click();
+    await page.getByRole('form', { name: 'Create project session' }).getByRole('button', { name: 'Write first message', exact: true }).click();
+    await startWithMessage(page, 'Review the current checkout.');
     const { session: created } = await (await creation).json() as { session: PublicSession };
     expect(created.projectId).toBe(project.id);
     await expect(page).toHaveURL(`/?session=${created.id}`);

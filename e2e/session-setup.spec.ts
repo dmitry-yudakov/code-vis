@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { sessionTab } from './session-tabs';
 import { fetchArenaSnapshot, fulfillArenaSnapshot } from './arena-stream';
 import { expect, test, type APIRequestContext, type Locator, type Page } from './arena-stream';
@@ -31,7 +32,7 @@ for (const [mode, label] of [['ask', 'Ask'], ['plan', 'Plan'], ['agent', 'Agent'
     const { project: source } = await project(request);
     const { project: self, catalog, checkout } = await project(request, `Remembered mode ${Date.now()}`, 'installation');
     const { session: sourceSession } = await (await request.post('/api/sessions', { data: { projectId: source.id, provider: 'claude' } })).json() as { session: PublicSession };
-    // Advertised readiness is a fixture; these empty sessions do not execute a provider turn.
+    await page.route('**/api/agent/message', route => route.fulfill({ headers: { 'X-CodeAI-Run-Id': 'mode-fixture' }, body: '' }));
     await page.route('**/api/health', async (route) => {
       const response = await route.fetch();
       const body = await response.json();
@@ -72,7 +73,7 @@ for (const [mode, label] of [['ask', 'Ask'], ['plan', 'Plan'], ['agent', 'Agent'
     await expect(general.getByLabel('Mode', { exact: true })).toHaveValue(mode);
     await expandSettings(general);
     await general.getByLabel('Project', { exact: true }).selectOption(source.id);
-    await general.getByRole('button', { name: 'Create and open', exact: true }).click();
+    await startWithMessage(page, 'Check the selected mode.');
     await expect(general).not.toBeVisible();
     await expect(picker).toHaveText(label);
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -81,7 +82,7 @@ for (const [mode, label] of [['ask', 'Ask'], ['plan', 'Plan'], ['agent', 'Agent'
     await page.getByRole('button', { name: 'New CodeAI session', exact: true }).click();
     const codeai = page.getByRole('dialog', { name: 'New CodeAI session', exact: true });
     await expect(codeai.getByLabel('Mode', { exact: true })).toHaveValue(mode);
-    await codeai.getByRole('button', { name: 'Create and open', exact: true }).click();
+    await startWithMessage(page, 'Check the CodeAI setup mode.');
     await expect(codeai).not.toBeVisible();
     await expect(page.locator('.project-search-trigger')).toContainText(self.name);
     await expect(picker).toHaveText(label);
@@ -412,7 +413,7 @@ for (const theme of ['light', 'dark']) test(`${theme}: setup Enter starts a file
   await expect(page).toHaveURL(/\/\?(?:session|project)=/); await expect(page.locator('.conversation-drawer')).toContainText('error.txt');
 });
 
-test('empty input opens idle session, and close/reopen keeps separate setup evidence', async ({ page, request }) => {
+test('blank input with an attachment cannot start or queue, and reopening keeps the draft', async ({ page, request }) => {
   const { project: target } = await project(request);
   const dialog = await openSetup(page, target);
   await dialog.getByRole('textbox').fill('Keep this setup draft');
@@ -421,12 +422,29 @@ test('empty input opens idle session, and close/reopen keeps separate setup evid
   await page.locator('.app-header').getByRole('button', { name: 'New session', exact: true }).click();
   await expect(dialog.getByRole('textbox')).toHaveValue('Keep this setup draft');
   await expect(dialog).toContainText('notes.txt');
-  await dialog.getByRole('button', { name: 'Remove file notes.txt' }).click();
-  await dialog.getByRole('textbox').fill('  ');
-  let turns = 0; page.on('request', (req) => { if (req.url().endsWith('/api/agent/message')) turns++; });
-  await dialog.getByRole('textbox').press('Enter');
-  await expect(page).toHaveURL(/\/\?(?:session|project)=/); await expect(page.locator('.conversation-drawer textarea')).toBeVisible();
-  expect(turns).toBe(0);
+  const input = dialog.getByRole('textbox', { name: 'First message' });
+  const start = dialog.getByRole('button', { name: 'Start in background' });
+  const queue = dialog.getByRole('button', { name: 'Queue session' });
+  const requests: string[] = [];
+  page.on('request', req => {
+    if (req.method() === 'POST' && /\/api\/(sessions|agent\/message)$/.test(req.url())) requests.push(req.url());
+  });
+  await expect(input).not.toHaveAttribute('placeholder', /.+/);
+  for (const text of ['', '  ']) {
+    await input.fill(text);
+    await expect(start).toBeDisabled();
+    await expect(queue).toBeDisabled();
+    await input.press('Enter');
+    await input.press('Control+Enter');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('notes.txt');
+  }
+  expect(requests).toEqual([]);
+  await input.fill('Summarize these notes.');
+  const sent = page.waitForRequest(req => req.url().endsWith('/api/agent/message'));
+  await start.click();
+  expect((await sent).postDataJSON()).toMatchObject({ text: 'Summarize these notes.', fileAttachments: [{ name: 'notes.txt', text: 'notes' }] });
+  await expect(dialog).toBeHidden();
 });
 
 test('lost creation retries the same UUID and retained errors keep settings frozen', async ({ page, request }) => {
@@ -483,7 +501,11 @@ test('managed gear setup targets CodeAI while preserving the source task and its
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('code-ai:device:v1:preferences')!).machineId)).toBe(lastMachine);
 });
 
-for (const width of [1280, 390]) test(`setup selects model and effort with Settings closed and remembers empty-session choices at ${width}px`, async ({ page, request }) => {
+for (const width of [1280, 390]) test(`setup selects model and effort with Settings closed and remembers the chosen model at ${width}px`, async ({ page, request }) => {
+  await page.route('**/api/agent/message', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ model: 'setup-model', effort: 'high' });
+    return route.fulfill({ headers: { 'X-CodeAI-Run-Id': 'selected-model' }, body: '' });
+  });
   await page.setViewportSize({ width, height: 720 });
   const { project: target } = await project(request);
   await page.route('**/api/health', async (route) => {
@@ -505,12 +527,12 @@ for (const width of [1280, 390]) test(`setup selects model and effort with Setti
   await page.getByRole('radiogroup', { name: 'Effort', exact: true }).getByRole('radio', { name: 'High', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(menu.getByRole('button', { name: /Model and effort/ })).toHaveText('Setup model · High');
-  await expect(dialog.getByRole('button', { name: 'Create and open', exact: true })).toBeInViewport();
+  await expect(dialog.getByRole('button', { name: 'Start in background', exact: true })).toBeInViewport();
   await dialog.getByRole('button', { name: 'Close setup', exact: true }).click();
   await page.locator('.app-header').getByRole('button', { name: 'New session', exact: true }).click();
   await expect(dialog.getByRole('button', { name: 'Settings', exact: true })).toHaveAttribute('aria-expanded', 'false');
   await expect(menu.getByRole('button', { name: /Model and effort/ })).toHaveText('Setup model · High');
-  await dialog.getByRole('button', { name: 'Create and open', exact: true }).click();
+  await startWithMessage(page, 'Check the selected model and effort.');
   await expect(dialog).toBeHidden();
   const conversationModel = page.locator('.instruction-composer').getByRole('button', { name: /Model and effort/ });
   await expect(conversationModel).toHaveText('Setup model · High');
@@ -518,7 +540,7 @@ for (const width of [1280, 390]) test(`setup selects model and effort with Setti
   await expect(conversationModel).toHaveText('Setup model · High');
 });
 
-test('empty completion after Close does not navigate and announces the created session', async ({ page, request }) => {
+test('foreground completion after Close does not navigate and announces the created session', async ({ page, request }) => {
   const { project: target } = await project(request);
   let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route('**/api/sessions', async (route) => {
@@ -526,7 +548,7 @@ test('empty completion after Close does not navigate and announces the created s
     const response = await route.fetch(); await held; return route.fulfill({ response });
   });
   const dialog = await openSetup(page, target);
-  await dialog.getByRole('button', { name: 'Create and open' }).click();
+  await startWithMessage(page, 'Review this checkout.');
   await dialog.getByRole('button', { name: 'Close setup', exact: true }).click();
   release();
   await expect(page.getByRole('button', { name: 'Open session', exact: true })).toBeVisible();
@@ -549,7 +571,7 @@ async function gear(page: Page) {
   return page.getByRole('dialog', { name: 'New CodeAI session' });
 }
 
-test('same-project empty gear launch focuses once, and title-tab return keeps keyboard focus', async ({ page, request }) => {
+test('same-project foreground gear launch focuses once, and title-tab return keeps keyboard focus', async ({ page, request }) => {
   const { project: self, catalog, checkout } = await project(request, `Focus ${Date.now()}`, 'installation');
   const old = (await (await request.post('/api/sessions', { data: { projectId: self.id, provider: 'claude' } })).json()).session as PublicSession;
   await managedSetup(page, request, self, catalog, checkout.id);
@@ -557,7 +579,7 @@ test('same-project empty gear launch focuses once, and title-tab return keeps ke
   await sessionTab(page, old.id).click();
   const dialog = await gear(page);
   await expect(dialog.getByRole('textbox')).toBeFocused();
-  await dialog.getByRole('textbox').press('Enter');
+  await startWithMessage(page, 'Review this project.');
   await expect(dialog).not.toBeVisible();
   await expect(page.locator('.conversation-drawer textarea')).toBeFocused();
   await expect(page.getByRole('tablist', { name: 'Open session views', exact: true }).getByRole('tab')).toHaveCount(2);
@@ -623,7 +645,7 @@ test('narrow setup retains valid files and guards Shift Enter, composition, repe
   await expect(dialog.getByRole('textbox')).toHaveValue('Keep this message\n');
 });
 
-test('navigation while an empty launch is fetching its saved target prevents delayed automatic opening', async ({ page, request }) => {
+test('navigation while a foreground launch is fetching its saved target prevents delayed automatic opening', async ({ page, request }) => {
   const { project: target } = await project(request);
   let createdId = ''; let fetching = false; let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -635,12 +657,12 @@ test('navigation while an empty launch is fetching its saved target prevents del
     if (!createdId || !route.request().url().endsWith(createdId)) return route.continue();
     fetching = true; const response = await route.fetch(); await held; return route.fulfill({ response });
   });
-  const dialog = await openSetup(page, target); await dialog.getByRole('textbox').press('Enter');
+  const dialog = await openSetup(page, target); await startWithMessage(page, 'Review the saved target.');
   await expect.poll(() => fetching).toBe(true); await page.getByRole('link', { name: /^Inbox/ }).first().click(); release();
   await expect(page.getByRole('region', { name: 'Notifications' }).getByRole('button', { name: 'Open session', exact: true })).toBeVisible(); await expect(page).toHaveURL(/\/arena\/inbox$/);
 });
 
-test('report-only setup labels evidence captured in another project and starts without selecting its session', async ({ page, request }) => {
+test('a report from another project stays attached until the user supplies a first message', async ({ page, request }) => {
   const { project: elsewhere, catalog } = await project(request);
   const { project: self } = await project(request, `Reports setup ${Date.now()}`, 'installation');
   const source = (await (await request.post('/api/sessions', { data: { projectId: elsewhere.id, provider: 'claude' } })).json()).session as PublicSession;
@@ -652,7 +674,9 @@ test('report-only setup labels evidence captured in another project and starts w
   await page.getByRole('menuitem', { name: 'Attach CodeAI report', exact: true }).click();
   const choice = dialog.locator('.session-setup-reports label').filter({ hasText: 'Captured during another task' });
   await expect(choice).toContainText(elsewhere.name); await choice.getByRole('checkbox').check();
-  await expect(dialog).toContainText('Investigate the attached CodeAI report.');
+  await expect(dialog.getByRole('textbox')).toBeEmpty();
+  await expect(dialog.getByRole('button', { name: 'Start in background' })).toBeDisabled();
+  await dialog.getByRole('textbox').fill('Review the capture.');
   let sent: { sessionId: string; reportAttachments: Array<{ reportId: string }> } | undefined;
   page.on('request', (req) => { if (req.url().endsWith('/api/agent/message')) sent = req.postDataJSON(); });
   await dialog.getByRole('button', { name: 'Start in background' }).click();
@@ -694,5 +718,5 @@ test('delayed managed preparation focuses the first-message textarea after the d
   // Keep preparation pending beyond MUI's completed enter transition.
   await page.waitForTimeout(300);
   release();
-  await expect(dialog.getByRole('textbox', { name: 'First message (optional)' })).toBeFocused();
+  await expect(dialog.getByRole('textbox', { name: 'First message' })).toBeFocused();
 });

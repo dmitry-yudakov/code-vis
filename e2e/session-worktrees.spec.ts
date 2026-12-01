@@ -1,3 +1,4 @@
+import { startWithMessage } from './first-message';
 import { sessionTab } from './session-tabs';
 import { spawn, execFile as callbackExecFile, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -5,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, fetchArenaSnapshot, fulfillArenaSnapshot } from './arena-stream';
 import type { CheckoutsResponse, PublicSession } from '../src/shared/types';
 
 let server: ChildProcess; let directory: string; let source: string; let origin: string;
@@ -117,6 +118,11 @@ test('execution and managed checkout choices remain independent in the desktop l
     for (const checkout of data.checkouts) if (!checkout.worktree) delete checkout.worktreeCreation?.dockerUnavailableReason;
     await route.fulfill({ response, json: data });
   });
+  await page.route('**/api/arena', async route => {
+    const snapshot = await (await fetchArenaSnapshot(route)).json();
+    for (const checkout of snapshot.machines[0].checkouts) if (!checkout.worktree) delete checkout.worktreeCreation?.dockerUnavailableReason;
+    await fulfillArenaSnapshot(route, { json: snapshot });
+  });
   await page.goto(`${origin}/?project=none`);
   await page.getByRole('button', { name: 'New session', exact: true }).click();
   const form = page.locator('.desktop-picker-paper:visible').getByRole('form', { name: 'Create project session' });
@@ -125,7 +131,7 @@ test('execution and managed checkout choices remain independent in the desktop l
   for (const execution of ['docker', 'local', 'docker']) {
     await form.getByRole('combobox', { name: 'Execution', exact: true }).selectOption(execution);
     await expect(form.getByRole('combobox', { name: 'Session checkout' })).toHaveValue('worktree');
-    await expect(form.getByRole('button', { name: 'Start session', exact: true })).toBeEnabled();
+    await expect(form.getByRole('button', { name: 'Write first message', exact: true })).toBeEnabled();
   }
   const payloads: Array<Record<string, unknown>> = [];
   const snapshot = await (await page.request.get(`${origin}/api/arena`)).json();
@@ -137,10 +143,12 @@ test('execution and managed checkout choices remain independent in the desktop l
       machineId: machine.machine.id, kind: 'turn', blockingTurns: [{ sessionId: blocker.id, state: 'needs-you' }],
     } } });
   });
-  await form.getByRole('button', { name: 'Start session', exact: true }).click();
-  await expect(form.getByRole('alert')).toContainText(blocker.title);
-  await expect(form.getByRole('alert')).toContainText('waiting for you');
-  await form.getByRole('button', { name: 'Retry', exact: true }).click();
+  await form.getByRole('button', { name: 'Write first message', exact: true }).click();
+  await startWithMessage(page, 'Review the current checkout.');
+  const setup = page.getByRole('dialog', { name: 'New session' });
+  await expect(setup.getByRole('alert')).toContainText(blocker.title);
+  await expect(setup.getByRole('alert')).toContainText('waiting for you');
+  await setup.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect.poll(() => payloads.length).toBe(2);
   expect(payloads[0]).toMatchObject({ execution: 'docker', checkoutMode: 'worktree', creationRequestId: expect.any(String) });
   expect(payloads[1]).toEqual(payloads[0]);
@@ -153,13 +161,15 @@ for (const theme of ['light', 'dark']) test(`creates and retains a managed workt
   const name = `Worktree ${theme} ${Date.now()}`;
   const { project } = await (await page.request.post(`${origin}/api/projects`, { data: { name, checkoutIds: [sourceId] } })).json();
   await page.goto(`${origin}/?project=${project.id}`);
+  await page.locator('.new-session-menu > button').click();
   const form = page.getByRole('form', { name: 'Create project session' });
   await expect(form.getByRole('combobox', { name: 'Session checkout' })).toHaveValue('current');
   await form.getByRole('combobox', { name: 'Session checkout' }).selectOption('worktree');
   await expect(form).toContainText('uncommitted changes and local setup stay in the current checkout');
   await expect(form).toContainText(`Source: source`);
   const created = page.waitForResponse((response) => response.url().endsWith('/api/sessions') && response.request().method() === 'POST');
-  await form.getByRole('button', { name: 'Create and open' }).focus(); await page.keyboard.press('Enter');
+  await form.getByRole('button', { name: 'Write first message' }).focus(); await page.keyboard.press('Enter');
+  await startWithMessage(page, 'Review this worktree.');
   const response = await created; expect(response.status()).toBe(201);
   const { session } = await response.json() as { session: PublicSession }; expect(session.worktree).toBeDefined();
   expect(session.projectId).toBe(project.id);
@@ -184,15 +194,18 @@ for (const theme of ['light', 'dark']) test(`creates and retains a managed workt
   await page.screenshot({ path: test.info().outputPath(`worktree-${theme}.png`) });
   const nextResponse = page.waitForResponse((result) => result.url().endsWith('/api/sessions') && result.request().method() === 'POST');
   await conversation.getByRole('button', { name: 'New chat', exact: true }).click();
+  await startWithMessage(page, 'Continue reviewing this worktree.');
   const next = (await (await nextResponse).json()).session as PublicSession;
   expect(next.repositories).toEqual(session.repositories); expect(next.worktree).toEqual(session.worktree);
+  await expect(sessionTab(page, next.id)).toHaveAttribute('aria-selected', 'true');
   await expect(conversation).toContainText('New chat shares this worktree');
-  await page.getByLabel('More', { exact: true }).click(); await page.locator('.desktop-picker-paper:visible').getByRole('button', { name: 'Archive session', exact: true }).click();
+  await conversation.getByRole('button', { name: 'Deny', exact: true }).click();
+  await conversation.getByRole('button', { name: 'Archive session', exact: true }).click();
   await page.getByRole('link', { name: 'Arena', exact: true }).click();
   const arena = page.getByRole('main', { name: 'Arena' });
   await expect(arena).toBeVisible(); await arena.getByRole('tab', { name: /Archived/ }).click();
   const restoreResponse = page.waitForResponse((result) => result.url().endsWith(`/sessions/${next.id}/restore`) && result.request().method() === 'POST');
-  await arena.getByRole('region', { name }).getByRole('button', { name: 'Restore', exact: true }).click();
+  await arena.getByRole('article').filter({ hasText: name }).getByRole('button', { name: 'Restore', exact: true }).click();
   expect((await restoreResponse).status()).toBe(200);
   expect(await readFile(path.join(destination, 'a.txt'), 'utf8')).toBe('baseline');
   const restored = (await (await page.request.get(`${origin}/api/sessions/${next.id}`)).json()).session as PublicSession;
@@ -212,14 +225,16 @@ test('retries a lost creation response with the same identity and exposes manage
     if (payloads.length === 1) { saved = (await (await route.fetch()).json()).session; return route.abort('failed'); }
     return route.continue();
   });
-  await form.getByRole('button', { name: 'Start session', exact: true }).click();
-  await expect(form.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
+  await form.getByRole('button', { name: 'Write first message', exact: true }).click();
+  await startWithMessage(page, 'Review the current checkout.');
+  const setup = page.getByRole('dialog', { name: 'New session' });
+  await expect(setup.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
+  await setup.getByRole('button', { name: 'Close setup' }).click();
   await page.getByRole('button', { name: 'New session', exact: true }).click();
-  await expect(form).toBeHidden();
-  await page.getByRole('button', { name: 'New session', exact: true }).click();
-  await expect(form.getByRole('combobox', { name: 'Session checkout' })).toHaveValue('worktree');
-  await expect(form.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
-  await form.getByRole('button', { name: 'Retry', exact: true }).click();
+  await form.getByRole('button', { name: 'Write first message', exact: true }).click();
+  await setup.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(setup.getByRole('combobox', { name: 'Session checkout' })).toHaveValue('worktree');
+  await setup.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(sessionTab(page, saved!.id)).toHaveAttribute('aria-selected', 'true');
   expect(payloads).toHaveLength(2); expect(payloads[1]).toEqual(payloads[0]);
   await page.getByRole('button', { name: /^Repository(?:,|$)/ }).click();
@@ -258,7 +273,7 @@ test('Arena creates an independent worktree and labels its source and live branc
       machineId: snapshot.machines[0].machine.id, kind: 'recovery',
     } } });
   });
-  await creation.getByRole('button', { name: 'Create and open', exact: true }).click();
+  await startWithMessage(page, 'Review this project.');
   await expect(creation.getByRole('alert')).toContainText('Undo is using this repository');
   await expect(creation.getByRole('combobox', { name: 'Session checkout' })).toHaveValue('worktree');
   const response = page.waitForResponse((result) => result.url().endsWith('/api/sessions') && result.request().method() === 'POST');
@@ -268,5 +283,5 @@ test('Arena creates an independent worktree and labels its source and live branc
   expect(payloads[1]).toEqual(payloads[0]);
   await expect(page.getByRole('complementary', { name: 'Conversation' })).toContainText(session.worktree!.branch);
   await page.getByRole('link', { name: 'Arena', exact: true }).click();
-  await expect(arena.getByRole('link', { name: `Open ${session.title}`, exact: true })).toContainText(`Worktree · ${session.worktree!.branch} · Source: source`);
+  await expect(arena.locator(`a[href*="session=${session.id}"]`)).toContainText(`Worktree · ${session.worktree!.branch} · Source: source`);
 });
