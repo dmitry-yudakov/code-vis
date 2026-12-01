@@ -4,6 +4,7 @@ import type {
   AgentEvent, AgentExecution, AgentMode, RunDescriptor, RunDiscovery, RunOutcome, RunPermissionSummary, RunState, SteerTurn,
 } from '@/shared/types';
 import { changesCheckout } from '@/shared/agentModes';
+import { CLEANUP_UNCONFIRMED_LABEL } from '@/shared/types';
 import { boundedDisplay, type TurnRecord } from '@/shared/turnActivity';
 import type { WorktreeCreationConflict } from '@/shared/worktreeCreation';
 import type { PermissionBroker } from './permissionBroker';
@@ -598,6 +599,9 @@ export class RunRegistry implements MaintenanceLease {
         run.status = event.label;
       } else if (event.type === 'tool-activity') {
         run.status = event.detail ? `${event.tool}: ${event.detail}` : event.tool;
+      } else if (event.type === 'assistant-message' && event.message.status === 'cleanup-unconfirmed') {
+        run.status = CLEANUP_UNCONFIRMED_LABEL;
+        run.outcome = 'failed';
       } else if (event.type === 'error') {
         run.status = event.message;
         run.outcome = event.code === 'cancelled' ? 'cancelled' : 'failed';

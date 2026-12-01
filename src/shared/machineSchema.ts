@@ -73,7 +73,7 @@ const arenaSessionSummarySchema = z.object({
     messageId: z.string().uuid(),
     runId: z.string().uuid().optional(),
     createdAt: dateTime,
-    status: z.enum(['sending', 'sent', 'cancelled', 'failed', 'complete']),
+    status: z.enum(['sending', 'sent', 'cancelled', 'failed', 'complete', 'cleanup-unconfirmed']),
   }).strict().optional(),
 }).strict();
 

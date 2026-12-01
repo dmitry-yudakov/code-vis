@@ -5,10 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { BACKGROUND_TASK_INSTRUCTIONS } from './backgroundTask';
 import { setTimeout as delay } from 'node:timers/promises';
+import { CLEANUP_UNCONFIRMED_LABEL } from '@/shared/types';
 import type {
   AgentProcessResult, AgentProcessRun, AgentProcessRunner, PermissionResolution,
 } from '@/shared/types';
-import { AgentRunError } from './agentRunError';
+import { AgentRunError, CodexCleanupError } from './agentRunError';
 import { codexContextUsage } from './contextUsage';
 import type { ProcessTransport } from '@/server/execution/processTransport';
 import {
@@ -241,6 +242,7 @@ export class CodexProcessRunner implements AgentProcessRunner {
       let processSnapshot: typeof descendants = [];
       let inventoryIncomplete = false;
       let cleanupReported = false;
+      let cleanupError: AgentRunError | undefined;
       let sdkCleanupConfirmed = false;
       let captureInFlight: Promise<void> | undefined;
       let processMonitor: ReturnType<typeof setInterval> | undefined;
@@ -299,7 +301,7 @@ export class CodexProcessRunner implements AgentProcessRunner {
         return new Promise<unknown>((requestResolve, requestReject) => {
           const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
             pending.delete(callbackKey(id));
-            requestReject(new Error('Codex metadata lookup timed out'));
+            requestReject(new Error(`Codex ${method} timed out`));
           }, timeoutMs);
           pending.set(callbackKey(id), { resolve: requestResolve, reject: requestReject, timer });
           try { write({ method, id, params }); }
@@ -318,7 +320,8 @@ export class CodexProcessRunner implements AgentProcessRunner {
       const reportUnconfirmedCleanup = () => {
         if (cleanupReported) return;
         cleanupReported = true;
-        input.emit({ type: 'activity', tool: 'Stopping Codex', detail: 'Delegated command termination or inventory is unconfirmed. The checkout and machine slot remain locked until cleanup can be confirmed.' });
+        const status = turnSucceeded && finalText.trim() ? CLEANUP_UNCONFIRMED_LABEL : 'Delegated command termination or inventory is unconfirmed.';
+        input.emit({ type: 'activity', tool: 'Stopping Codex', detail: `${status} The checkout and machine slot remain locked until cleanup can be confirmed.` });
       };
       const captureProcesses = async (retained: typeof descendants) => {
         const root = await processRoot;
@@ -390,6 +393,15 @@ export class CodexProcessRunner implements AgentProcessRunner {
         pauseTimeoutClock();
         scheduleKill();
         cleanup = (async () => {
+          let step = 'capture process tree';
+          let logged = false;
+          const logFailure = (error: unknown) => {
+            if (logged) return;
+            logged = true;
+            const reason = error instanceof Error ? sanitizeRunDetail(error.message, input.checkout.realPath, input.attachmentDirectory) : 'Unknown error';
+            const rpcCode = error instanceof RpcResponseError ? ` (RPC ${error.code})` : '';
+            console.warn(`[agent ${input.runId.slice(0, 8)} codex] Cleanup failed during ${step}${rpcCode}: ${reason}`);
+          };
           try {
             await captureInFlight;
             if (turnRequestSent && input.policy.execution !== 'docker') {
@@ -397,14 +409,17 @@ export class CodexProcessRunner implements AgentProcessRunner {
             }
             for (;;) {
               try {
+                step = 'verify delegated threads';
                 while (discoveries.size) await Promise.all([...discoveries.values()]);
                 if (turnRequestSent && !turnCompleted && !turnId) {
+                  step = 'identify started turn';
                   const response = record(await turnStart);
                   const id = record(response?.turn)?.id;
                   if (!codexThreadId(id)) throw new Error('Started turn identity is unconfirmed');
                   turnId = id;
                   reconcileApprovals();
                 }
+                step = 'interrupt active turns';
                 interruptAgents();
                 if (!turnCompleted && turnId) interruptTurn(sessionId, turnId);
                 await Promise.all([...interruptions.values()]);
@@ -412,14 +427,18 @@ export class CodexProcessRunner implements AgentProcessRunner {
                 // completed children. Only metadata-verified threads are SDK cleanup targets.
                 const threads = new Set(turnRequestSent ? [sessionId, ...subagents?.verifiedThreads() ?? []] : []);
                 for (const threadId of threads) {
+                  const owner = threadId === sessionId ? 'parent' : 'delegated';
+                  step = `list ${owner} terminals`;
                   const terminals = record(await request('thread/backgroundTerminals/list', { threadId }, 3_000));
                   if (!Array.isArray(terminals?.data) || terminals.nextCursor != null) throw new Error('Invalid background terminal inventory');
                   for (const value of terminals.data) {
                     const terminal = record(value);
+                    step = `stop ${owner} terminal`;
                     if (typeof terminal?.processId !== 'string') throw new Error('Invalid background terminal id');
                     const stopped = record(await request('thread/backgroundTerminals/terminate', { threadId, processId: terminal.processId }, 3_000));
                     if (stopped?.terminated !== true) {
                       // A terminal can exit naturally between inventory and termination.
+                      step = `verify ${owner} terminal stopped`;
                       const remaining = record(await request('thread/backgroundTerminals/list', { threadId }, 3_000));
                       if (stopped?.terminated !== false || !Array.isArray(remaining?.data) || remaining.nextCursor != null
                         || remaining.data.some(value => record(value)?.processId === terminal.processId)) {
@@ -427,28 +446,36 @@ export class CodexProcessRunner implements AgentProcessRunner {
                       }
                     }
                   }
+                  step = 'interrupt newly discovered turns';
                   while (discoveries.size) await Promise.all([...discoveries.values()]);
                   interruptAgents();
                   await Promise.all([...interruptions.values()]);
                   for (const agentId of subagents?.verifiedThreads() ?? []) threads.add(agentId);
                 }
                 if (process.platform !== 'linux' && input.policy.execution !== 'docker' && subagents?.cleanupUnverified) {
+                  step = 'verify delegated thread ownership';
                   throw new Error('Delegated thread ownership is unconfirmed');
                 }
                 sdkCleanupConfirmed = true;
                 break;
               } catch (error) {
                 if (process.platform === 'linux' || input.policy.execution === 'docker') throw error;
+                logFailure(error);
                 reportUnconfirmedCleanup();
                 await delay(1_000);
               }
             }
-          } catch {
-            if (!termination) fatalError ||= new AgentRunError('process-failed', 'Codex could not confirm that delegated commands stopped.');
+          } catch (error) {
+            logFailure(error);
+            cleanupError = new AgentRunError('process-failed', 'Codex could not confirm that delegated commands stopped.');
           } finally {
             if (turnRequestSent && input.policy.execution !== 'docker') {
               try { descendants = await captureProcesses([...descendants, ...processSnapshot]); }
-              catch { fatalError ||= new AgentRunError('process-failed', 'Codex could not capture its delegated process tree.'); }
+              catch (error) {
+                step = 'capture final process tree';
+                logFailure(error);
+                cleanupError ||= new AgentRunError('process-failed', 'Codex could not capture its delegated process tree.');
+              }
             }
             stdinOpen = false;
             child.stdin.end();
@@ -1082,6 +1109,12 @@ export class CodexProcessRunner implements AgentProcessRunner {
           finish(() => reject(new AgentRunError('timeout', 'Codex exceeded the configured time limit.')));
           return;
         }
+        // A cleanup error may carry only an explicit, completed root answer. Commentary and
+        // partial output retain the ordinary failure path. The ownership barriers have settled.
+        if (cleanupError && !(turnSucceeded && finalText.trim())) {
+          finish(() => reject(cleanupError));
+          return;
+        }
         // The runner's shutdown fallback can kill a slow App Server after it already returned
         // a successful turn. Preserve that answer only after all cleanup barriers above settle.
         const stoppedAfterSuccess = turnSucceeded && shutdownKillSent && signal === 'SIGKILL';
@@ -1098,14 +1131,15 @@ export class CodexProcessRunner implements AgentProcessRunner {
           finish(() => reject(new AgentRunError('oversized-output', 'Codex response exceeded the configured assistant limit.')));
           return;
         }
-        finish(() => resolve({
+        const answer: AgentProcessResult = {
           finalText,
           ...(finalBlockId ? { finalBlockId } : {}),
           sessionId,
           durationMs: Date.now() - startedAt,
           outputBytes: Buffer.byteLength(finalText),
           usage,
-        }));
+        };
+        finish(() => cleanupError ? reject(new CodexCleanupError(answer)) : resolve(answer));
       });
       child.stdin.once('error', () => undefined);
       input.signal.addEventListener('abort', abort, { once: true });

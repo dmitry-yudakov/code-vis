@@ -130,7 +130,9 @@ async function applySwitch(sessionId: string, requestId: string, config: AppConf
         assertSource(current, handoff.sourceCheckoutId);
         const source = current.messages.find(message => message.id === handoff.continuation?.sourceMessageId);
         if (handoff.continuation) {
-          if (source?.status !== 'sent') conflict('The source turn did not complete. Choose a destination from Session actions to switch.');
+          if (source?.status !== 'sent' || source.turn && source.turn.lifecycle !== 'completed') {
+            conflict('The source turn did not complete. Choose a destination from Session actions to switch.');
+          }
           const checkpointId = handoff.continuation.sourceCheckpointId;
           if (!checkpointId || !await getTurnCheckpoints(config.dataDir).finalizedFor(checkpointId, {
             runId: handoff.requestId, sessionId, messageId: handoff.continuation.sourceMessageId, checkoutId: handoff.sourceCheckoutId,

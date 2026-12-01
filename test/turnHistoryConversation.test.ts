@@ -7,19 +7,21 @@ import { SessionStore } from '@/server/storage/sessionStore';
 import { getConfig } from '@/server/config';
 import { TurnMode } from '@/server/runs/turnMode';
 import { AgentRunError } from '@/server/agents/agentRunError';
+import { CodexProcessRunner } from '@/server/agents/codexProcessRunner';
 import type { PermissionBroker } from '@/server/runs/permissionBroker';
 import { createTurn } from '@/shared/turnActivity';
 import { RunRegistry } from '@/server/runs/runRegistry';
+import { durableSessionSchema } from '@/shared/sessionSchema';
 import { agentEventStream } from '@/app/api/agent/eventStream';
 import { readNdjson } from '@/features/conversation/ndjson';
 import type { AgentEvent, AgentProcessRunner } from '@/shared/types';
 
-async function fixture() {
+async function fixture(provider: 'claude' | 'codex' = 'claude') {
   const root = await mkdtemp(path.join(os.tmpdir(), 'codeai-history-conversation-'));
   const checkoutPath = path.join(root, 'repo');
   await mkdir(checkoutPath);
   const store = new SessionStore(path.join(root, 'data'));
-  let session = await store.createSession({ provider: 'claude' });
+  let session = await store.createSession({ provider });
   const runId = crypto.randomUUID();
   const messageId = crypto.randomUUID();
   await store.appendUserMessage(session.id, { id: messageId, role: 'user', authorId: session.participants.find(p => p.kind === 'human')!.id,
@@ -34,6 +36,30 @@ async function fixture() {
 }
 
 describe('conversation history lifecycle', () => {
+  it.skipIf(process.platform !== 'linux')('saves and streams the completed Codex answer once when terminal cleanup fails', async () => {
+    const { input, store, events, close } = await fixture('codex');
+    const registry = new RunRegistry();
+    registry.start({ runId: input.runId, sessionId: input.session.id, participantId: input.session.primaryAgentId, cancel() {} });
+    const runner = new CodexProcessRunner({ binary: path.resolve('test/fixtures/fake-codex.mjs'), maxOutputBytes: 100_000 });
+    vi.stubEnv('CODEAI_FAKE_CODEX_MODE', 'subagent-background-refuse');
+    try {
+      await runConversation({ ...input, runner, emit(event) { events.push(event); registry.record(input.runId, event); } });
+      registry.finish(input.runId);
+      const saved = await store.getSession(input.session.id);
+      expect(saved.version).toBe(23);
+      expect(durableSessionSchema.safeParse({ ...saved, version: 22 }).success).toBe(false);
+      expect(saved.messages).toHaveLength(2);
+      expect(saved.messages[0]).toMatchObject({ status: 'sent', turn: { lifecycle: 'failed', history: 'saved' } });
+      expect(saved.messages[1]).toMatchObject({ status: 'cleanup-unconfirmed', rawMarkdown: 'Parent summary.' });
+      expect(saved.messages[0].role === 'user' && saved.messages[0].turn?.entries.filter(entry =>
+        entry.kind === 'assistant' && entry.canonicalMessageId === saved.messages[1].id)).toHaveLength(1);
+      expect(events.filter(event => event.type === 'assistant-message')).toEqual([
+        { type: 'assistant-message', runId: input.runId, message: saved.messages[1] },
+      ]);
+      expect(registry.list().recent[0]).toMatchObject({ outcome: 'failed', status: 'Answer received. Command cleanup unconfirmed.' });
+    } finally { vi.unstubAllEnvs(); registry.finish(input.runId); await close(); }
+  });
+
   it.each(['complete', 'failed', 'cancelled'] as const)('streams and saves the addressed participant’s latest context after a %s attempt', async outcome => {
     const { input, store, events, close } = await fixture();
     const usage = { usedTokens: 40_000, contextWindow: 200_000, model: 'actual-model' };

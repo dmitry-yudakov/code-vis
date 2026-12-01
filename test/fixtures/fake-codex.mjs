@@ -329,7 +329,7 @@ while (true) {
   }
   else if (message.method === 'thread/backgroundTerminals/list') {
     if (mode === 'no-subagent-cleanup') error(message.id, -32601, 'Method not found');
-    else if (turnSent && mode === 'shutdown-cleanup-failure') error(message.id, -32000, 'Terminal inventory failed');
+    else if (turnSent && ['shutdown-cleanup-failure', 'worktree-handoff-cleanup-failure'].includes(mode)) error(message.id, -32000, 'Terminal inventory failed');
     else if (turnSent && message.params.threadId === 'child-thread' && mode === 'subagent-background-close') process.exit(0);
     else result(message.id, { data: turnSent && message.params.threadId === 'child-thread'
       && (mode.startsWith('subagent-background') || mode === 'subagent-mcp') && !(mode === 'subagent-background-exited' && transcript.requests.some(request => request.method === 'thread/backgroundTerminals/terminate'))
@@ -344,7 +344,7 @@ while (true) {
       const instructions = transcript.requests.find(request => request.method === 'thread/start')?.params.baseInstructions ?? '';
       completeTurn(instructions.includes('ARCHIVE or KEEP_OPEN') ? 'KEEP_OPEN' : 'Improve conversation titles');
     }
-    else if (mode === 'worktree-handoff') {
+    else if (mode === 'worktree-handoff' || mode === 'worktree-handoff-cleanup-failure') {
       const start = transcript.requests.find(request => request.method === 'thread/start');
       const result = handoffTurn({ prompt: message.params.input[0].text, fresh: Boolean(start),
         offered: start?.params.dynamicTools?.some(tool => tool.name === 'use_worktree'),

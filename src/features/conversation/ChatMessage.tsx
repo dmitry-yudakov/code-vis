@@ -13,7 +13,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { TextFile } from '@/shared/textFiles';
 import type { ThemeName } from '@/shared/design/tokens';
-import type { AgentMode, ChatMessage as ChatMessageType, DiagramAttachmentRecord, Participant } from '@/shared/types';
+import { CLEANUP_UNCONFIRMED_LABEL, type AgentMode, type ChatMessage as ChatMessageType, type DiagramAttachmentRecord, type Participant } from '@/shared/types';
 import { DiagramCard } from '@/features/diagram/components/DiagramCard';
 import { MarkdownTable } from '@/features/markdown/MarkdownTable';
 import { reportAttachmentSummary } from '@/features/reports/reportModel';
@@ -145,6 +145,7 @@ export function ChatMessage({ message, theme, participants, activeDiagramId, det
           );
         })}
       </div>
+      {message.status === 'cleanup-unconfirmed' && <Alert severity="warning">{CLEANUP_UNCONFIRMED_LABEL}</Alert>}
       {message.planProposed && onExecutePlan && (
         <div className="plan-approval">
           <span>{executePlanBlocked || 'Nothing runs until you approve. Executing resumes this same session in Agent mode.'}</span>

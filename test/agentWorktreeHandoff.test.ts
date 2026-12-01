@@ -146,6 +146,26 @@ it('keeps an unfinalized source binding through restart and rejects another turn
   } finally { finish.mockRestore(); }
 }, 15000);
 
+it.skipIf(process.platform !== 'linux')('keeps the source checkout when the handoff reply has a cleanup warning', async () => {
+  vi.stubEnv('CODEAI_FAKE_CODEX_MODE', 'worktree-handoff-cleanup-failure');
+  const session = await store().createSession({ projectId, provider: 'codex' });
+  const response = await send(session, 'agent');
+  const runId = response.headers.get('X-CodeAI-Run-Id')!;
+  const permission = await vi.waitFor(() => {
+    const pending = runRegistry.list().active.find(run => run.runId === runId)?.pendingPermissions[0];
+    expect(pending?.tool).toBe('Use worktree');
+    return pending!;
+  });
+  expect((await decide(request({ runId, requestId: permission.requestId, decision: 'allow' }))).status).toBe(200);
+  expect(await response.text()).toContain('Calendar handoff requested.');
+  await vi.waitFor(async () => {
+    const saved = await store().getSession(session.id);
+    expect(saved.messages).toMatchObject([{ status: 'sent' }, { status: 'cleanup-unconfirmed' }]);
+    expect(saved.checkoutHandoff).toMatchObject({ state: 'failed', error: expect.stringContaining('source turn did not complete') });
+    expect(saved.repositories).toEqual(session.repositories);
+  });
+}, 15000);
+
 it.each(['claude', 'codex'] as const)('keeps the worktree tool out of %s Ask and Plan turns', async provider => {
   for (const mode of ['ask', 'plan'] as const) {
     const session = await store().createSession({ projectId, provider });

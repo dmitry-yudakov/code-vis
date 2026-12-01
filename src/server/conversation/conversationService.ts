@@ -9,7 +9,7 @@ import { resolveAgentPolicy } from '@/server/agents/agentPolicy';
 import { PermissionBroker } from '@/server/runs/permissionBroker';
 import { TurnMode } from '@/server/runs/turnMode';
 import { TurnSuspended, type TurnSuspension, type ContinuationProgress } from '@/server/runs/turnSuspension';
-import { AgentRunError } from '@/server/agents/agentRunError';
+import { AgentRunError, CodexCleanupError } from '@/server/agents/agentRunError';
 import {
   createRunDirectory, removeRunDirectory, writeDiagramAttachments, writeImageAttachments,
 } from '@/server/storage/tempAttachments';
@@ -148,6 +148,7 @@ export async function runConversation(input: {
       } catch { /* Keep the identity, with an explicit unavailable-repository hint. */ }
     }
     let result: AgentProcessResult | undefined;
+    let cleanupUnconfirmed = false;
     let policy = resolveAgentPolicy(config, mode, session.execution);
     let continuation = false;
     for (;;) {
@@ -295,6 +296,10 @@ export async function runConversation(input: {
             // provider attempt finish naturally; preparation/queued work can still suspend.
             if (participant.provider !== 'claude' || session.execution === 'docker' || process.platform === 'linux') input.suspension?.observe(event);
           },
+        }).catch((error: unknown) => {
+          if (!(error instanceof CodexCleanupError) || attemptSignal.aborted) throw error;
+          cleanupUnconfirmed = true;
+          return error.answer;
         });
         inputPossiblySent = true;
       } catch (error) {
@@ -321,7 +326,7 @@ export async function runConversation(input: {
       await sessionMark;
       if (sessionMarkError) throw sessionMarkError;
       signal.throwIfAborted();
-      if (!attempt.signal.aborted) break;
+      if (cleanupUnconfirmed || !attempt.signal.aborted) break;
       // Cleanup has ended this attempt. Its missing outcomes cannot remain live while the next
       // namespace runs, even though the user's overall turn is still in progress.
       turn = finishTurn(turn, 'running');
@@ -337,7 +342,7 @@ export async function runConversation(input: {
     if (!result) throw new AgentRunError('internal', 'The provider did not return a response.');
     emit({ type: 'status', runId, phase: 'validating-artifacts', label: 'Validating response artifacts' });
     const assistantId = randomUUID();
-    const planProposed = mode === 'plan' && hasProposedPlan(result.finalText);
+    const planProposed = !cleanupUnconfirmed && mode === 'plan' && hasProposedPlan(result.finalText);
     const markdown = stripPlanMarkers(result.finalText);
     const blocks = await parseAssistantResponse(markdown, {
       sessionId: session.id,
@@ -353,7 +358,7 @@ export async function runConversation(input: {
       role: 'assistant',
       authorId: participant.id,
       createdAt: new Date().toISOString(),
-      status: 'complete',
+      status: cleanupUnconfirmed ? 'cleanup-unconfirmed' : 'complete',
       rawMarkdown: markdown,
       blocks,
       metrics: { durationMs: result.durationMs, outputBytes: result.outputBytes },
@@ -364,7 +369,7 @@ export async function runConversation(input: {
     if (!sawHistory) activity({ kind: 'gap', key: 'legacy-history', reason: 'This provider supplied summary-only activity; ordered details are unavailable.' });
     // A history write failure is independent of the canonical answer commit.
     await historyWriter.flush();
-    const finalTurn = finishTurn(turn, 'completed', { attempt: attemptNumber, key: result.finalBlockId, keys: result.finalBlockIds, messageId: assistantId });
+    const finalTurn = finishTurn(turn, cleanupUnconfirmed ? 'failed' : 'completed', { attempt: attemptNumber, key: result.finalBlockId, keys: result.finalBlockIds, messageId: assistantId });
     await publishCompletedAssistant({
       runId,
       sessionId: session.id,
@@ -379,13 +384,13 @@ export async function runConversation(input: {
         return saved;
       },
     });
-    if (model.status === 'accepted') {
+    if (!cleanupUnconfirmed && model.status === 'accepted') {
       const merged = (input.modelStore ?? repositoryModels).merge(checkout.realPath, model.emission);
       emit({ type: 'tool-activity', runId, tool: 'Software model', detail: merged.ok
         ? `Captured ${model.emission.entities.length} entity and ${model.emission.relations.length} relation suggestions (LLM) in temporary repository memory.`
         : merged.error });
     }
-    emit({ type: 'status', runId, phase: 'completed', label: 'Complete' });
+    if (!cleanupUnconfirmed) emit({ type: 'status', runId, phase: 'completed', label: 'Complete' });
     emit({ type: 'done', runId, durationMs: Date.now() - startedAt, cancelled: false });
     return message;
   } catch (error) {

@@ -195,7 +195,7 @@ export interface DurableSession {
    * version 7 plus images on user messages, written by the first message that carries one.
    * Version 9 adds Native writing modes and levels, only when a message needs them.
    */
-  version: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22;
+  version: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23;
   checkoutHandoff?: CheckoutHandoff;
   allowAgentArchive?: boolean;
   agentArchiveCheck?: AgentArchiveCheck;
@@ -541,12 +541,14 @@ export interface UserMessage {
   level?: 'native';
 }
 
+export const CLEANUP_UNCONFIRMED_LABEL = 'Answer received. Command cleanup unconfirmed.';
+
 export interface AssistantMessage {
   id: string;
   role: 'assistant';
   authorId: string;
   createdAt: string;
-  status: 'complete' | 'cancelled' | 'failed';
+  status: 'complete' | 'cancelled' | 'failed' | 'cleanup-unconfirmed';
   rawMarkdown: string;
   blocks: AssistantBlock[];
   metrics?: { durationMs: number; outputBytes: number };

@@ -7,6 +7,7 @@ export const ARENA_SNAPSHOT_BYTES = 9 * EXECUTOR_SNAPSHOT_BYTES + 1_024;
 export const WORKSPACE_STREAM_TYPE = 'application/x-ndjson';
 export const RUN_NOW_CAPABILITY_HEADER = 'X-CodeAI-Run-Now';
 export const WORKTREE_HANDOFF_HEADER = 'X-CodeAI-Worktree-Handoff';
+export const CLEANUP_WARNING_HEADER = 'X-CodeAI-Cleanup-Warning';
 export const BENCH_CAPABILITY_HEADER = 'X-CodeAI-Session-Bench';
 
 export type WorkspaceStreamEvent<T> = { type: 'snapshot'; snapshot: T } | { type: 'heartbeat' };

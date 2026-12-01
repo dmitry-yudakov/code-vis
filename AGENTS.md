@@ -642,6 +642,8 @@ Updated 2026-12-01. When a story ships, change the line that names it; each stor
   force-stops workers and the launcher after SDK cleanup to avoid TERM-handler replacements.
   Completed root answers survive the runner's forced shutdown after confirmed cleanup; the
   October 11 follow-up passes 179 focused checks, TypeScript and independent review.
+  The December 1 follow-up preserves a completed Codex answer with a cleanup warning, records
+  the failed cleanup step, and keeps automatic continuation gated on a successful run.
   All 1,442 offline tests, TypeScript, the isolated production build, real Native/Guarded probes and
   repeated security/lifecycle reviews pass. macOS coverage is simulated; browser, signed-in Docker, attached
   transport and Quest were not rerun. The running app has not been restarted.

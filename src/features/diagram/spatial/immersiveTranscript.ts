@@ -1,4 +1,4 @@
-import type { ChatMessage, SessionSnapshot } from '@/shared/types';
+import { CLEANUP_UNCONFIRMED_LABEL, type ChatMessage, type SessionSnapshot } from '@/shared/types';
 import type { ImmersiveTranscriptEntry } from './immersiveTypes';
 import { dpToWorld } from '@/features/shell/immersive/immersiveTheme';
 import { reportAttachmentSummary } from '@/features/reports/reportModel';
@@ -90,7 +90,7 @@ export function immersiveMessageEntry(
     author,
     meta: `${message.role === 'user' ? 'You' : 'Assistant'}${participantRole}${mode}`,
     text: message.role === 'user' ? `${message.text}${attachmentSummary(message)}` : assistantText(message),
-    state: `${message.status}${delivery}`,
+    state: message.status === 'cleanup-unconfirmed' ? CLEANUP_UNCONFIRMED_LABEL : `${message.status}${delivery}`,
   };
 }
 

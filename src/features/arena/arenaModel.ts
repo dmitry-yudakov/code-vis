@@ -3,6 +3,7 @@ import type {
 } from '@/shared/types';
 
 import { worktreeName } from '@/shared/worktreeDisplay';
+import { CLEANUP_UNCONFIRMED_LABEL } from '@/shared/types';
 
 export const DEVICE_ARENA_STORAGE_KEY = 'code-ai:device:v1:arena';
 // Nine machines can each retain 1,000 sessions plus recent runs. Obsolete ids are pruned on read.
@@ -186,12 +187,13 @@ export interface ArenaAttentionItem {
 export const EMPTY_DEVICE_ARENA_STATE: DeviceArenaState = { version: 1, acknowledgedIds: [] };
 
 function hasFailedActivity(session: ArenaSessionSummary): boolean {
-  return session.lastActivity?.status === 'failed';
+  return session.lastActivity?.status === 'failed' || session.lastActivity?.status === 'cleanup-unconfirmed';
 }
 
 function lastActivity(session: ArenaSessionSummary): string {
   const activity = session.lastActivity;
   if (!activity) return 'Ready for an instruction';
+  if (activity.status === 'cleanup-unconfirmed') return CLEANUP_UNCONFIRMED_LABEL;
   if (activity.status === 'failed') return 'The last turn failed before completing';
   if (activity.status === 'cancelled') return 'The last turn was cancelled';
   if (activity.status === 'sending' || activity.status === 'sent') return 'Waiting for the agent';
@@ -419,7 +421,7 @@ export function buildArenaInbox(
 
   // A canonical failure outlives the run registry's short replay window.
   for (const session of sessions) {
-    const failure = session.lastActivity?.status === 'failed' ? session.lastActivity : undefined;
+    const failure = hasFailedActivity(session) ? session.lastActivity : undefined;
     if (!failure || recentFailureSessions.has(session.id)) continue;
     const id = `failure:${session.id}:${failure.messageId}`;
     items.push({
@@ -429,7 +431,7 @@ export function buildArenaInbox(
       ...(session.projectId ? { projectId: session.projectId } : {}),
       projectName: projectNameFor(session, projectsById),
       sessionTitle: session.title,
-      reason: 'The last turn failed',
+      reason: failure.status === 'cleanup-unconfirmed' ? CLEANUP_UNCONFIRMED_LABEL : 'The last turn failed',
       createdAt: Date.parse(failure.createdAt) || Date.parse(session.updatedAt) || 0,
       read: acknowledged.has(id),
       ...(machine ? { machineId: machine.id, machineLabel: machine.label, machineOnline: machine.online } : {}),

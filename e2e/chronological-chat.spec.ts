@@ -122,6 +122,27 @@ test('large activity bursts keep one live stream through approval and saved comp
   await expect(conversation).toContainText('Large activity burst completed.');
 });
 
+test('a saved answer with unconfirmed cleanup reopens with a warning and no resend action', async ({ page, request }) => {
+  const { conversation, session } = await openSession(page, request, 'light', null);
+  const filename = path.resolve('test-results/server-data/session-store-v2/sessions', `${session.id}.json`);
+  const record = JSON.parse(await readFile(filename, 'utf8'));
+  const questionId = crypto.randomUUID(), answerId = crypto.randomUUID();
+  const answer = 'Finished editing the calendar.';
+  let turn = createTurn(crypto.randomUUID(), questionId, session.primaryAgentId, session.createdAt);
+  turn = updateActivity(turn, 1, { kind: 'assistant', key: 'root-final', text: answer, phase: 'final', complete: true });
+  turn = finishTurn(turn, 'failed', { attempt: 1, key: 'root-final', messageId: answerId });
+  record.version = 23;
+  record.messages = [{ id: questionId, role: 'user', authorId: `${session.id}:human`, addressedParticipantId: session.primaryAgentId,
+    createdAt: session.createdAt, status: 'sent', text: 'Edit the calendar.', diagramAttachments: [], turn: { ...turn, history: 'saved' } },
+  { id: answerId, role: 'assistant', authorId: session.primaryAgentId, createdAt: session.createdAt,
+    status: 'cleanup-unconfirmed', rawMarkdown: answer, blocks: [{ kind: 'markdown', markdown: answer }] }];
+  await writeFile(filename, JSON.stringify(record));
+  await page.reload();
+  await expect(conversation.getByText(answer, { exact: true })).toHaveCount(1);
+  await expect(conversation.getByRole('alert')).toHaveText('Answer received. Command cleanup unconfirmed.');
+  await expect(conversation.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
+});
+
 test('chat text stays selectable and copyable after interrupted panel resizing', async ({ page, request, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const { conversation, session } = await openSession(page, request, 'light', null);

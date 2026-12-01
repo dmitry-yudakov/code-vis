@@ -260,7 +260,7 @@ export const assistantMessageSchema = z.object({
   role: z.literal('assistant'),
   authorId: participantId,
   createdAt: dateTime,
-  status: z.enum(['complete', 'cancelled', 'failed']),
+  status: z.enum(['complete', 'cancelled', 'failed', 'cleanup-unconfirmed']),
   rawMarkdown: z.string().max(2_000_000),
   blocks: z.array(assistantBlockSchema).max(10_000),
   metrics: z.object({
@@ -278,7 +278,8 @@ export const chatMessageSchema = z.discriminatedUnion('role', [userMessageSchema
 export const RESIZED_TEXT_SESSION_VERSION = 20;
 export const BENCHED_SESSION_VERSION = 21;
 export const HANDOFF_SESSION_VERSION = 22;
-export const MAX_READABLE_SESSION_VERSION = HANDOFF_SESSION_VERSION;
+export const CLEANUP_WARNING_SESSION_VERSION = 23;
+export const MAX_READABLE_SESSION_VERSION = CLEANUP_WARNING_SESSION_VERSION;
 export const STEERED_MESSAGE_SESSION_VERSION = 19;
 export const MCP_SESSION_VERSION = 18;
 export const SUSPENDED_TURN_SESSION_VERSION = 17;
@@ -336,6 +337,7 @@ const sessionBase = {
     z.literal(AGENT_ARCHIVE_SESSION_VERSION),
     z.literal(ACTIVE_FILE_SESSION_VERSION), z.literal(SUSPENDED_TURN_SESSION_VERSION), z.literal(MCP_SESSION_VERSION), z.literal(STEERED_MESSAGE_SESSION_VERSION),
     z.literal(RESIZED_TEXT_SESSION_VERSION), z.literal(BENCHED_SESSION_VERSION), z.literal(HANDOFF_SESSION_VERSION),
+    z.literal(CLEANUP_WARNING_SESSION_VERSION),
   ]),
   allowAgentArchive: z.boolean().optional(),
   agentArchiveCheck: agentArchiveCheckSchema.optional(),
@@ -379,7 +381,7 @@ function validateSession(
     primaryAgentId: string;
     messages: Array<{
       id: string; role: string; authorId: string; addressedParticipantId?: string; worktreeContinuationOf?: string; mcpFingerprint?: string; steeredRunId?: string;
-      turn?: TurnRecord; reportAttachments?: unknown; imageAttachments?: unknown; fileAttachments?: unknown; activeFile?: unknown; mode?: string; level?: string;
+      status: string; turn?: TurnRecord; reportAttachments?: unknown; imageAttachments?: unknown; fileAttachments?: unknown; activeFile?: unknown; mode?: string; level?: string;
       diagramAttachments?: Array<{ marksSnapshot: DrawingMark[] }>;
     }>;
     pinnedDiagramIds: string[];
@@ -388,6 +390,9 @@ function validateSession(
   },
   ctx: z.RefinementCtx,
 ): void {
+  if (value.version < CLEANUP_WARNING_SESSION_VERSION && value.messages.some(message => message.status === 'cleanup-unconfirmed')) {
+    ctx.addIssue({ code: 'custom', message: 'A reply with unconfirmed cleanup requires format 23.', path: ['version'] });
+  }
   if (value.version < HANDOFF_SESSION_VERSION && (value.messages.some(message => message.worktreeContinuationOf) || value.checkoutHandoff || value.worktreeSwitch || value.worktree?.name !== undefined
     || value.worktree && !/^codeai\/session-[0-9a-f-]{36}$/.test(value.worktree.branch)
     || value.participants.some(person => person.session?.worktreeTool))) {

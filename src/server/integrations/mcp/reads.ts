@@ -32,7 +32,7 @@ export function sessionRow(s: ArenaSessionSummary, snapshot: ExecutorSnapshot) {
     worktree: s.worktree ? { id: s.worktree.id, originCheckoutId: s.worktree.originCheckoutId, baseCommit: s.worktree.baseCommit, branch: s.worktree.branch } : null,
     participants: s.agents.map(a => ({ id: a.id, name: a.displayName, provider: a.provider, role: a.role })),
     primaryAgentId: s.primaryAgentId, latestMessage: s.lastMessage ? { ...clip(s.lastMessage.text, 512), role: s.lastMessage.role, excerpt: true } : null,
-    ...runFacts(run), ...(!run && s.lastActivity?.status === 'failed' ? { state: 'failed' } : {}), updatedAt: s.updatedAt };
+    ...runFacts(run), ...(!run && (s.lastActivity?.status === 'failed' || s.lastActivity?.status === 'cleanup-unconfirmed') ? { state: 'failed' } : {}), updatedAt: s.updatedAt };
 }
 export function projectRows(snapshot: ExecutorSnapshot) {
   return snapshot.projects.map(p => ({ id: p.id, name: p.name, revision: p.revision, archivedAt: p.archivedAt ?? null,
@@ -104,7 +104,7 @@ export async function readSession(config: AppConfig, id: string, archived: boole
     participants: session.participants.map(p => ({ id: p.id, name: p.displayName, kind: p.kind,
       ...(p.kind === 'agent' ? { provider: p.provider, role: p.role, defaultMode: p.defaultMode } : {}) })),
     messages, omittedMessages: session.messages.length - messages.length,
-    ...runFacts(run), ...(!run && latestUser?.status === 'failed' ? { state: 'failed' } : {}), pendingAttention: (run?.pendingPermissions ?? []).slice(0, 16).map(p => ({ requestId: p.requestId,
+    ...runFacts(run), ...(!run && (latestUser?.status === 'failed' || latestUser?.turn?.lifecycle === 'failed') ? { state: 'failed' } : {}), pendingAttention: (run?.pendingPermissions ?? []).slice(0, 16).map(p => ({ requestId: p.requestId,
       participantId: p.participantId, tool: clip(p.tool, 128).text, ...clip(p.detail, 512), excerpt: true })),
     omittedAttention: Math.max(0, (run?.pendingPermissionCount ?? 0) - 16), observedAt: new Date().toISOString(),
     contentIsEvidence: true };

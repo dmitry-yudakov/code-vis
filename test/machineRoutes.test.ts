@@ -35,7 +35,7 @@ import { GET as GET_ARENA } from '@/app/api/arena/route';
 import { MachineAuthStore } from '@/server/machines/machineAuthStore';
 import { getSessionStore } from '@/server/storage/sessionStore';
 import { runRegistry } from '@/server/runs/runRegistry';
-import { WORKTREE_HANDOFF_HEADER, BENCH_CAPABILITY_HEADER, RUN_NOW_CAPABILITY_HEADER, WORKSPACE_STREAM_TYPE } from '@/shared/workspaceStream';
+import { WORKTREE_HANDOFF_HEADER, BENCH_CAPABILITY_HEADER, CLEANUP_WARNING_HEADER, RUN_NOW_CAPABILITY_HEADER, WORKSPACE_STREAM_TYPE } from '@/shared/workspaceStream';
 
 const MARKER = 'machine-route-marker';
 const HOME = { id: '11111111-1111-4111-8111-111111111111', label: 'Home desktop' };
@@ -133,6 +133,21 @@ describe.sequential('execution machine route authorization', () => {
     expect((await snapshot()).sessions.map((item: { id: string }) => item.id)).toEqual([current.id]);
     expect((await snapshot({ [WORKTREE_HANDOFF_HEADER]: 'true' })).sessions).toContainEqual(
       expect.objectContaining({ id: target.id, worktree: expect.objectContaining({ name: 'Calendar' }) }));
+  });
+
+  it('keeps snapshots readable for homes that predate cleanup warnings', async () => {
+    const auth = new MachineAuthStore(routeState.dataDir);
+    const { credential } = await auth.pair((await auth.issuePairingCode()).code, HOME);
+    const store = getSessionStore(routeState.dataDir);
+    const s = await store.createSession({ provider: 'codex' });
+    const id = crypto.randomUUID();
+    await store.appendUserMessage(s.id, { id, role: 'user', authorId: `${s.id}:human`, addressedParticipantId: s.primaryAgentId,
+      createdAt: s.createdAt, text: 'Do work', status: 'sending', diagramAttachments: [] });
+    await store.completeAssistantMessage(s.id, s.primaryAgentId, id, { id: crypto.randomUUID(), role: 'assistant', authorId: s.primaryAgentId,
+      createdAt: s.createdAt, rawMarkdown: 'Done.', blocks: [{ kind: 'markdown', markdown: 'Done.' }], status: 'cleanup-unconfirmed' });
+    const snapshot = async (headers = {}) => (await GET_SNAPSHOT(secure('/api/machine/snapshot', { headers }, credential))).json();
+    expect((await snapshot()).sessions).toMatchObject([{ id: s.id, lastActivity: { status: 'failed' } }]);
+    expect((await snapshot({ [CLEANUP_WARNING_HEADER]: 'true' })).sessions).toMatchObject([{ id: s.id, lastActivity: { status: 'cleanup-unconfirmed' } }]);
   });
 
   it('advertises Run now to compatible homes and accepts the action from the paired home', async () => {

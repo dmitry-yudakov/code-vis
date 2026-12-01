@@ -432,7 +432,22 @@ describe.sequential('CodexProcessRunner', () => {
 
   it.each(['refuse', 'close'] as const)('does not claim success when delegated cleanup encounters %s', async failure => {
     process.env.CODEAI_FAKE_CODEX_MODE = `subagent-background-${failure}`;
-    await expect(run()).rejects.toMatchObject({ code: 'process-failed', message: 'Codex could not confirm that delegated commands stopped.' });
+    const diagnostics = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(run({ execution: 'docker' })).rejects.toMatchObject({ code: 'process-failed', retryable: false, answer: { finalText: 'Parent summary.' } });
+      expect(diagnostics).toHaveBeenCalledWith(expect.stringContaining(failure === 'refuse'
+        ? 'verify delegated terminal stopped: Background terminal termination was not confirmed'
+        : 'list delegated terminals: Codex App Server exited'));
+    } finally { diagnostics.mockRestore(); }
+  });
+
+  it('identifies a rejected cleanup RPC in server diagnostics', async () => {
+    process.env.CODEAI_FAKE_CODEX_MODE = 'shutdown-cleanup-failure';
+    const diagnostics = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(run({ execution: 'docker' })).rejects.toMatchObject({ answer: { finalText: 'Completed before shutdown.' } });
+      expect(diagnostics).toHaveBeenCalledWith(expect.stringContaining('list parent terminals (RPC -32000): Terminal inventory failed'));
+    } finally { diagnostics.mockRestore(); }
   });
 
   it('refuses a protocol without delegated terminal cleanup before sending the user request', async () => {

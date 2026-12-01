@@ -18,7 +18,7 @@ import {
   NATIVE_MODE_SESSION_VERSION, REPORT_EVIDENCE_SESSION_VERSION, SESSION_SETUP_VERSION, durableProjectSchema, durableSessionSchema,
   legacyDurableSessionSchema, previousDurableSessionSchema, publicSessionSchema, agentContextUsageSchema, CONTEXT_USAGE_SESSION_VERSION,
   projectLogoSchema, repositoryBindingSchema, AGENT_ARCHIVE_SESSION_VERSION, ACTIVE_FILE_SESSION_VERSION, SUSPENDED_TURN_SESSION_VERSION, MCP_SESSION_VERSION, STEERED_MESSAGE_SESSION_VERSION,
-  hasSizedText, RESIZED_TEXT_SESSION_VERSION, BENCHED_SESSION_VERSION, HANDOFF_SESSION_VERSION,
+  hasSizedText, RESIZED_TEXT_SESSION_VERSION, BENCHED_SESSION_VERSION, HANDOFF_SESSION_VERSION, CLEANUP_WARNING_SESSION_VERSION,
 } from '@/shared/sessionSchema';
 import { LOCAL_CODEX_ISOLATION_MESSAGE, isolatesLocalCodex } from '@/shared/globalInstructions';
 import { isNativeMessage } from '@/shared/agentModes';
@@ -60,6 +60,7 @@ function upgradeSession(session: DurableSession, needed: DurableSession['version
 }
 
 function upgradeForMessage(session: DurableSession, message: ChatMessage): void {
+  if (message.status === 'cleanup-unconfirmed') return upgradeSession(session, CLEANUP_WARNING_SESSION_VERSION);
   const resizedText = message.role === 'user' && message.diagramAttachments.some(attachment => hasSizedText(attachment.marksSnapshot));
   const needed = message.role === 'user' && message.mcpFingerprint ? MCP_SESSION_VERSION : message.role === 'user' && message.turn?.lifecycle === 'suspended' ? SUSPENDED_TURN_SESSION_VERSION : message.role === 'user' && message.activeFile ? ACTIVE_FILE_SESSION_VERSION : message.role === 'user' && message.turn ? 13 : message.role === 'user' && message.fileAttachments?.length ? SESSION_SETUP_VERSION : isNativeMessage(message) ? NATIVE_MODE_SESSION_VERSION
     : message.role === 'user' && message.imageAttachments?.length ? IMAGE_ATTACHMENT_SESSION_VERSION
@@ -1089,8 +1090,9 @@ export class SessionStore {
         user.turn = { ...structuredClone(finalTurn), history: 'saved' };
         upgradeForMessage(session, user);
       }
-      if (user.turn && user.turn.lifecycle !== 'completed') {
-        user.turn = { ...finishTurn(user.turn, 'completed'), history: 'saved', incomplete: true };
+      const lifecycle = assistant.status === 'cleanup-unconfirmed' ? 'failed' : 'completed';
+      if (user.turn && user.turn.lifecycle !== lifecycle) {
+        user.turn = { ...finishTurn(user.turn, lifecycle), history: 'saved', incomplete: true };
       }
       delete user.delivery;
       upgradeForMessage(session, assistant);

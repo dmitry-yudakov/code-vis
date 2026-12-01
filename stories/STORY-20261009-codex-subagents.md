@@ -233,3 +233,37 @@ The historic CodeAI log omitted the signal, so the exact historic termination si
 proved; the saved completed answer, shutdown timing and reproduced error identify the matching
 runner failure. No signed-in provider turn, real Docker daemon, build, browser or physical-device
 check was rerun. No saved session record was changed, and the running app was not restarted.
+
+## December 1 follow-up — Keep the answer when command cleanup is unconfirmed
+
+The reported turn produced a final parent answer and the launcher exited normally. CodeAI
+discarded the cleanup error and offered Retry, which could repeat repository edits.
+
+### Acceptance criteria
+
+- [x] A successfully completed root turn with an explicit final answer can deliver that answer
+  once after the existing cleanup barriers settle. The request is sent, the run records a failure,
+  and the reply shows “Answer received. Command cleanup unconfirmed.” after reload.
+- [x] Cleanup diagnostics identify the failed operation and a bounded reason. Outstanding workers
+  retain the checkout and machine slot. Automatic worktree continuation and completion-based
+  archiving require a successful turn.
+- [x] Only sessions that save a warning need format 23. Older paired homes receive the existing
+  failed status in their machine snapshots.
+
+### Where the code is
+
+- `src/server/agents/codexProcessRunner.ts:393` tracks the cleanup step and retains the parent result.
+- `src/server/conversation/conversationService.ts:300` delivers the answer through the ordinary
+  message commit. The warning travels with the saved reply.
+
+### How to verify
+
+The failure-first test in `test/turnHistoryConversation.test.ts` reproduced the original error.
+Run it with the Codex runner and cleanup suites, `test/agentWorktreeHandoff.test.ts` and
+`test/machineRoutes.test.ts`. The “saved answer with unconfirmed cleanup” Chrome case in
+`e2e/chronological-chat.spec.ts` checks the reopened conversation for one answer, the warning and
+the absence of Retry.
+
+All 289 focused tests and three Chrome cases passed. The isolated production build and
+`npm run lint` passed with fresh generated types. The working checkout's lint run still finds
+two stale generated validators for the removed repository atlas route.
