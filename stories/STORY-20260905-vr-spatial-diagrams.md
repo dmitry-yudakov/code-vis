@@ -15,9 +15,9 @@ on a plane has spatial placement but does not let the user select and explore no
 
 ## Current behavior (where the code is)
 
-- [spatialDiagramModel.ts:119](../src/features/diagram/spatial/spatialDiagramModel.ts#L119) copies the
+- [spatialDiagramModel.ts:188](../src/features/diagram/spatial/spatialDiagramModel.ts#L188) copies the
   official Mermaid flowchart database into a bounded disposable graph; its paging and deterministic
-  placement start at [line 211](../src/features/diagram/spatial/spatialDiagramModel.ts#L211).
+  placement live in that same module.
 - [SpatialDiagram.tsx:30](../src/features/shell/immersive/SpatialDiagram.tsx#L30) renders individually
   selectable nodes, edges, labels, and groups with depth and controller tools.
 - [CanvasReviewTools.tsx:392](../src/features/shell/immersive/CanvasReviewTools.tsx#L392) switches the
@@ -55,15 +55,21 @@ on a plane has spatial placement but does not let the user select and explore no
 The spatial projection consumes Mermaid 11's parsed flowchart database; it does not re-parse source
 text. It accepts `flowchart` and `graph` diagrams in `TB`, `TD`, `BT`, `LR`, or `RL` direction with:
 
-- explicit node identifiers and plain text labels using rectangle, circle, ellipse, or diamond
-  shapes;
-- solid, directed `-->` edges, with optional plain text labels and Mermaid's stable parsed edge ID;
-- non-nested `subgraph` groups whose plain title and member IDs are available from the parser.
+- explicit node identifiers and text labels with all classic flowchart shapes (including rounded
+  rectangles, stadiums, database cylinders, subroutines, double circles, hexagons and trapezoids);
+- default/class/inline static fill, border and text colors, bounded stroke widths and dashed borders;
+- solid, dotted, thick, open, circle/cross-ended and bidirectional connectors, including labelled
+  loops and parallel edges, with Mermaid's stable parsed edge IDs;
+- nested `subgraph` groups, styled groups, and connectors to groups. Collapse includes descendants.
 
-Markdown labels, links/callbacks, images/icons, animation, styled/dotted/invisible/open, self-loop,
-parallel, or bidirectional edges, nested/overlapping groups, missing endpoints, duplicate element IDs, and other Mermaid diagram
-types retain the complete canonical 2D projection with an explanation. Spatial graphs are capped at
-100 nodes, 150 edges, and 20 groups. A detail page exposes at most 30 nodes and 45 edges; pages are
+Markdown formatting, specialized shapes, layout metadata, custom curves, animation and decorative
+CSS receive explicit presentation simplification notices rather than rejecting the graph. Labels
+and relationships remain intact; invisible layout connectors retain their canonical invisibility.
+Links/callbacks, images/icons, malformed or overlapping group membership, missing endpoints,
+duplicate element IDs, and other Mermaid diagram types keep the complete canonical 2D projection
+with an explanation. Spatial graphs are capped at 100 actual nodes, 150 edges, and 20 groups;
+styled-group shadow vertices do not consume the node cap. A detail page exposes at most 30 endpoint
+slots and 45 edges, with at most 12 parallel/loop edges for one unordered endpoint pair; pages are
 built from complete parsed edges so every accepted node and edge is reachable and hidden totals are
 shown. These are implementation limits pending Story 51's Quest 3S measurements, not final device
 claims.
@@ -88,6 +94,47 @@ claims.
 Every Mermaid grammar, editing source by dragging a node, code-entity provenance, model lenses,
 change overlays, cross-revision graph identity, and free-floating 3D annotations. These need their
 own model/parser contracts; none blocks the supported real-3D subset required here.
+
+## October 9 compatibility follow-up
+
+**Status:** Shipped (automated compatibility checks). The headset report `2026-10-09T08-13-14.741Z-capture` shows a valid
+before/after flowchart rejected because `oldShared` has a `retired` class. The same diagram also
+contains a dotted labelled edge. Styling should not make an ordinary flowchart unavailable.
+
+Extend the parser-owned graph and spatial renderer together. Preserve class/default/inline fill,
+border and text colors and bounded stroke widths; support dotted/thick/open/bidirectional
+connectors, parallel edges and self-loops, classic flowchart shapes, and nested subgraphs.
+Unsupported decorative CSS, Markdown formatting and animation may be simplified explicitly,
+without discarding labels or relationships. Links/callbacks and image/icon nodes still retain
+the complete 2D view; the Mermaid security policy and existing graph/resource caps stay in force.
+Nested collapse includes descendant nodes and groups, and malformed group cycles fail closed.
+
+- [x] The reported before/after flowchart reaches 3D with all 14 nodes and 12 edges, preserving
+      red/green classes and the dotted `controls push only` relationship.
+- [x] Common classic shapes, default/class/inline styles, labelled dotted/thick/open/two-ended
+      edges, loops, parallel edges, and nested groups retain their identities and content.
+- [x] Decorative simplifications are visible; unsafe content, malformed graphs and over-budget
+      graphs keep their complete 2D fallback.
+- [x] Real-parser regressions and focused browser checks verify appearance, interaction,
+      projection/annotation preservation, collapse/paging and resource disposal; TypeScript,
+      the offline suite and production build pass.
+
+Where the change lives: `src/features/diagram/spatial/spatialDiagramModel.ts:188` owns admission
+and appearance extraction; `src/features/diagram/spatial/spatialDiagramGeometry.ts:1` owns bounded
+silhouettes and connector routes; `src/features/shell/immersive/SpatialDiagram.tsx:30` owns rendering and
+materials; `test/spatialDiagramModel.test.ts:1` and `e2e/immersive.spec.ts:2258` verify them.
+Physical Quest 3S appearance/comfort acceptance remains part of the original unchecked criterion.
+
+Verified October 9, 2026: TypeScript and the isolated production build pass; the full offline suite
+passes (133 files, 1,461 tests, with inherited CodeAI settings cleared), and the current expanded
+parser/geometry files pass all 32 focused tests. The reported-diagram regression also fails against
+the original implementation with its exact `oldShared` styling rejection. All six focused production
+browser checks pass with real Mermaid/DOMPurify and world-space picking: the reported diagram's
+red/green colors and actual dotted geometry, retained 2D marks, classic shapes and group connectors,
+coincident nested groups, labels with hidden strokes, group selection at scale 1.3 and focus, Reset,
+30/45 and 100/150 paging, and resource return. Independent review findings about arrow clipping,
+group picking, node-cap accounting, routing bounds and hidden counts were corrected and re-reviewed.
+The running application was not restarted.
 
 ## How to verify
 

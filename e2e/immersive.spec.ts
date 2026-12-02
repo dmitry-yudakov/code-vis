@@ -8,6 +8,7 @@ import type { Mesh } from 'three';
 import { expect, test, type Page } from './arena-stream';
 import type { ArenaMachineSnapshot, CheckoutsResponse, DurableProject, PublicSession } from '../src/shared/types';
 import { validVoiceWav } from '../src/shared/voice';
+import { reportedSpatialFlowchart } from '../test/fixtures/spatial-real-flowchart';
 
 test.use({ launchOptions: { args: ['--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } });
 
@@ -2489,6 +2490,198 @@ test('explores the parser-backed spatial flowchart, preserves selection in 2D, a
     complete2d: window.xrScene?.scene.getObjectByName('Active canvas')?.userData.canvasTarget,
     spatial: Boolean(window.xrScene?.scene.getObjectByName('Spatial diagram')),
   }))).toEqual({ fallback: true, complete2d: 'unsupported-diagram', spatial: false });
+  await controls(page).getByRole('button', { name: 'Exit VR', exact: true }).click(); await released(page);
+});
+
+test('renders the reported styled flowchart and dotted relationship while retaining its 2D marks', async ({ page }) => {
+  await installAdapter(page);
+  const fixture = await workspaceFixture(page, true);
+  const message = fixture.local.messages[0];
+  if (message.role !== 'assistant') throw new Error('Missing flowchart fixture.');
+  const block = message.blocks.find((block) => block.kind === 'diagram');
+  if (block?.kind !== 'diagram') throw new Error('Missing diagram fixture.');
+  block.artifact.source = reportedSpatialFlowchart;
+  fixture.local.annotations['reading-diagram'] = { version: 1, diagramId: 'reading-diagram', updatedAt: NOW,
+    marks: [{ id: 'report-mark', origin: 'user', kind: 'text', color: '#ff0000', createdAt: NOW, x: 20, y: 20, text: 'Keep this correction' }] };
+  await page.goto(`/?session=${SESSION}`); await enter(page);
+  const action = (action: string) => controls(page).locator(`[data-immersive-action="canvas:${action}"]`).click();
+  const review = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('Canvas review tools')?.userData);
+  await controls(page).getByRole('button', { name: 'Next canvas', exact: true }).click();
+  await expect.poll(review).toMatchObject({ activeId: 'reading-diagram', spatialSupported: true, marks: [{ id: 'report-mark' }] });
+  await expect.poll(() => page.evaluate(() => window.xrScene?.scene.getObjectByName('Active canvas')?.userData.canvasStatus)).toBe('ready');
+  const baseline = await page.evaluate(() => window.__CODEAI_IMMERSIVE_INSTRUMENTATION__!.liveResources);
+  await action('spatial');
+  await expect.poll(() => page.evaluate(() => window.xrScene?.scene.getObjectByName('Spatial diagram')?.userData))
+    .toMatchObject({ visibleNodes: 14, visibleEdges: 12, hiddenNodes: 0, hiddenEdges: 0 });
+  await expect.poll(() => page.evaluate(() => {
+    const scene = window.xrScene!.scene;
+    const node = scene.getObjectByName('Spatial node oldShared');
+    const green = scene.getObjectByName('Spatial node split');
+    const border = scene.getObjectByName('Spatial node border oldShared') as Mesh | undefined;
+    const label = scene.getObjectByName('Spatial node label oldShared') as Mesh | undefined;
+    const dotted = scene.getObjectByName('Spatial edge body L_settings_push_0') as Mesh | undefined;
+    if (!node || !green || !border || !label || !dotted) return;
+    return {
+      red: ((node.children[0] as Mesh).material as import('three').MeshStandardMaterial).color.getHexString(),
+      green: ((green.children[0] as Mesh).material as import('three').MeshStandardMaterial).color.getHexString(),
+      border: (border.material as import('three').MeshBasicMaterial).color.getHexString(),
+      text: (label.material as import('three').MeshBasicMaterial).color.getHexString(),
+      dashVertices: dotted.geometry.getAttribute('position').count,
+      arrow: Boolean(scene.getObjectByName('Spatial edge arrowEnd L_settings_push_0')),
+    };
+  })).toEqual({ red: 'fee2e2', green: 'dcfce7', border: 'dc2626', text: '7f1d1d', dashVertices: 168, arrow: true });
+  await showPanel(page, 'canvas');
+  await page.screenshot({ path: 'test-results/spatial-reported-flowchart.png' });
+  await hideProjection(page);
+  await pointAtSpatialElement(page, 'Spatial edge body L_settings_push_0');
+  await page.mouse.down(); await page.mouse.up(); await hideProjection(page);
+  await expect.poll(async () => (await review())?.selectedSpatialKey).toBe('reading-diagram:edge:L_settings_push_0');
+  await action('projection');
+  await expect.poll(review).toMatchObject({ projection: '2d', marks: [{ id: 'report-mark' }] });
+  await expect.poll(() => page.evaluate(() => window.__CODEAI_IMMERSIVE_INSTRUMENTATION__!.liveResources)).toBeLessThanOrEqual(baseline + 8);
+  expect(block.artifact.source).toBe(reportedSpatialFlowchart);
+  expect(fixture.local.annotations['reading-diagram'].marks[0].id).toBe('report-mark');
+  await controls(page).getByRole('button', { name: 'Exit VR', exact: true }).click(); await released(page);
+});
+
+test('renders common shapes, loop/parallel/two-ended connectors and nested group links', async ({ page }) => {
+  await installAdapter(page);
+  const fixture = await workspaceFixture(page, true);
+  const message = fixture.local.messages[0];
+  if (message.role !== 'assistant') throw new Error('Missing flowchart fixture.');
+  const block = message.blocks.find((block) => block.kind === 'diagram');
+  if (block?.kind !== 'diagram') throw new Error('Missing diagram fixture.');
+  block.artifact.source = `flowchart LR
+    subgraph outer[Outer]
+      subgraph inner[Inner]
+        A(Rounded) --> B[(Database)]
+        A -. alternate .-> B
+      end
+      C([Stadium])
+    end
+    B <==> C
+    C --- D[[Subroutine]]
+    D --> D
+    D --> outer
+    style outer fill:#dcfce7,stroke:#16a34a
+  `;
+  await page.goto(`/?session=${SESSION}`); await enter(page);
+  const action = (action: string) => controls(page).locator(`[data-immersive-action="canvas:${action}"]`).click();
+  const review = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('Canvas review tools')?.userData);
+  await controls(page).getByRole('button', { name: 'Next canvas', exact: true }).click();
+  await expect.poll(async () => (await review())?.spatialSupported).toBe(true);
+  await action('spatial');
+  await expect.poll(() => page.evaluate(() => {
+    const scene = window.xrScene!.scene;
+    const graph = scene.getObjectByName('Spatial diagram');
+    const shape = (id: string) => scene.getObjectByName(`Spatial node ${id}`)?.userData.shape;
+    return {
+      nodes: graph?.userData.visibleNodes, edges: graph?.userData.visibleEdges,
+      shapes: ['A', 'B', 'C', 'D'].map(shape),
+      twoEnded: ['arrowStart', 'arrowEnd'].every((end) => scene.getObjectByName(`Spatial edge ${end} L_B_C_0`)),
+      open: !scene.getObjectByName('Spatial edge arrowEnd L_C_D_0'),
+      loop: Boolean(scene.getObjectByName('Spatial edge body L_D_D_0')),
+      groupLink: Boolean(scene.getObjectByName('Spatial edge body L_D_outer_0')),
+      inner: Boolean(scene.getObjectByName('Spatial group inner')),
+    };
+  })).toEqual({ nodes: 4, edges: 6, shapes: ['round', 'cylinder', 'stadium', 'subroutine'], twoEnded: true, open: true, loop: true, groupLink: true, inner: true });
+  await pointAtSpatialElement(page, 'Spatial edge body L_D_D_0');
+  await page.mouse.down(); await page.mouse.up(); await hideProjection(page);
+  await expect.poll(async () => (await review())?.selectedSpatialKey).toBe('reading-diagram:edge:L_D_D_0');
+  await pointAtSpatialElement(page, 'Spatial group label outer');
+  await page.mouse.down(); await page.mouse.up(); await hideProjection(page);
+  await expect.poll(async () => (await review())?.selectedSpatialKey).toBe('reading-diagram:group:outer');
+  await action('toggle-group');
+  await expect.poll(() => page.evaluate(() => ({
+    inner: Boolean(window.xrScene?.scene.getObjectByName('Spatial group inner')),
+    nodes: window.xrScene?.scene.getObjectByName('Spatial diagram')?.userData.visibleNodes,
+    link: Boolean(window.xrScene?.scene.getObjectByName('Spatial edge body L_D_outer_0')),
+  }))).toEqual({ inner: false, nodes: 1, link: true });
+  await action('toggle-group');
+  await expect.poll(() => page.evaluate(() => window.xrScene?.scene.getObjectByName('Spatial diagram')?.userData.visibleNodes)).toBe(4);
+  expect(await page.evaluate(() => window.__CODEAI_IMMERSIVE_INSTRUMENTATION__!.logicalTexturePixels)).toBeLessThanOrEqual(5_592_405);
+  await controls(page).getByRole('button', { name: 'Exit VR', exact: true }).click(); await released(page);
+});
+
+test('keeps coincident nested group headers and hidden-stroke labels selectable with honest counts', async ({ page }) => {
+  await installAdapter(page);
+  const fixture = await workspaceFixture(page, true);
+  const message = fixture.local.messages[0];
+  if (message.role !== 'assistant') throw new Error('Missing flowchart fixture.');
+  const block = message.blocks.find((block) => block.kind === 'diagram');
+  if (block?.kind !== 'diagram') throw new Error('Missing diagram fixture.');
+  block.artifact.source = `flowchart LR
+    subgraph outer[Outer]
+      subgraph inner[Inner]
+        A -->|Visible label| B
+      end
+    end
+    linkStyle 0 stroke:none
+    style A font-size:40px
+  `;
+  await page.goto(`/?session=${SESSION}`); await enter(page);
+  const action = (action: string) => controls(page).locator(`[data-immersive-action="canvas:${action}"]`).click();
+  const review = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('Canvas review tools')?.userData);
+  await controls(page).getByRole('button', { name: 'Next canvas', exact: true }).click();
+  await expect.poll(async () => (await review())?.spatialSupported).toBe(true);
+  await action('spatial');
+  await expect.poll(() => page.evaluate(() => {
+    const scene = window.xrScene!.scene;
+    const inner = scene.getObjectByName('Spatial group label inner');
+    const outer = scene.getObjectByName('Spatial group label outer');
+    if (!inner || !outer) return;
+    scene.updateMatrixWorld(true);
+    return inner.getWorldPosition(window.xrScene!.camera.position.clone())
+      .distanceTo(outer.getWorldPosition(window.xrScene!.camera.position.clone()));
+  })).toBeGreaterThan(0.1);
+  expect(await page.evaluate(() => Boolean(window.xrScene?.scene.getObjectByName('Spatial edge body L_A_B_0')))).toBe(false);
+  await pointAtSpatialElement(page, 'Spatial edge label L_A_B_0');
+  await page.mouse.down(); await page.mouse.up(); await hideProjection(page);
+  await expect.poll(async () => (await review())?.selectedSpatialKey).toBe('reading-diagram:edge:L_A_B_0');
+  await pointAtSpatialElement(page, 'Spatial group label outer');
+  await page.mouse.down(); await page.mouse.up(); await hideProjection(page);
+  await expect.poll(async () => (await review())?.selectedSpatialKey).toBe('reading-diagram:group:outer');
+  await action('toggle-group');
+  await expect.poll(() => page.evaluate(() => window.xrScene?.scene.getObjectByName('Spatial diagram status')?.userData.detail))
+    .toContain('2 hidden nodes · 1 hidden edges');
+  expect(await page.evaluate(() => window.xrScene?.scene.getObjectByName('Spatial diagram status')?.userData.detail)).toContain('Simplified appearance');
+  expect(await page.evaluate(() => Boolean(window.xrScene?.scene.getObjectByName('Spatial group inner')))).toBe(false);
+  await action('toggle-group');
+  await pointAtSpatialElement(page, 'Spatial group label inner');
+  await page.mouse.down(); await page.mouse.up(); await hideProjection(page);
+  await expect.poll(async () => (await review())?.selectedSpatialKey).toBe('reading-diagram:group:inner');
+  await controls(page).getByRole('button', { name: 'Exit VR', exact: true }).click(); await released(page);
+});
+
+test('keeps twenty group headers clear of the world-space reset control', async ({ page }) => {
+  await installAdapter(page);
+  const fixture = await workspaceFixture(page, true);
+  const message = fixture.local.messages[0];
+  if (message.role !== 'assistant') throw new Error('Missing flowchart fixture.');
+  const block = message.blocks.find((block) => block.kind === 'diagram');
+  if (block?.kind !== 'diagram') throw new Error('Missing diagram fixture.');
+  block.artifact.source = 'flowchart TB\n' + Array.from({ length: 20 }, (_, i) => `subgraph G${i}[Group ${i}]\n N${i}\n end`).join('\n');
+  await page.goto(`/?session=${SESSION}`); await enter(page);
+  const action = (action: string) => controls(page).locator(`[data-immersive-action="canvas:${action}"]`).click();
+  const review = () => page.evaluate(() => window.xrScene?.scene.getObjectByName('Canvas review tools')?.userData);
+  await controls(page).getByRole('button', { name: 'Next canvas', exact: true }).click();
+  await expect.poll(async () => (await review())?.spatialSupported).toBe(true);
+  await action('spatial');
+  await expect.poll(() => page.evaluate(() => window.xrScene?.scene.getObjectByName('Spatial group label G19') !== undefined)).toBe(true);
+  for (const id of ['G0', 'G5', 'G10', 'G19']) {
+    await pointAtSpatialElement(page, `Spatial group label ${id}`);
+    await page.mouse.down(); await page.mouse.up(); await hideProjection(page);
+    await expect.poll(async () => (await review())?.selectedSpatialKey).toBe(`reading-diagram:group:${id}`);
+  }
+  for (let i = 0; i < 3; i++) await controls(page).getByRole('button', { name: 'Larger', exact: true }).click();
+  await action('focus-selection');
+  await pointAtSpatialElement(page, 'Spatial group label G10');
+  await page.mouse.down(); await page.mouse.up(); await hideProjection(page);
+  await expect.poll(async () => (await review())?.selectedSpatialKey).toBe('reading-diagram:group:G10');
+  await action('rotate-right');
+  await pointAtAction(page, 'canvas:reset-spatial');
+  await page.mouse.down(); await page.mouse.up(); await hideProjection(page);
+  await expect.poll(() => page.evaluate(() => window.xrScene?.scene.getObjectByName('Spatial diagram')?.userData.rotation)).toBe(0);
   await controls(page).getByRole('button', { name: 'Exit VR', exact: true }).click(); await released(page);
 });
 

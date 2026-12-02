@@ -224,7 +224,8 @@ Updated 2026-12-01. When a story ships, change the line that names it; each stor
   visual system is implemented; screenshot review, performance baseline, and physical Quest 3S
   checks remain pending.
 - **Also in flight:** [Story 50](stories/STORY-20260905-vr-spatial-diagrams.md) — parser-backed
-  spatial Mermaid diagrams and automated 30/45 plus 100/150 checks are implemented; physical Quest
+  spatial Mermaid diagrams support common styling, shapes, connectors and nested groups, with
+  automated 30/45 plus 100/150 checks; physical Quest
   3S readability, comfort, and performance acceptance remain pending.
 - **Shipped:** [Story 51](stories/STORY-20260905-vr-workspace-acceptance.md) — the user accepted the
   controller-and-voice Quest 3S work journey on September 20, 2026.

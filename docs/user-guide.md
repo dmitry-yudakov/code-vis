@@ -1572,6 +1572,12 @@ VR** independently of the canvas. The shell lazily prepares its renderer and upl
 canvas and optional comparison, a bounded scrolling conversation viewport, diff pages, the conversation list, and labelled controls for open panels. Unsupported, denied,
 interrupted, or failed XR entry leaves the desktop workspace available.
 
+In VR, flowcharts can switch from their marked 2D projection to selectable 3D nodes, edges, and
+groups. Spatial supports common flowchart shapes, class/inline colors, dotted and thick connectors,
+open and two-ended connectors, loops, parallel edges, and nested groups. Decorative features that
+need a simpler 3D appearance receive a notice; the original Mermaid and marks remain available in
+2D. Other diagram types and unsupported active/media content keep that complete 2D view.
+
 **Start a sketch** opens a blank sheet with the same drawing tools — available before any diagram
 exists, so a drawing can be the very first thing in a conversation. A sketch has no Mermaid source:
 its marks and composite PNG are the whole attachment, and the agent is told to read them as your

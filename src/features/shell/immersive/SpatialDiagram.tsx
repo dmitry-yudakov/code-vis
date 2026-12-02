@@ -3,9 +3,11 @@ import type { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { ThemeName } from '@/shared/design/tokens';
 import type {
-  SpatialDiagramEdge, SpatialDiagramGraph, SpatialDiagramNode, SpatialNodePlacement,
+  SpatialDiagramEdge, SpatialDiagramGraph, SpatialDiagramGroup, SpatialDiagramNode, SpatialNodePlacement,
 } from '@/features/diagram/spatial/spatialDiagramModel';
-import { layoutSpatialNodes, spatialDiagramPages } from '@/features/diagram/spatial/spatialDiagramModel';
+import { layoutSpatialNodes, spatialDiagramPages, spatialGroupHidden } from '@/features/diagram/spatial/spatialDiagramModel';
+import { spatialEdgeCurve, spatialEdgeGeometry, spatialGroupBounds, spatialMarkerGeometry, spatialNodeGeometry,
+  spatialNodeSize, type SpatialEndpointBounds } from '@/features/diagram/spatial/spatialDiagramGeometry';
 import { CANVAS_REVIEW_ACTIONS, type CanvasReviewActionName } from './canvasReviewControls';
 import { createWorkspaceButtonResource, createWorkspaceLabelResource, createWorkspaceTextResource } from './workspaceResources';
 import { useTextureResource } from './useTextureResource';
@@ -22,11 +24,6 @@ interface Selection {
   id: string;
 }
 
-function nodeSize(node: SpatialDiagramNode): [number, number, number] {
-  const width = Math.min(0.18, Math.max(0.13, 0.10 + [...node.label].length * 0.0035));
-  return [width, node.shape === 'circle' || node.shape === 'ellipse' ? 0.10 : 0.085, 0.045];
-}
-
 function SpatialNode({ node, placement, theme, selected, neighbor, onSelect }: {
   node: SpatialDiagramNode;
   placement: SpatialNodePlacement;
@@ -35,67 +32,89 @@ function SpatialNode({ node, placement, theme, selected, neighbor, onSelect }: {
   neighbor: boolean;
   onSelect(selection: Selection): void;
 }) {
-  const size = nodeSize(node);
+  const size = spatialNodeSize(node);
   const resource = useTextureResource((ledger) => {
-    const round = node.shape === 'circle' || node.shape === 'ellipse';
-    const geometry = round
-      ? ledger.trackGeometry(new THREE.CylinderGeometry(size[1] / 2, size[1] / 2, size[2], 32))
-      : ledger.trackGeometry(new THREE.BoxGeometry(...size));
+    const shape = spatialNodeGeometry(node.shape, size, node.appearance?.strokeWidth, node.appearance?.dashed);
+    const geometry = ledger.trackGeometry(shape.fill);
+    const borderGeometry = ledger.trackGeometry(shape.border);
     const material = ledger.trackMaterial(new THREE.MeshStandardMaterial({
-      color: selected ? immersiveTheme[theme].selected : neighbor ? immersiveTheme[theme].hover : immersiveTheme[theme].raised,
+      color: selected ? immersiveTheme[theme].selected : neighbor ? immersiveTheme[theme].hover : node.appearance?.fill === 'none'
+        ? immersiveTheme[theme].raised : node.appearance?.fill || immersiveTheme[theme].raised,
+      transparent: node.appearance?.fill === 'none', opacity: node.appearance?.fill === 'none' ? 0 : 1,
       emissive: selected ? immersiveTheme[theme].link : '#000000', emissiveIntensity: selected ? 0.18 : 0,
       roughness: 0.72, metalness: 0.04,
     }));
+    const borderMaterial = ledger.trackMaterial(new THREE.MeshBasicMaterial({
+      color: selected ? immersiveTheme[theme].focus : node.appearance?.stroke === 'none'
+        ? immersiveTheme[theme].secondaryText : node.appearance?.stroke || immersiveTheme[theme].secondaryText,
+      transparent: node.appearance?.stroke === 'none', opacity: node.appearance?.stroke === 'none' ? 0 : 1,
+    }));
     const label = createWorkspaceLabelResource(node.label.replaceAll('\n', ' '), theme, ledger);
-    return { geometry, material, label, round };
-  }, [node.key, node.label, node.shape, selected, neighbor, theme, ...size]);
+    if (node.appearance?.color) label.material.color.set(node.appearance.color);
+    return { geometry, material, borderGeometry, borderMaterial, label };
+  }, [node.key, node.label, node.shape, node.appearance, selected, neighbor, theme, ...size]);
   if (!resource) return null;
   return <group name={`Spatial node ${node.id}`} position={placement.position}
-    rotation-z={node.shape === 'diamond' ? Math.PI / 4 : 0}
     userData={{ spatialKey: node.key, spatialKind: 'node', elementId: node.id, fullLabel: node.label, groupId: node.groupId,
-      selected, neighbor }}>
+      selected, neighbor, appearance: node.appearance, shape: node.shape }}>
     <mesh geometry={resource.geometry} material={resource.material}
-      rotation-x={resource.round ? Math.PI / 2 : 0}
-      scale={resource.round && node.shape === 'ellipse' ? [size[0] / size[1], 1, 1] : 1}
       onClick={(event: ThreeEvent<MouseEvent>) => { event.stopPropagation(); onSelect({ key: node.key, kind: 'node', id: node.id }); }} />
+    <mesh name={`Spatial node border ${node.id}`} geometry={resource.borderGeometry} material={resource.borderMaterial}
+      pointerEvents="none" raycast={() => undefined} />
     <mesh name={`Spatial node label ${node.id}`} geometry={resource.label.geometry} material={resource.label.material}
-      position={[0, 0, size[2] / 2 + 0.001]} rotation-z={node.shape === 'diamond' ? -Math.PI / 4 : 0}
+      position={[0, 0, size[2] / 2 + 0.002]}
       scale={[Math.min(1, size[0] / Math.max(0.01, resource.label.width)), 0.7, 1]} pointerEvents="none" raycast={() => undefined} />
   </group>;
 }
 
-function SpatialEdgeObject({ edge, start, end, theme, selected, neighbor, onSelect }: {
+function SpatialEdgeObject({ edge, start, end, edges, bounds, theme, selected, neighbor, onSelect }: {
   edge: SpatialDiagramEdge;
   start: SpatialNodePlacement;
   end: SpatialNodePlacement;
+  edges: readonly SpatialDiagramEdge[];
+  bounds: ReadonlyMap<string, SpatialEndpointBounds>;
   theme: ThemeName;
   selected: boolean;
   neighbor: boolean;
   onSelect(selection: Selection): void;
 }) {
-  const vector = useMemo(() => new THREE.Vector3(...end.position).sub(new THREE.Vector3(...start.position)), [start, end]);
-  const length = Math.max(0.01, vector.length() - 0.08);
-  const midpoint = useMemo(() => new THREE.Vector3(...start.position).add(new THREE.Vector3(...end.position)).multiplyScalar(0.5), [start, end]);
-  const rotation = useMemo(() => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), vector.clone().normalize()), [vector]);
-  const resource = useTextureResource((ledger) => ({
-    geometry: ledger.trackGeometry(new THREE.CylinderGeometry(0.0045, 0.0045, length, 10)),
-    arrow: ledger.trackGeometry(new THREE.ConeGeometry(0.014, 0.035, 12)),
-    material: ledger.trackMaterial(new THREE.MeshStandardMaterial({
-      color: selected ? immersiveTheme[theme].focus : neighbor ? immersiveTheme[theme].link : immersiveTheme[theme].secondaryText,
-      emissive: selected ? immersiveTheme[theme].link : '#000000', emissiveIntensity: selected ? 0.2 : 0,
-    })),
-    label: edge.label ? createWorkspaceLabelResource(edge.label.replaceAll('\n', ' '), theme, ledger) : undefined,
-  }), [edge.key, edge.label, length, selected, neighbor, theme]);
-  if (!resource) return null;
+  const curve = useMemo(() => spatialEdgeCurve(edge, start, end, edges, bounds), [edge, start, end, edges, bounds]);
+  const midpoint = useMemo(() => curve.getPoint(0.5), [curve]);
+  const dashed = edge.appearance?.dashed ?? edge.stroke === 'dotted';
+  const bodyCenter = useMemo(() => curve.getPoint(dashed ? 6.275 / 12 : 0.5), [curve, dashed]);
+  const radius = (edge.appearance?.strokeWidth || (edge.stroke === 'thick' ? 4 : 2.5)) * 0.0018;
+  const resource = useTextureResource((ledger) => {
+    if (edge.stroke === 'invisible') return;
+    const label = edge.label ? createWorkspaceLabelResource(edge.label.replaceAll('\n', ' '), theme, ledger) : undefined;
+    if (label && edge.appearance?.color) label.material.color.set(edge.appearance.color);
+    const geometry = spatialEdgeGeometry(curve, radius, dashed);
+    geometry.translate(-bodyCenter.x, -bodyCenter.y, -bodyCenter.z);
+    return {
+      geometry: ledger.trackGeometry(geometry),
+      markers: (['arrowStart', 'arrowEnd'] as const).filter((end) => edge[end] !== 'none').map((end) => {
+        const t = end === 'arrowStart' ? 0 : 1;
+        const tangent = curve.getTangent(t).normalize().multiplyScalar(t === 0 ? -1 : 1);
+        return { end, geometry: ledger.trackGeometry(spatialMarkerGeometry(edge[end])), position: curve.getPoint(t),
+          rotation: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), tangent) };
+      }),
+      material: ledger.trackMaterial(new THREE.MeshStandardMaterial({
+        color: selected ? immersiveTheme[theme].focus : neighbor ? immersiveTheme[theme].link : edge.appearance?.stroke === 'none'
+          ? immersiveTheme[theme].secondaryText : edge.appearance?.stroke || immersiveTheme[theme].secondaryText,
+        emissive: selected ? immersiveTheme[theme].link : '#000000', emissiveIntensity: selected ? 0.2 : 0,
+      })), label,
+    };
+  }, [edge, curve, bodyCenter, radius, dashed, selected, neighbor, theme]);
+  if (!resource || edge.stroke === 'invisible') return null;
   const choose = (event: ThreeEvent<MouseEvent>) => { event.stopPropagation(); onSelect({ key: edge.key, kind: 'edge', id: edge.id }); };
   return <group name={`Spatial edge ${edge.id}`} userData={{ spatialKey: edge.key, spatialKind: 'edge', elementId: edge.id,
-    fullLabel: edge.label, start: edge.start, end: edge.end, selected, neighbor }}>
-    <mesh name={`Spatial edge body ${edge.id}`} geometry={resource.geometry} material={resource.material} position={midpoint} quaternion={rotation} onClick={choose} />
-    <mesh geometry={resource.arrow} material={resource.material} position={new THREE.Vector3(...end.position).lerp(new THREE.Vector3(...start.position), 0.08)}
-      quaternion={rotation} onClick={choose} />
+    fullLabel: edge.label, start: edge.start, end: edge.end, selected, neighbor, stroke: edge.stroke, dashed,
+    arrowStart: edge.arrowStart, arrowEnd: edge.arrowEnd, appearance: edge.appearance }}>
+    {edge.appearance?.stroke !== 'none' && <mesh name={`Spatial edge body ${edge.id}`} geometry={resource.geometry} material={resource.material} position={bodyCenter} onClick={choose} />}
+    {edge.appearance?.stroke !== 'none' && resource.markers.map((marker) => <mesh key={marker.end} name={`Spatial edge ${marker.end} ${edge.id}`}
+      geometry={marker.geometry} material={resource.material} position={marker.position} quaternion={marker.rotation} onClick={choose} />)}
     {resource.label && <mesh name={`Spatial edge label ${edge.id}`} geometry={resource.label.geometry} material={resource.label.material}
       position={[midpoint.x, midpoint.y + 0.025, midpoint.z + 0.012]}
-      scale={[Math.min(0.75, 0.16 / Math.max(0.01, resource.label.width)), 0.65, 1]} pointerEvents="none" raycast={() => undefined} />}
+      scale={[Math.min(0.75, 0.16 / Math.max(0.01, resource.label.width)), 0.65, 1]} onClick={choose} />}
   </group>;
 }
 
@@ -109,31 +128,52 @@ function SpatialGroupObject({ graph, groupId, placements, collapsed, theme, sele
   onSelect(selection: Selection): void;
 }) {
   const group = graph.groups.find((candidate) => candidate.id === groupId)!;
-  const members = placements.filter((placement) => group.nodeIds.includes(placement.id));
-  const center: [number, number, number] = members.length
-    ? [members.reduce((sum, item) => sum + item.position[0], 0) / members.length,
-      members.reduce((sum, item) => sum + item.position[1], 0) / members.length, 0]
-    : [-0.45 + (graph.groups.indexOf(group) % 5) * 0.22, 0.30 - Math.floor(graph.groups.indexOf(group) / 5) * 0.12, 0];
-  const width = collapsed ? 0.19 : Math.min(1.18, Math.max(0.24, ...members.map((item) => Math.abs(item.position[0] - center[0]) * 2 + 0.24)));
-  const height = collapsed ? 0.09 : Math.min(0.64, Math.max(0.14, ...members.map((item) => Math.abs(item.position[1] - center[1]) * 2 + 0.15)));
-  const resource = useTextureResource((ledger) => ({
-    geometry: ledger.trackGeometry(new THREE.BoxGeometry(width, height, 0.014)),
-    material: ledger.trackMaterial(new THREE.MeshStandardMaterial({
-      color: selected ? immersiveTheme[theme].selected : immersiveTheme[theme].surface,
-      transparent: true, opacity: collapsed ? 0.95 : 0.42, roughness: 0.8,
-    })),
-    label: createWorkspaceLabelResource(`${group.label}${collapsed ? ` (${group.nodeIds.length} hidden)` : ''}`, theme, ledger),
-  }), [group.key, group.label, group.nodeIds.length, collapsed, selected, theme, width, height]);
+  const { center, size: [width, height] } = spatialGroupBounds(group, placements, collapsed, graph.groups.indexOf(group));
+  const resource = useTextureResource((ledger) => {
+    const shape = spatialNodeGeometry('rect', [width, height, 0.014], group.appearance?.strokeWidth, group.appearance?.dashed);
+    return {
+      geometry: ledger.trackGeometry(shape.fill),
+      material: ledger.trackMaterial(new THREE.MeshStandardMaterial({
+        color: selected ? immersiveTheme[theme].selected : group.appearance?.fill === 'none'
+          ? immersiveTheme[theme].surface : group.appearance?.fill || immersiveTheme[theme].surface,
+        transparent: true, opacity: group.appearance?.fill === 'none' ? 0 : collapsed ? 0.95 : 0.42, roughness: 0.8,
+      })),
+      border: ledger.trackGeometry(shape.border),
+      borderMaterial: ledger.trackMaterial(new THREE.MeshBasicMaterial({ color: selected ? immersiveTheme[theme].focus
+        : group.appearance?.stroke === 'none' ? immersiveTheme[theme].secondaryText : group.appearance?.stroke || immersiveTheme[theme].secondaryText,
+        transparent: group.appearance?.stroke === 'none', opacity: group.appearance?.stroke === 'none' ? 0 : 1 })),
+    };
+  }, [group.key, group.label, group.nodeIds.length, group.appearance, collapsed, selected, theme, width, height]);
   if (!resource) return null;
   const choose = (event: ThreeEvent<MouseEvent>) => { event.stopPropagation(); onSelect({ key: group.key, kind: 'group', id: group.id }); };
   return <group name={`Spatial group ${group.id}`} position={center}
     userData={{ spatialKey: group.key, spatialKind: 'group', elementId: group.id, fullLabel: group.label,
-      memberCount: group.nodeIds.length, collapsed, selected }}>
+      memberCount: group.nodeIds.length, collapsed, selected, appearance: group.appearance }}>
     <mesh geometry={resource.geometry} material={resource.material} position-z={-0.02}
       onClick={choose} />
-    <mesh name={`Spatial group label ${group.id}`} geometry={resource.label.geometry} material={resource.label.material}
-      position={[0, height / 2 - 0.025, -0.011]} scale={[Math.min(0.8, width / Math.max(0.01, resource.label.width)), 0.65, 1]}
-      onClick={choose} />
+    <mesh geometry={resource.border} material={resource.borderMaterial} position-z={-0.02}
+      pointerEvents="none" raycast={() => undefined} />
+  </group>;
+}
+
+function SpatialGroupHeader({ group, index, collapsed, theme, onSelect }: {
+  group: SpatialDiagramGroup; index: number; collapsed: boolean; theme: ThemeName; onSelect(selection: Selection): void;
+}) {
+  const resource = useTextureResource((ledger) => {
+    const label = createWorkspaceLabelResource(`${group.label}${collapsed ? ` (${group.nodeIds.length} hidden)` : ''}`, theme, ledger);
+    if (group.appearance?.color) label.material.color.set(group.appearance.color);
+    return { label, hit: ledger.trackGeometry(new THREE.PlaneGeometry(0.20, 0.032)),
+      hitMaterial: ledger.trackMaterial(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })) };
+  }, [group.key, group.label, group.nodeIds.length, group.appearance, collapsed, theme]);
+  if (!resource) return null;
+  // Group controls stay outside diagram rotation/scale/focus. Tight hit planes avoid transparent
+  // text padding capturing a neighbouring row, and the grid stays below Reset/detail controls.
+  return <group position={[-0.44 + index % 5 * 0.22, 0.10 + Math.floor(index / 5) * 0.05, 0.50]}>
+    <mesh geometry={resource.label.geometry} material={resource.label.material}
+      scale={[Math.min(0.8, 0.20 / Math.max(0.01, resource.label.width)), 0.65, 1]}
+      pointerEvents="none" raycast={() => undefined} />
+    <mesh name={`Spatial group label ${group.id}`} geometry={resource.hit} material={resource.hitMaterial}
+      onClick={(event: ThreeEvent<MouseEvent>) => { event.stopPropagation(); onSelect({ key: group.key, kind: 'group', id: group.id }); }} />
   </group>;
 }
 
@@ -153,8 +193,21 @@ export function SpatialDiagram({ graph, theme, enabled, scale, selectedKey, onSe
   const [focused, setFocused] = useState(false);
   const pages = useMemo(() => spatialDiagramPages(graph, collapsed), [graph, collapsed]);
   const page = pages[Math.min(pageIndex, pages.length - 1)];
-  const placements = useMemo(() => layoutSpatialNodes(graph, page), [graph, page]);
+  const pageEdges = useMemo(() => graph.edges.filter((edge) => page.edgeIds.includes(edge.id)), [graph.edges, page]);
+  const placements = useMemo(() => {
+    const placed = layoutSpatialNodes(graph, page);
+    return placed.map((placement) => {
+      const group = graph.groups.find((group) => group.id === placement.id);
+      return group ? { ...placement, position: spatialGroupBounds(group, placed, collapsed.has(group.id), graph.groups.indexOf(group)).center } : placement;
+    });
+  }, [graph, page, collapsed]);
   const placementById = useMemo(() => new Map(placements.map((placement) => [placement.id, placement])), [placements]);
+  const endpointBounds = useMemo(() => {
+    const bounds = new Map<string, SpatialEndpointBounds>(graph.nodes.map((node) => [node.id, { shape: node.shape, size: spatialNodeSize(node) }]));
+    for (const group of graph.groups) bounds.set(group.id, { shape: 'rect',
+      size: spatialGroupBounds(group, placements, collapsed.has(group.id), graph.groups.indexOf(group)).size });
+    return bounds;
+  }, [graph, placements, collapsed]);
   const selection = useMemo<Selection | undefined>(() => {
     const node = graph.nodes.find((item) => item.key === selectedKey);
     if (node) return { key: node.key, kind: 'node', id: node.id };
@@ -182,15 +235,17 @@ export function SpatialDiagram({ graph, theme, enabled, scale, selectedKey, onSe
   const selectionLabel = selection?.kind === 'node' ? graph.nodes.find((node) => node.id === selection.id)?.label
     : selection?.kind === 'edge' ? graph.edges.find((edge) => edge.id === selection.id)?.label || `${graph.edges.find((edge) => edge.id === selection.id)?.start} → ${graph.edges.find((edge) => edge.id === selection.id)?.end}`
       : selection?.kind === 'group' ? graph.groups.find((group) => group.id === selection.id)?.label : undefined;
-  const hiddenNodes = graph.nodes.length - page.nodeIds.length;
+  const visibleNodes = page.nodeIds.filter((id) => graph.nodes.some((node) => node.id === id)).length;
+  const hiddenNodes = graph.nodes.length - visibleNodes;
   const hiddenEdges = graph.edges.length - page.edgeIds.length;
+  const statusDetail = `Detail ${Math.min(pageIndex, pages.length - 1) + 1}/${pages.length} · ${hiddenNodes} hidden nodes · ${hiddenEdges} hidden edges`
+    + (selection ? ` · ${selectedNodeIds.size} connected` : '')
+    + (graph.simplifications.length ? ' · Simplified appearance; 2D retains original' : '');
   const status = useTextureResource((ledger) => createWorkspaceTextResource(
     selectionLabel ? `${selection?.kind}: ${selectionLabel}` : `Spatial flowchart · ${graph.nodes.length} nodes · ${graph.edges.length} edges`,
-    selectionLabel
-      ? `${selectedNodeIds.size} connected node${selectedNodeIds.size === 1 ? '' : 's'} · stable only in this artifact`
-      : `Detail ${Math.min(pageIndex, pages.length - 1) + 1}/${pages.length} · ${hiddenNodes} nodes and ${hiddenEdges} edges on other/collapsed detail`,
+    statusDetail,
     theme, ledger, true, true,
-  ), [selectionLabel, selection?.kind, selectedNodeIds.size, graph.nodes.length, graph.edges.length, pageIndex, pages.length, hiddenNodes, hiddenEdges, theme]);
+  ), [selectionLabel, selection?.kind, graph.nodes.length, graph.edges.length, statusDetail, theme]);
   const actions: CanvasReviewActionName[] = ['projection', 'rotate-left', 'rotate-right', 'focus-selection', 'toggle-group', 'reset-spatial'];
   const icons = useTextureResource((ledger) => Object.fromEntries(actions.map((action) => [action,
     createWorkspaceButtonResource(CANVAS_REVIEW_ACTIONS[action], theme, ledger),
@@ -233,14 +288,15 @@ export function SpatialDiagram({ graph, theme, enabled, scale, selectedKey, onSe
       memberPlacements.reduce((sum, item) => sum + item.position[2], 0) / memberPlacements.length,
     ] as [number, number, number] : undefined;
   }, [focused, graph.edges, graph.groups, placementById, selection]);
-  const visibleGroups = graph.groups.filter((group) => collapsed.has(group.id) || group.nodeIds.some((id) => page.nodeIds.includes(id)));
+  const visibleGroups = graph.groups.filter((group) => !spatialGroupHidden(graph, group.id, collapsed)
+    && (collapsed.has(group.id) || page.nodeIds.includes(group.id) || group.nodeIds.some((id) => page.nodeIds.includes(id))));
   const buttonPositions: Record<string, [number, number, number]> = {
     projection: [-0.51, 0.58, 0], 'rotate-left': [-0.24, 0.58, 0], 'rotate-right': [0.02, 0.58, 0],
     'focus-selection': [0.30, 0.58, 0], 'toggle-group': [0.52, 0.58, 0], 'reset-spatial': [0.49, 0.38, 0],
   };
   return <group name="Spatial diagram" userData={{ artifactId: graph.artifactId, selectedKey, rotation, scale,
-    page: Math.min(pageIndex, pages.length - 1) + 1, pages: pages.length, visibleNodes: page.nodeIds.length,
-    visibleEdges: page.edgeIds.length, hiddenNodes, hiddenEdges, collapsedGroups: [...collapsed], focused }}>
+    page: Math.min(pageIndex, pages.length - 1) + 1, pages: pages.length, visibleNodes,
+    visibleEdges: page.edgeIds.length, hiddenNodes, hiddenEdges, collapsedGroups: [...collapsed], focused, simplifications: graph.simplifications }}>
     <group name="Spatial diagram geometry" position={[focusPosition ? -focusPosition[0] : 0, focusPosition ? -focusPosition[1] - 0.04 : -0.05, 0.01]}
       rotation-y={rotation} scale={scale}>
       {visibleGroups.map((group) => <SpatialGroupObject key={group.key} graph={graph} groupId={group.id} placements={placements}
@@ -248,17 +304,19 @@ export function SpatialDiagram({ graph, theme, enabled, scale, selectedKey, onSe
       {page.edgeIds.map((id) => {
         const edge = graph.edges.find((candidate) => candidate.id === id)!;
         const start = placementById.get(edge.start); const end = placementById.get(edge.end);
-        return start && end ? <SpatialEdgeObject key={edge.key} edge={edge} start={start} end={end} theme={theme}
+        return start && end ? <SpatialEdgeObject key={edge.key} edge={edge} start={start} end={end} edges={pageEdges} bounds={endpointBounds} theme={theme}
           selected={selection?.key === edge.key} neighbor={selectedNodeIds.has(edge.start) && selectedNodeIds.has(edge.end)} onSelect={select} /> : null;
       })}
       {page.nodeIds.map((id) => {
-        const node = graph.nodes.find((candidate) => candidate.id === id)!;
-        return <SpatialNode key={node.key} node={node} placement={placementById.get(id)!} theme={theme}
-          selected={selection?.key === node.key} neighbor={selectedNodeIds.has(node.id)} onSelect={select} />;
+        const node = graph.nodes.find((candidate) => candidate.id === id);
+        return node ? <SpatialNode key={node.key} node={node} placement={placementById.get(id)!} theme={theme}
+          selected={selection?.key === node.key} neighbor={selectedNodeIds.has(node.id)} onSelect={select} /> : null;
       })}
     </group>
+    {visibleGroups.map((group) => <SpatialGroupHeader key={group.key} group={group} index={graph.groups.indexOf(group)}
+      collapsed={collapsed.has(group.id)} theme={theme} onSelect={select} />)}
     {status && <mesh name="Spatial diagram status" geometry={status.geometry} material={status.material} position={[0, -0.49, 0.02]}
-      pointerEvents="none" raycast={() => undefined} />}
+      userData={{ detail: statusDetail }} pointerEvents="none" raycast={() => undefined} />}
     <ControlGroupSurface name="Spatial diagram controls" width={1.2} position={[0, 0.58, 0]} theme={theme} />
     {actions.map((action) => <WorldButton key={action} action={`canvas:${action}`} label={CANVAS_REVIEW_ACTIONS[action]}
       resource={icons?.[action]} iconTheme={theme} position={buttonPositions[action]}
