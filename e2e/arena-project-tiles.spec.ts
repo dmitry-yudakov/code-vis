@@ -280,7 +280,8 @@ test('worktree tiles follow project renames, keep shared sessions together and d
   await page.getByRole('checkbox', { name: 'Show worktrees separately' }).check();
   const local = page.getByRole('region', { name: owner.machine.label, exact: true });
   const offline = page.getByRole('region', { name: remote.machine.label, exact: true });
-  const name = `${project.name} · ${tree.name}`;
+  await expect(local.getByRole('heading', { name: project.name, exact: true })).toBeVisible();
+  const name = `${project.name} · Worktree ${tree.name}`;
   const localTile = local.getByRole('region', { name, exact: true });
   const remoteTile = offline.getByRole('region', { name, exact: true });
   await expect(localTile.locator('article')).toHaveCount(2);
@@ -291,7 +292,7 @@ test('worktree tiles follow project renames, keep shared sessions together and d
   await expect(remoteTile.getByRole('button', { name: /New session/ })).toBeDisabled();
   project.name = 'Renamed project';
   await pushArenaSnapshot(page);
-  await expect(local.getByRole('region', { name: 'Renamed project · calendar-sync', exact: true })).toBeVisible();
+  await expect(local.getByRole('region', { name: 'Renamed project · Worktree calendar-sync', exact: true })).toBeVisible();
   await expect(remoteTile).toBeVisible();
   await page.getByRole('checkbox', { name: 'Show worktrees separately' }).uncheck();
   await expect(local.locator('.arena-group')).toHaveCount(2);

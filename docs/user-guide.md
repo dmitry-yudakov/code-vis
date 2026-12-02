@@ -1483,9 +1483,10 @@ Undo checkpoints follow its selected checkout. A temporary shell directory chang
 that command.
 
 In **Arena → Active**, enable **Show worktrees separately** to give registered project
-worktrees their own tiles, including empty worktrees. Each tile uses the project's name and
-logo alongside the worktree name. Open its title to browse the checkout or start a session
-there with **New session**. The setting is saved on this device.
+worktrees their own tiles, including empty worktrees. The main tile keeps the project name.
+Each worktree tile uses the same logo and adds a label such as **· Worktree calendar-sync**.
+Open its title to browse the checkout or start a session there with **New session**.
+The setting is saved on this device.
 
 ## Canvas workflow
 

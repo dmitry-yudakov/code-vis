@@ -86,10 +86,9 @@ sessions and continuation messages. Preserve existing journal replay for old ses
 ## Arena view
 
 Add a device-local **Show worktrees separately** option to Arena's Active tab. With it off,
-use today's project grouping. With it on, show sibling project tiles such as **Bookinggood ·
-Main checkout** and **Bookinggood · calendar-sync**, each with the same project logo. Use the
-worktree name in the heading, with the live branch as secondary information when it differs.
-Use **Project checkout** when the primary directory's Git role is unknown.
+use today's project grouping. With it on, the project tile keeps its name, such as **Bookinggood**.
+Sibling tiles use **Bookinggood · Worktree calendar-sync** and the same project logo. Show the
+live branch as secondary information when it differs from the worktree name.
 
 Group by machine, project and checkout identity. Include the owning project ID in the executor's
 worktree listing, using the creation record for existing worktrees. Two projects may share a source

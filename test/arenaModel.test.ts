@@ -66,7 +66,7 @@ describe('Arena presentation model', () => {
     const checkout = { id: 'checkout', name: 'repo', relativePath: 'repo', worktree, worktreeProjectId: PROJECT_A };
     const first = { ...session(SESSION_A, now, PROJECT_A), repositoryCheckoutIds: [checkout.id], worktree };
     const benched = { ...first, id: SESSION_B, benchedAt: now };
-    const missing = { ...first, id: SESSION_C, projectId: PROJECT_B, worktree: { ...worktree, id: SESSION_B } };
+    const missing = { ...first, id: SESSION_C, projectId: PROJECT_B, worktree: { ...worktree, id: SESSION_B, name: undefined, branch: 'Detached HEAD' } };
     const multi = { ...first, id: AGENT, repositoryCheckoutIds: ['source', 'extra'] };
     const groups = groupArenaSessions(projects, [first, benched, missing, multi], { active: [], recent: [] }, false, true, true);
     const empty = { ...checkout, id: 'empty', worktree: { ...worktree, id: SESSION_C, name: 'zebra' } };
@@ -74,13 +74,13 @@ describe('Arena presentation model', () => {
     expect(arenaCheckoutGroups(groups, projects, [checkout, empty], false)).toBe(groups);
     expect([...new Set(split.map(group => group.id))]).toEqual(groups.map(group => group.id));
     const a = split.filter(group => group.id === PROJECT_A);
-    expect(a.map(group => group.name)).toEqual([`${PROJECT_A} · Main checkout`, `${PROJECT_A} · calendar`, `${PROJECT_A} · zebra`]);
+    expect(a.map(group => group.name)).toEqual([PROJECT_A, `${PROJECT_A} · Worktree calendar`, `${PROJECT_A} · Worktree zebra`]);
     expect(a[0].sessions.map(card => card.session.id)).toEqual([AGENT]);
     expect(a[1].sessions.map(card => card.session.id)).toEqual([SESSION_A]);
     expect(a[1].benchedSessions.map(item => item.id)).toEqual([SESSION_B]);
     expect(a[2].checkout).toEqual(empty);
     const b = split.filter(group => group.id === PROJECT_B);
-    expect(b).toHaveLength(2);
+    expect(b.map(group => group.name)).toEqual([PROJECT_B, `${PROJECT_B} · Worktree bbbbbbbb`]);
     expect(b[1].sessions[0].state).toBe('offline');
     expect(b[1].checkout).toBeUndefined();
   });
