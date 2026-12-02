@@ -689,10 +689,9 @@ npm run test:docker # probe the real Docker runtime; needs a running daemon
 `legacy/` is excluded from the TypeScript project, the Vitest include set, and the Playwright test
 directory. Nothing in the root build traverses it.
 
-`next dev` maintains two things itself: the `nextjs-agent-rules` block at the end of this document
-and the generated-type entries in `tsconfig.json`. They are committed as written so a dev run leaves
-the working tree clean — edit them only through Next.js. Next also writes `next-env.d.ts`, which is
-git-ignored as Next.js recommends: every dev, build, and e2e run points it at its own build directory.
+`next dev` maintains the `nextjs-agent-rules` block at the end of this document. Next also writes
+the Git-ignored `next-env.d.ts`, which imports the route validator from the build directory in use.
+Keep generated build paths out of `tsconfig.json` so a build checks only its own generated routes.
 
 Optional server diagnostics: `CODEAI_LOG_DIR=./logs` copies stdout/stderr from the normal server
 commands into Git-ignored `logs/server.log` and numbered archives (`.1` is newest). Read these

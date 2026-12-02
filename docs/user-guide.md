@@ -455,9 +455,9 @@ agent writes can press it: an agent may suggest a restart, but only you confirm 
   suspended work without a browser or the old managing process. Pending approvals are requested
   again; completed actions are not deliberately replayed. An uncertain crash or failed suspension
   is reported in the terminal and is not automatically retried.
-- **The build leaves your checkout as it was.** `next build` points `next-env.d.ts` and
-  `tsconfig.json` at its build directory; both are restored byte for byte when the build ends,
-  however it ends. An edit you make to either file while a build runs is lost.
+- **The build leaves your checkout as it was.** `next build` points `next-env.d.ts` at its build
+  directory. The managed parent restores `next-env.d.ts` and `tsconfig.json` byte for byte when
+  the build ends, however it ends. An edit you make to either file while a build runs is lost.
 - **The swap.** A build goes into `.next-managed-a` or `.next-managed-b`, whichever is not serving.
   If it fails, takes longer than 20 minutes, or produces no `BUILD_ID`, the old release remains and
   suspended work stays paused. Otherwise CodeAI says it is restarting, stops the old server (open

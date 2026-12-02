@@ -16,7 +16,7 @@ export interface Release {
   builtAt: number;
 }
 
-/** `next build` rewrites these to point at its own build directory; every build restores them. */
+/** Restore these files after Next has prepared its build-time types. */
 export const BUILD_REWRITTEN_FILES = ['next-env.d.ts', 'tsconfig.json'] as const;
 
 /** Tells a spawned `start-remote.mjs` to expect the IPC contract; the channel itself is still required. */
