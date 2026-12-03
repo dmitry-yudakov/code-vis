@@ -275,10 +275,10 @@ export function Arena({
                   const treeBranch = group.checkout?.branch;
                   const treeDetail = treeBranch && tree && treeBranch !== worktreeName(tree, treeBranch) ? treeBranch : undefined;
                   const closedListId = `arena-closed-worktrees-${machineId}-${group.id}`;
-                  const closeButtonId = (id: string) => `arena-close-worktree-${machineId}-${group.id}-${id}`;
+                  const worktreeMenuId = (id: string) => `arena-worktree-actions-${machineId}-${group.id}-${id}`;
                   const changeTile = (treeId: string, close: boolean) => {
                     setTileClosed(machineId, group.id, treeId, close);
-                    requestAnimationFrame(() => document.getElementById(close ? closedListId : closeButtonId(treeId))?.focus());
+                    requestAnimationFrame(() => document.getElementById(close ? closedListId : worktreeMenuId(treeId))?.focus());
                   };
                   const project = projectsById.get(group.id);
                   const projectCheckoutIds = group.worktree ? group.checkout ? [group.checkout.id] : [] : project?.repositories.map(binding => binding.checkoutId);
@@ -318,14 +318,17 @@ export function Arena({
                           {group.name}
                         </ButtonBase> : group.name}
                         </h3></div>
-                        {treeProblem ? <Box component="details" sx={{ typography: 'body2', color: 'text.secondary', overflowWrap: 'anywhere' }}>
-                          <Box component="summary" sx={{ cursor: 'pointer' }}>
-                            {treeProblem.label}
-                          </Box>
-                          <Box component="p" sx={{ my: 0.5 }}>{treeProblem.reason}</Box>
-                        </Box> : projectCheckoutIds && (!group.worktree || treeDetail) && <div className="arena-project-details">
-                          <span className="arena-project-repositories">{group.worktree ? treeDetail : repositoryNames(projectCheckoutIds, checkoutById, true)}</span>
-                          {project && !group.worktree && <ProjectActions name={project.name} disabled={!online}
+                        {projectCheckoutIds && <div className="arena-project-details">
+                          {treeProblem ? <Box component="details" sx={{ typography: 'body2', color: 'text.secondary', overflowWrap: 'anywhere' }}>
+                            <Box component="summary" sx={{ cursor: 'pointer' }}>
+                              {treeProblem.label}
+                            </Box>
+                            <Box component="p" sx={{ my: 0.5 }}>{treeProblem.reason}</Box>
+                          </Box> : (!tree || treeDetail) && <span className="arena-project-repositories">
+                            {tree ? treeDetail : repositoryNames(projectCheckoutIds, checkoutById, true)}
+                          </span>}
+                          {tree ? <ProjectActions name={group.name} id={worktreeMenuId(tree.id)} onCloseWorktree={() => changeTile(tree.id, true)} />
+                            : project && <ProjectActions name={project.name} disabled={!online}
                             onAction={action => onManageProject(machineId, project, action)} />}
                         </div>}
                       </div>
@@ -333,9 +336,6 @@ export function Arena({
                       {(group.id === 'none' || project) && <IconButton type="button" disabled={!online || Boolean(treeProblem)}
                         aria-label={`New session in ${group.name}`} title={`New session in ${group.name}`}
                         onClick={() => onNewProjectSession(machine.machine.id, group.id === 'none' ? undefined : group.id, group.worktree?.id)}><ShellIcon name="newChat" /></IconButton>}
-                      {tree && <Button id={closeButtonId(tree.id)} size="small"
-                        title="Hide this tile on this device. Sessions stay in the project."
-                        onClick={() => changeTile(tree.id, true)}>Close in Arena</Button>}
                       {canReorder && <ArenaProjectHandle name={project!.name} previousId={orderedProjects[projectIndex - 1]?.id} nextId={orderedProjects[projectIndex + 1]?.id}
                         onMove={targetId => moveProject(group.id, targetId)}
                         onDragStart={event => {

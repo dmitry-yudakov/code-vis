@@ -8,17 +8,20 @@ import { ShellIcon } from '@/features/shell/ShellIcon';
 
 export type ProjectAction = 'rename' | 'archive' | 'restore' | 'delete';
 
-export function ProjectActions({ name, disabled, onAction }: {
+type ProjectActionsProps = {
   name: string;
-  disabled: boolean;
-  onAction(action: ProjectAction): void;
-}) {
-  const id = useId();
+  disabled?: boolean;
+  id?: string;
+} & ({ onAction(action: ProjectAction): void } | { onCloseWorktree(): void });
+
+export function ProjectActions(props: ProjectActionsProps) {
+  const generatedId = useId();
+  const { name, disabled, id = generatedId } = props;
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const choose = (action: ProjectAction) => {
+  const choose = (action: () => void) => {
     setAnchor(null);
     // Let the menu release its focus trap before the dialog records its opener.
-    requestAnimationFrame(() => { anchor?.focus(); onAction(action); });
+    requestAnimationFrame(() => { anchor?.focus(); action(); });
   };
   return <>
     <IconButton id={id} type="button" disabled={disabled} aria-label={`Project actions for ${name}`}
@@ -28,9 +31,14 @@ export function ProjectActions({ name, disabled, onAction }: {
     </IconButton>
     <Menu anchorEl={anchor} open={Boolean(anchor) && !disabled} onClose={() => { anchor?.focus(); setAnchor(null); }}
       disableRestoreFocus slotProps={{ list: { id: `${id}-menu`, 'aria-labelledby': id } }}>
-      <MenuItem onClick={() => choose('rename')}>Rename project</MenuItem>
-      <MenuItem onClick={() => choose('archive')}>Archive project</MenuItem>
-      <MenuItem onClick={() => choose('delete')}>Delete project</MenuItem>
+      {'onCloseWorktree' in props
+        ? <MenuItem title="Hide this tile on this device. Sessions stay in the project."
+            onClick={props.onCloseWorktree}>Close in Arena</MenuItem>
+        : [
+          <MenuItem key="rename" onClick={() => choose(() => props.onAction('rename'))}>Rename project</MenuItem>,
+          <MenuItem key="archive" onClick={() => choose(() => props.onAction('archive'))}>Archive project</MenuItem>,
+          <MenuItem key="delete" onClick={() => choose(() => props.onAction('delete'))}>Delete project</MenuItem>,
+        ]}
     </Menu>
   </>;
 }

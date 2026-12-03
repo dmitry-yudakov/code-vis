@@ -369,7 +369,8 @@ test('Arena opens Files and starts a first turn in an empty project worktree', a
     if (new URL(request.url()).pathname.startsWith('/api/') && !['GET', 'HEAD'].includes(request.method())) mutations.push(request.url());
   };
   page.on('request', trackMutation);
-  await tree.getByRole('button', { name: 'Close in Arena' }).click();
+  await tree.getByRole('button', { name: /^Project actions for / }).click();
+  await page.getByRole('menuitem', { name: 'Close in Arena' }).click();
   await expect(link).toHaveCount(0);
   await page.reload();
   const parent = page.getByRole('region', { name: project.name, exact: true });

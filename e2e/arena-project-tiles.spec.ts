@@ -285,12 +285,18 @@ test('worktree tiles close and reopen across renames while keeping sessions, dra
   const localTile = local.getByRole('region', { name, exact: true });
   const remoteTile = offline.getByRole('region', { name, exact: true });
   await expect(localTile.locator('article')).toHaveCount(2);
+  await expect(localTile.getByRole('button', { name: 'Close in Arena' })).toHaveCount(0);
   await expect(localTile).toContainText('calendar-branch');
   await localTile.getByText('Benched (1)', { exact: true }).click();
   await expect(localTile.getByRole('button', { name: /Resume Session/ })).toBeEnabled();
   await expect(remoteTile.getByRole('link', { name: `Open project ${name}` })).toHaveAttribute('href', `/?project=${project.id}&worktree=${tree.id}&machine=${remote.machine.id}`);
   await expect(remoteTile.getByRole('button', { name: /New session/ })).toBeDisabled();
   await expect(remoteTile.getByText('Machine offline', { exact: true })).toBeVisible();
+  const offlineActions = remoteTile.getByRole('button', { name: `Project actions for ${name}` });
+  await offlineActions.press('Enter');
+  await expect(page.getByRole('menuitem')).toHaveText(['Close in Arena']);
+  await page.keyboard.press('Escape');
+  await expect(offlineActions).toBeFocused();
   const unavailableOverview = (route: Route) => route.fulfill({ status: 503, body: '' });
   await page.route('**/api/arena', unavailableOverview);
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
@@ -306,7 +312,8 @@ test('worktree tiles close and reopen across renames while keeping sessions, dra
   await expect(localTile.getByText(reason, { exact: true })).toBeVisible();
   await expect(localTile.getByRole('button', { name: /New session/ })).toBeDisabled();
   await localTile.getByRole('textbox').first().fill('Keep this worktree draft');
-  await localTile.getByRole('button', { name: 'Close in Arena' }).click();
+  await localTile.getByRole('button', { name: `Project actions for ${name}` }).press('Enter');
+  await page.getByRole('menuitem', { name: 'Close in Arena' }).press('Enter');
   await expect(localTile).toHaveCount(0);
   await expect(local.getByText('Closed worktrees (1)')).toBeFocused();
   await expect(remoteTile).toBeVisible();
@@ -323,7 +330,7 @@ test('worktree tiles close and reopen across renames while keeping sessions, dra
   await parent.getByText('Closed worktrees (1)').click();
   await parent.getByRole('button', { name: 'Reopen calendar-sync in Arena' }).click();
   const reopened = local.getByRole('region', { name: 'Renamed project · Worktree calendar-sync', exact: true });
-  await expect(reopened.getByRole('button', { name: 'Close in Arena' })).toBeFocused();
+  await expect(reopened.getByRole('button', { name: 'Project actions for Renamed project · Worktree calendar-sync' })).toBeFocused();
   await reopened.getByText('Worktree unavailable', { exact: true }).click();
   await expect(reopened.getByText('This session’s worktree is missing from the machine’s checkout list.')).toBeVisible();
   await expect(reopened.locator('article')).toHaveCount(2);

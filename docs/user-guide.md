@@ -1489,8 +1489,8 @@ Open its title to browse the checkout or start a session there with **New sessio
 The setting is saved on this device.
 
 Expand **Worktree unavailable** to see why CodeAI could not verify the checkout.
-**Close in Arena** hides that tile on this device. Its sessions appear under the project and
-keep their worktree binding. Closing changes only the Arena view. To show the tile again,
+To hide the tile on this device, open its three-dot project menu and choose **Close in Arena**.
+Its sessions appear under the project and keep their worktree binding. To show the tile again,
 expand **Closed worktrees** on the project and choose **Reopen**.
 
 ## Canvas workflow

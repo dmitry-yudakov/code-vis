@@ -30,6 +30,9 @@ belong in the affected story and tests; this document owns the shared reasoning.
 6. **Make incident lessons executable.** Reproduce bugs with regression tests that fail before
    the fix, retain the reason for earlier fixes, and review the user outcome as well as local code.
    Report what verification actually covered and any remaining gaps.
+7. **Keep everyday screens clear and light.** Reserve prominent buttons for frequent actions.
+   Put rarely used actions in the menu for the item they affect. In Arena, **New session** stays
+   visible on each worktree tile, and **Close in Arena** lives in that tile’s project menu.
 
 These principles apply the repository-first guidance in
 [OpenAI's harness engineering](https://openai.com/index/harness-engineering/) and the incremental,
