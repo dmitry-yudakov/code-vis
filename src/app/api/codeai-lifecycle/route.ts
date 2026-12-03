@@ -2,7 +2,7 @@ import { getConfig } from '@/server/config';
 import { authorizePersonalDeviceRequest, requestHasExactOrigin } from '@/server/devices/deviceAuthorization';
 import { webActivityRecorder } from '@/server/devices/activityActor';
 import { getCodeAiLifecycle, type CodeAiLifecycle } from '@/server/lifecycle/codeAiLifecycle';
-import { buildAndRestartRequestSchema, type CodeAiLifecycleSnapshot } from '@/shared/codeAiLifecycle';
+import { lifecycleRequestSchema, type CodeAiLifecycleSnapshot } from '@/shared/codeAiLifecycle';
 import { publicError, safeJsonResponse } from '@/shared/protocol';
 
 export const runtime = 'nodejs';
@@ -38,8 +38,8 @@ export async function POST(request: Request): Promise<Response> {
   if (!requestHasExactOrigin(request, config)) {
     return safeJsonResponse({ error: 'Request origin is not authorized.' }, { status: 403 });
   }
-  const parsed = buildAndRestartRequestSchema.safeParse(await request.json().catch(() => undefined));
-  if (!parsed.success) return safeJsonResponse({ error: 'Name the build-and-restart action.' }, { status: 400 });
+  const parsed = lifecycleRequestSchema.safeParse(await request.json().catch(() => undefined));
+  if (!parsed.success) return safeJsonResponse({ error: 'Invalid build and restart request.' }, { status: 400 });
   let access: ReturnType<typeof eligibility>;
   try {
     access = eligibility();
@@ -48,6 +48,10 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (!('lifecycle' in access)) {
     return safeJsonResponse({ error: NOT_MANAGED }, { status: 409 });
+  }
+  if (parsed.data.action === 'cancel-restart') {
+    const cancelled = access.lifecycle.cancel(parsed.data.operationId);
+    return safeJsonResponse({ snapshot: access.lifecycle.snapshot() }, { status: cancelled ? 200 : 409 });
   }
   const record = await webActivityRecorder(request, config.dataDir);
   const started = access.lifecycle.start();

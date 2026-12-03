@@ -77,7 +77,7 @@ import { REPORT_ONLY_INSTRUCTION, capturedReportTarget, pendingReportLabel } fro
 import { useImmersiveReports } from '@/features/reports/useImmersiveReports';
 import { useTurnCheckpoint } from '@/features/conversation/useTurnCheckpoint';
 import { CodeAiLifecycleDialog, CodeAiLifecycleMenu } from '@/features/lifecycle/CodeAiLifecycleMenu';
-import { lifecycleConfirmation } from '@/features/lifecycle/lifecycleFlow';
+import { elapsed, lifecycleConfirmation } from '@/features/lifecycle/lifecycleFlow';
 import { takeRestartProject, useCodeAiLifecycle } from '@/features/lifecycle/useCodeAiLifecycle';
 import { immersiveViewKey } from './immersive/workspaceLayout';
 import { RepositoryPanel } from '@/features/repository/RepositoryPanel';
@@ -349,6 +349,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     return identity;
   }, [projectId, workspaceMachineId]);
   const runControllers = useRef(new Map<string, AbortController>());
+  const suspendedStreams = useRef(new Map<string, string>());
   const recoverRuns = useRef<(targetSessionId?: string, runId?: string, snapshotLoaded?: boolean) => Promise<void>>(async () => undefined);
   const runsBySessionRef = useRef<Record<string, RunPresentation>>({});
   const toolActivityKeyRef = useRef(0);
@@ -442,6 +443,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const reports = useImmersiveReports(workspaceMachineId ? undefined : projectId);
   // Build & restart always operates the home installation, including from an executor's chat or Arena.
   const lifecycle = useCodeAiLifecycle(projectId);
+  const restartBlockReason = lifecycle.busy
+    ? lifecycle.restoring ? 'CodeAI is restoring paused work. Your draft is kept.' : 'CodeAI is restarting. Your draft is kept.'
+    : undefined;
   useEffect(() => {
     if (immersiveActive && lifecycle.error) notify({ key: 'codeai-lifecycle', tone: 'error', message: lifecycle.error });
   }, [immersiveActive, lifecycle.error, notify]);
@@ -1898,6 +1902,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         mutateSession(turn.sessionId, (current) => mergeTurnActivity(current, event.turn));
       }
       if (event.type === 'done' && event.suspended) {
+        suspendedStreams.current.set(turn.sessionId, event.runId);
         suspended = true;
         await refreshSession(turn.sessionId);
       }
@@ -2015,8 +2020,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (!session || queueingSessions.current.has(session.id) || reconnectingRuns.current.has(session.id)
       || acceptanceChecks.current.has(session.id)) return;
     if (!queue && (runsBySessionRef.current[session.id] || sendingSessions.current.has(session.id) || recovery.busy)) return;
-    if (lifecycle.busy) {
-      notify({ key: 'send', tone: 'warning', message: 'CodeAI is building a new release of itself. Send again once it has restarted; your draft is kept.' });
+    if (restartBlockReason) {
+      notify({ key: 'send', tone: 'warning', message: restartBlockReason });
       return;
     }
     if (!session.repositories.some((repository) => repository.role === 'primary')) {
@@ -2381,7 +2386,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       setInFlight((current) => current.filter((id) => id !== session.id));
       if (reconnectAfterSend && machineIdRef.current === machineId && projectIdRef.current === projectId) void recoverRuns.current(session.id, acceptedRunId);
     }
-  }, [activeAgent, apiPath, applyServerSnapshot, arena.refresh, composerDraft, consumeStream, loadCanvases, dismissToast, draftIdentity, flushAnnotations, health, lifecycle.busy, machineId, mode, mutateSession, notify, panelLayout.openRepository, pendingAttachmentIds, pendingReportIds, projectId, putRun, recovery.busy, refreshSession, removeRun, reports.reports, repositoryFiles.activeFile, session, setRunOutcome, updatePendingImages, updatePendingFiles, updateRun, view?.modelSelections, preferences, workspace.updateView]);
+  }, [activeAgent, apiPath, applyServerSnapshot, arena.refresh, composerDraft, consumeStream, loadCanvases, dismissToast, draftIdentity, flushAnnotations, health, restartBlockReason, machineId, mode, mutateSession, notify, panelLayout.openRepository, pendingAttachmentIds, pendingReportIds, projectId, putRun, recovery.busy, refreshSession, removeRun, reports.reports, repositoryFiles.activeFile, session, setRunOutcome, updatePendingImages, updatePendingFiles, updateRun, view?.modelSelections, preferences, workspace.updateView]);
 
   const newerFormatNotice = newerFormatSessions > 0 && !workspaceMachineId && !newerFormatNoticeDismissed
     ? `${newerFormatSessions} ${newerFormatSessions === 1 ? 'session was' : 'sessions were'} written by a newer CodeAI and ${newerFormatSessions === 1 ? 'is' : 'are'} hidden here.`
@@ -2400,7 +2405,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   ]);
   const arenaInbox = buildMultiMachineInbox(arena.machines, arena.deviceState);
   const arenaUnread = unreadArenaAttention(arenaInbox);
-  const arenaReplies = useArenaReplies(localMachineId, lifecycle.busy ? 'CodeAI is restarting. Your draft is kept.' : undefined, {
+  const arenaReplies = useArenaReplies(localMachineId, restartBlockReason, {
     archive: (targetMachineId, target) => removeActiveSession(targetMachineId, target),
     newChat: async (targetMachineId, target, options) => {
       const agent = findAgentParticipant(target.participants, target.primaryAgentId);
@@ -2813,6 +2818,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             || sendingSessions.current.has(run.sessionId) || superseded) {
             attachmentControllers.delete(run.runId); return;
           }
+          suspendedStreams.current.delete(run.sessionId);
           setRunOutcome(run.sessionId);
           const participant = findAgentParticipant(recoveredSession.participants, run.participantId);
           const acceptedMessage = recoveredSession.messages.find((message): message is UserMessage => message.role === 'user' && message.turn?.runId === run.runId)
@@ -2897,13 +2903,17 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     const machine = arena.machines.find(item => item.machine.id === machineId && item.machine.state === 'online');
     if (loading || !workspace.ready || !machine) return;
-    const loaded = new Set(sessionsRef.current.map(item => item.id));
+    const loaded = new Map(sessionsRef.current.map(item => [item.id, item]));
+    for (const id of suspendedStreams.current.keys()) if (!loaded.has(id)) suspendedStreams.current.delete(id);
     for (const id of followedRuns.current.keys()) if (!loaded.has(id)) followedRuns.current.delete(id);
     const recent = machine.runs.recent.filter(run => run.outcome !== 'cancelled' || run.startedAt !== undefined);
     const latest = new Map([...recent, ...machine.runs.active].map(run => [run.sessionId, run]));
     for (const run of latest.values()) {
-      if (!run.followUp || !loaded.has(run.sessionId) || runsBySession[run.sessionId] || sendingSessions.current.has(run.sessionId)
-        || followedRuns.current.get(run.sessionId) === run.runId) continue;
+      const session = loaded.get(run.sessionId);
+      if (!session || runsBySession[run.sessionId] || sendingSessions.current.has(run.sessionId)) continue;
+      const resumed = run.outcome !== 'suspended' && (suspendedStreams.current.get(run.sessionId) === run.runId
+        || session.messages.some(message => message.role === 'user' && message.turn?.runId === run.runId && message.turn.lifecycle === 'suspended'));
+      if (!resumed && (!run.followUp || followedRuns.current.get(run.sessionId) === run.runId)) continue;
       followedRuns.current.set(run.sessionId, run.runId);
       void recoverRuns.current(run.sessionId, run.runId, true);
     }
@@ -3247,7 +3257,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                 onRemove: removeReport,
               } : undefined,
               codeai: lifecycle.available ? {
-                status: lifecycle.status || '', confirmation: lifecycleConfirmation(),
+                status: lifecycle.startedAt
+                  ? `${lifecycle.badge} · ${elapsed(Date.now() - Date.parse(lifecycle.startedAt))}. ${lifecycle.status}` : lifecycle.status || '',
+                confirmation: lifecycleConfirmation(),
+                onCancelRestart: lifecycle.cancelOperationId && !lifecycle.cancelPending ? lifecycle.cancel : undefined,
                 confirming: lifecycle.confirming, canRequest: lifecycle.canRequest,
                 onAsk: lifecycle.ask, onConfirm: lifecycle.confirm, onDismiss: lifecycle.dismiss,
               } : undefined,
@@ -3373,7 +3386,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         provider={observerProvider} providers={observerProviders}
         selection={offeredModelSelection(preferences.models?.[observerProvider], observerProviders?.[observerProvider])}
         onProvider={provider => updatePreferences(current => ({ ...current, provider }))}
-        blockedReason={lifecycle.busy ? 'CodeAI is restarting. The message is kept.' : undefined}
+        blockedReason={restartBlockReason}
         canBuildRestart={lifecycle.canRequest}
         onNewSession={action => {
           launcher.openForObserver(action);

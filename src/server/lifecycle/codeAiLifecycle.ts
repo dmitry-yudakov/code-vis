@@ -17,6 +17,7 @@ export class CodeAiLifecycle {
   private state: AvailableLifecycleSnapshot;
   private suspended = false;
   private drained = false;
+  private preparation?: AbortController;
   private parentReady = false;
   private nextRestartRequestId = randomUUID();
 
@@ -46,10 +47,7 @@ export class CodeAiLifecycle {
       ? this.nextRestartRequestId : null;
   }
 
-  /**
-   * Admits one build-and-restart. The lease is the concurrency boundary: it is refused while any run
-   * is live or another operation holds it, and it stays held until a build fails or this process ends.
-   */
+  /** Hold scheduler admission until the waiting restart is cancelled or the supervisor takes over. */
   start(operationId: string = randomUUID()): LifecycleStart {
     if (!this.managed) return { accepted: false, reason: 'not-managed' };
     if (this.state.phase === 'paused' && !this.drained) return { accepted: false, reason: 'busy' };
@@ -61,13 +59,18 @@ export class CodeAiLifecycle {
       this.suspended = true;
       this.nextRestartRequestId = randomUUID();
       this.state = { ...this.state, phase: 'suspending', operationId, startedAt: new Date().toISOString(), detail: undefined, retryable: undefined };
-      void this.lease.drain().then(() => {
+      const preparation = new AbortController();
+      this.preparation = preparation;
+      void this.lease.drain(preparation.signal).then(suspendedIds => {
+        this.preparation = undefined;
+        if (preparation.signal.aborted) return this.finishCancellation(operationId, suspendedIds);
         this.drained = true;
         this.state = { ...this.state, phase: 'building' };
         this.bridge.send({ type: 'lifecycle-request', operationId, action: 'build-and-restart' });
       }).catch(() => {
+        this.preparation = undefined;
         this.state = { ...this.state, phase: 'paused', retryable: false, detail: 'Restart preparation stopped. Work remains paused; check the server terminal before restarting.' };
-        console.error('CodeAI could not finish saving suspended turns. No build was started. Restart recovery records were retained.');
+        console.error('CodeAI could not finish restart preparation. Restart recovery records were retained.');
       });
       return { accepted: true, snapshot: this.state };
     }
@@ -87,6 +90,30 @@ export class CodeAiLifecycle {
     }
     this.nextRestartRequestId = randomUUID();
     return { accepted: true, snapshot: this.state };
+  }
+
+  cancel(operationId: string): boolean {
+    if (this.state.operationId !== operationId || this.state.phase !== 'suspending' || !this.preparation) return false;
+    this.state = { ...this.state, phase: 'cancelling' };
+    this.preparation.abort();
+    return true;
+  }
+
+  private async finishCancellation(operationId: string, suspendedIds: string[]): Promise<void> {
+    let detail: string | undefined;
+    try {
+      if (suspendedIds.length) {
+        const { resumeCancelledDrain } = await import('./resumeSuspendedTurns');
+        await resumeCancelledDrain(suspendedIds);
+      }
+    } catch {
+      detail = 'Some turns could not resume. Their saved requests are retained. Check the server terminal before retrying.';
+      console.error(detail);
+    }
+    this.suspended = false;
+    this.lease.releaseMaintenance();
+    this.state = { available: true, phase: 'idle', releaseId: this.releaseId,
+      lastOperation: { operationId, outcome: 'cancelled', finishedAt: new Date().toISOString(), detail } };
   }
 
   private receive(raw: unknown): void {

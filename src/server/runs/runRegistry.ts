@@ -57,8 +57,7 @@ interface RunRecord {
   cancelBlocked: boolean;
   cancelPromise?: Promise<RunCancelOutcome>;
   cancel(): void;
-  suspend?(): Promise<void>;
-  suspending?: boolean;
+  suspend?(cancel?: AbortSignal): Promise<void>;
   cancelQueued?(): Promise<void>;
   execute?(): Promise<void>;
   permissions?: PermissionBroker;
@@ -111,7 +110,7 @@ export interface MaintenanceLease {
   acquireMaintenance(): MaintenanceAdmission;
   releaseMaintenance(): void;
   beginDrain?(): MaintenanceAdmission;
-  drain?(): Promise<void>;
+  drain?(cancel?: AbortSignal): Promise<string[]>;
 }
 
 export interface ReserveRunInput {
@@ -131,7 +130,7 @@ export interface ReserveRunInput {
   mode?: AgentMode;
   changeMode?(mode: AgentMode): Promise<RunModeOutcome>;
   cancel(): void;
-  suspend?(): Promise<void>;
+  suspend?(cancel?: AbortSignal): Promise<void>;
 }
 
 function deferred(): { promise: Promise<void>; resolve(): void } {
@@ -148,6 +147,8 @@ export class RunRegistry implements MaintenanceLease {
   private readonly checkoutReaders = new Map<symbol, { path: string; creationCompatible: boolean }>();
   private readonly checkoutWriters = new Map<symbol, string>();
   private maintenance = false;
+  /** A cancelled drain restores the same queue, including exactly which sessions each idea awaited. */
+  private readonly drainBlockers = new Map<string, Set<string>>();
   private excludeMaintenanceReads = false;
   private creation?: { token: symbol; paths: string[]; proof?: CheckoutScopeProof };
   private readonly archivingSessions = new Set<string>();
@@ -252,10 +253,11 @@ export class RunRegistry implements MaintenanceLease {
     if (waiting >= MAX_QUEUED_RUNS + (restartRecovery ? 8 : 0)) return { accepted: false, reason: 'queue-full' };
 
     const completion = deferred();
-    const blockedBySessions = new Set(input.blockedBySessions);
+    const originalBlockers = restartRecovery ? this.drainBlockers.get(input.runId) : undefined;
+    const blockedBySessions = new Set(originalBlockers ?? input.blockedBySessions);
     this.recentByRunId.delete(input.runId);
     const provisionalBlockers = new Set<string>();
-    if (input.waitForCheckout) {
+    if (input.waitForCheckout && !originalBlockers) {
       for (const earlier of this.liveByRunId.values()) {
         if (!sameCheckout(input, earlier)) continue;
         if (!earlier.activated && !blockedBySessions.has(earlier.sessionId)) provisionalBlockers.add(earlier.sessionId);
@@ -303,6 +305,7 @@ export class RunRegistry implements MaintenanceLease {
   }
 
   releaseMaintenance(): void {
+    this.drainBlockers.clear();
     this.maintenance = false;
     this.excludeMaintenanceReads = false;
     this.schedule();
@@ -317,33 +320,41 @@ export class RunRegistry implements MaintenanceLease {
     return 'acquired';
   }
 
-  async drain(): Promise<void> {
+  async drain(cancel?: AbortSignal): Promise<string[]> {
     if (!this.maintenance) throw new Error('Maintenance must own admission before draining.');
-    const pending: Promise<void>[] = [];
-    while (this.liveByRunId.size || this.checkoutReaders.size || this.checkoutWriters.size) {
-      // Subscribe before inspecting/awaiting: activation, failed appends and helper releases can
-      // all make progress without leaving a discoverable active run.
-      let wake!: () => void;
-      const changed = new Promise<void>(resolve => { wake = resolve; });
-      this.changeListeners.add(wake);
-      try {
-        for (const run of this.liveByRunId.values()) {
-          if (!run.activated || run.suspending) continue;
-          run.suspending = true;
-          const suspension = Promise.resolve().then(async () => {
-            await run.queueMutation;
-            await run.steering;
-            await run.modeChange;
-            await run.cancelPromise;
-            if (this.liveByRunId.get(run.runId) === run) await run.suspend!();
-          });
-          pending.push(suspension);
-        }
-        await Promise.race([changed, ...pending.map(promise => promise.then(() => changed))]);
-      } finally { this.changeListeners.delete(wake); }
+    // Admission and dispatch are closed. Include reservations whose durable append is in flight.
+    const runs = [...this.liveByRunId.values()];
+    while (runs.some(run => !run.activated && this.liveByRunId.has(run.runId))) {
+      if (cancel?.aborted) return [];
+      await this.nextChange(cancel);
     }
-    this.excludeMaintenanceReads = true; // No helper can enter between the final check and the build.
-    await Promise.all(pending);
+    await Promise.all(runs.map(async run => {
+      await run.queueMutation;
+      await run.steering;
+      await run.modeChange;
+      await run.cancelPromise;
+      if (this.liveByRunId.get(run.runId) === run) await run.suspend!(cancel);
+    }));
+    while (!cancel?.aborted && (this.liveByRunId.size || this.checkoutReaders.size || this.checkoutWriters.size)) {
+      await this.nextChange(cancel);
+    }
+    this.excludeMaintenanceReads = !cancel?.aborted;
+    for (const run of runs) {
+      if (run.waitForCheckout && run.outcome === 'suspended') this.drainBlockers.set(run.runId, run.blockedBySessions);
+    }
+    return runs.filter(run => run.outcome === 'suspended').map(run => run.runId);
+  }
+
+  private nextChange(cancel?: AbortSignal): Promise<void> {
+    return new Promise(resolve => {
+      const wake = () => {
+        this.changeListeners.delete(wake);
+        cancel?.removeEventListener('abort', wake);
+        resolve();
+      };
+      this.changeListeners.add(wake);
+      cancel?.addEventListener('abort', wake, { once: true });
+    });
   }
 
   /** Reserve journal mutation before reading dependencies, then grant all affected scopes atomically.

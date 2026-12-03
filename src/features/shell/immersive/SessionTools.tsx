@@ -197,6 +197,7 @@ export function SessionTools({ controls, theme, enabled, request, onController, 
     } else if (tab === 'codeai') {
       // The first activation shows the warning; only the second, a different control, starts it.
       if (action === 'build-restart' && codeai?.canRequest) { codeai.onAsk(); setPage(0); }
+      else if (action === 'cancel-restart') codeai?.onCancelRestart?.();
       else if (action === 'confirm-build-restart' && codeai?.confirming) codeai.onConfirm();
     }
     else if (tab === 'launcher') {
@@ -290,7 +291,8 @@ export function SessionTools({ controls, theme, enabled, request, onController, 
       {button('remove-report', 0.22, -0.76, !reportPending)}
     </> : tab === 'codeai' ? <>
       {button('reports', -0.44, -0.56, !reportControls)}{button('new-codeai', 0, -0.56, !controls.onCodeAiSetup || Boolean(controls.codeAiSetupStatus && controls.codeAiSetupStatus !== 'idle'))}{button('back', 0.44, -0.56)}
-      {codeai?.confirming ? button('confirm-build-restart', 0, -0.76) : button('build-restart', 0, -0.76, !codeai?.canRequest)}
+      {codeai?.confirming ? button('confirm-build-restart', 0, -0.76)
+        : codeai?.onCancelRestart ? button('cancel-restart', 0, -0.76) : button('build-restart', 0, -0.76, !codeai?.canRequest)}
     </> : <>
       {button('codeai', -0.46, 0.66, !reportControls && !codeai && !controls.onCodeAiSetup && !controls.codeAiSetupStatus)}
       {button('launcher', -0.44, -0.56)}{button('permissions', 0, -0.56)}

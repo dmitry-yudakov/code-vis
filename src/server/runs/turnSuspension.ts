@@ -29,6 +29,23 @@ export class TurnSuspension {
     this.stopAtBoundary();
   }
 
+  /** Withdraw a pending pause immediately. Once the runner is stopping, wait for its cleanup. */
+  async waitForRun(completion: Promise<void> | undefined, cancel?: AbortSignal): Promise<void> {
+    if (cancel?.aborted) return;
+    this.request();
+    let withdraw!: () => void;
+    const withdrawn = new Promise<void>(resolve => {
+      withdraw = () => {
+        if (this.signal.aborted) return;
+        this.requested = false;
+        resolve();
+      };
+      cancel?.addEventListener('abort', withdraw, { once: true });
+    });
+    try { await Promise.race([completion, withdrawn]); }
+    finally { cancel?.removeEventListener('abort', withdraw); }
+  }
+
   betweenAttempts(): void { this.tools.clear(); this.boundary = true; this.stopAtBoundary(); }
   running(): void { this.boundary = false; }
 

@@ -14,12 +14,12 @@ export const MAX_LIFECYCLE_DETAIL_CHARS = 300;
 const releaseIdSchema = z.string().regex(RELEASE_ID_PATTERN);
 const operationIdSchema = z.string().uuid();
 
-export const codeAiLifecyclePhaseSchema = z.enum(['idle', 'suspending', 'building', 'restarting', 'paused']);
+export const codeAiLifecyclePhaseSchema = z.enum(['idle', 'suspending', 'cancelling', 'building', 'restarting', 'paused']);
 export type CodeAiLifecyclePhase = z.infer<typeof codeAiLifecyclePhaseSchema>;
 
 export const codeAiLifecycleOperationSchema = z.object({
   operationId: operationIdSchema,
-  outcome: z.enum(['succeeded', 'build-failed', 'rolled-back']),
+  outcome: z.enum(['succeeded', 'cancelled', 'build-failed', 'rolled-back']),
   finishedAt: z.string().datetime(),
   /** Bounded and written by the parent from fixed text: no host path, output, or environment value. */
   detail: z.string().max(MAX_LIFECYCLE_DETAIL_CHARS).optional(),
@@ -54,6 +54,11 @@ export const buildAndRestartRequestSchema = z.object({
   projectId: z.string().uuid().optional(),
 }).strict();
 export type BuildAndRestartRequest = z.infer<typeof buildAndRestartRequestSchema>;
+
+export const lifecycleRequestSchema = z.discriminatedUnion('action', [
+  buildAndRestartRequestSchema,
+  z.object({ action: z.literal('cancel-restart'), operationId: operationIdSchema }).strict(),
+]);
 
 /** The directories a release may be served from; only the two managed slots are ever built or removed. */
 export const MANAGED_SLOTS = ['.next-managed-a', '.next-managed-b'] as const;

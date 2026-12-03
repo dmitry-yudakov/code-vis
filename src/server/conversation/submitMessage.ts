@@ -424,7 +424,7 @@ export async function submitMessage(
     else runRegistry.record(runId, event);
   };
 
-  async function suspendRun(): Promise<void> {
+  async function suspendRun(cancel?: AbortSignal): Promise<void> {
     const current = await store.getSession(session.id);
     const message = current.messages.find(item => item.id === data.messageId);
     if (!message || message.role !== 'user' || message.status !== 'sending') return;
@@ -455,8 +455,11 @@ export async function submitMessage(
         throw error;
       }
     } else {
-      suspension.request();
-      await runRegistry.wait(runId);
+      await suspension.waitForRun(runRegistry.wait(runId), cancel);
+      if (cancel?.aborted && !suspension.signal.aborted) {
+        suspensionRecord = undefined;
+        return;
+      }
       if (preparationError) throw new Error('The turn did not finish a clean suspension.');
       const saved = await store.getSession(session.id);
       const message = saved.messages.find(item => item.id === data.messageId);

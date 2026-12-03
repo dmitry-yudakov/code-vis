@@ -117,7 +117,7 @@ ${mode === 'plan' ? `Wrap the proposed implementation plan between ${PLAN_START_
     : 'No active file context is included for this turn. Earlier active-file references are historical and may no longer be current.';
 
   const continuation = input.restartContinuation
-    ? '\nCodeAI suspended this unfinished task for maintenance and has restarted. Continue the same current request from the work already completed. '
+    ? '\nCodeAI suspended this unfinished task for maintenance. Continue the same current request from the work already completed. '
       + 'Inspect current files and the results of earlier actions before repeating anything; external actions may already have taken effect. '
       + 'The original evidence is attached again at the current paths. Pending approvals were cancelled for maintenance, not denied by the user; '
       + 'request fresh approval if needed. Explicit user denials remain binding.\n'

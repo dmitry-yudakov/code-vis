@@ -73,6 +73,7 @@ export interface ImmersiveCodeAiControls {
   canRequest: boolean;
   onAsk(): void;
   onConfirm(): void;
+  onCancelRestart?(): void;
   onDismiss(): void;
 }
 
@@ -134,6 +135,7 @@ export const SESSION_ACTIONS = {
   reports: 'Reports', 'previous-report': 'Previous report', 'next-report': 'Next report',
   'attach-report': 'Attach report', 'remove-report': 'Remove report',
   'new-codeai': 'New CodeAI session', codeai: 'CodeAI', 'build-restart': 'Build & restart', 'confirm-build-restart': 'Confirm build & restart',
+  'cancel-restart': 'Cancel restart',
 } as const;
 export type SessionActionName = keyof typeof SESSION_ACTIONS;
 export type SessionAction = `session:${SessionActionName}`;

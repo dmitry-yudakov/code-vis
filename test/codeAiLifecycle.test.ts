@@ -71,7 +71,7 @@ describe('the managed server’s lifecycle', () => {
       acquireMaintenance: () => 'live-runs',
       releaseMaintenance() {},
       beginDrain: () => 'acquired',
-      drain: async () => {},
+      drain: async () => [],
     });
     deliver({ type: 'lifecycle-state', snapshot: lifecycle.snapshot() });
     const requestId = lifecycle.restartRequestId!;
@@ -270,6 +270,30 @@ describe.sequential('the CodeAI lifecycle route', () => {
     expect(second.status).toBe(409);
     expect((await second.json()).error).toContain('already building');
     expect(fake.sent).toHaveLength(1);
+  });
+
+  it('withdraws only the matching preparation before build handoff and admits the next request', async () => {
+    const read = runRegistry.acquireCheckoutRead('/fixture', undefined, true)!;
+    try {
+      const first = await (await start({ action: 'build-and-restart' })).json();
+      const cancel = { action: 'cancel-restart', operationId: first.snapshot.operationId };
+      expect(first.snapshot.phase).toBe('suspending');
+      expect((await start(cancel, { Origin: 'https://elsewhere.test' })).status).toBe(403);
+      expect((await start(cancel, { Cookie: '' })).status).toBe(401);
+      expect((await start({ action: 'cancel-restart' })).status).toBe(400);
+      expect((await start(cancel)).status).toBe(200);
+      await vi.waitFor(async () => expect(await snapshot()).toMatchObject({ phase: 'idle',
+        lastOperation: { operationId: cancel.operationId, outcome: 'cancelled' } }));
+      expect(fake.sent).toEqual([]);
+
+      const second = await (await start({ action: 'build-and-restart' })).json();
+      const stale = await start(cancel);
+      expect(stale.status).toBe(409);
+      expect((await stale.json()).snapshot).toMatchObject({ phase: 'suspending', operationId: second.snapshot.operationId });
+      read();
+      await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
+      expect((await start({ ...cancel, operationId: second.snapshot.operationId })).status).toBe(409);
+    } finally { read(); }
   });
 
   it('demands the exact origin in local mode too', async () => {

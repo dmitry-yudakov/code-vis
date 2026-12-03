@@ -187,3 +187,28 @@ deployment variables cleared and the required local fixture/server permissions.
 All checks use temporary data and fixture providers. Physical devices, real-provider turns and a
 managed restart of this installation were not rerun. The running application and the user's
 queued messages were not modified or restarted.
+
+## Follow-up — Cancel a waiting restart
+
+**Status:** Shipped
+
+- [x] The desktop confirmation focuses Build and restart. Enter starts one request, and the
+      visible preparation and build clocks advance every second independently of status polling.
+- [x] Cancel restart returns the user to the workspace during preparation. The matching request
+      cannot subsequently start a build. A stale cancellation cannot interrupt a later operation
+      or a build already handed to the supervisor.
+- [x] Running commands continue. Work already suspended returns through normal scheduling on the
+      current release, preserving queued follow-ups, attachments and run identity.
+- [x] Verify keyboard, elapsed time, cancellation, retry and ordinary restart progress with focused
+      browser, lifecycle and recovery tests.
+
+Where the code is: `src/features/lifecycle/CodeAiLifecycleMenu.tsx:37` owns the dialog,
+`src/server/lifecycle/codeAiLifecycle.ts:50` owns build handoff, and
+`src/server/runs/runRegistry.ts:323` drains work under the maintenance lease.
+
+Verification passed on December 3 with 169 focused unit and integration checks, 18 Chrome cases,
+TypeScript and the isolated production build. Chrome exercised default Enter, one-second ticks
+during preparation and building, cancellation retry, a late cancellation, and chat reattachment.
+Scheduler tests exercised a running command alongside paused work, partial recovery and a second
+restart request. Verification used temporary data and fixture providers. The running installation
+still serves its previous build.

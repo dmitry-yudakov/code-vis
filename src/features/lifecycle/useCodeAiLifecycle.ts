@@ -44,6 +44,9 @@ export interface CodeAiLifecycleOwner extends LifecycleView {
   dismiss(): void;
   /** Second activation: start the build. */
   confirm(): void;
+  cancel(): void;
+  cancelPending: boolean;
+  cancelError?: string;
 }
 
 /**
@@ -55,7 +58,7 @@ export function useCodeAiLifecycle(projectId?: string): CodeAiLifecycleOwner {
   const [flow, dispatch] = useReducer(lifecycleReducer, INITIAL_LIFECYCLE);
   const flowRef = useRef<LifecycleFlow>(flow);
   flowRef.current = flow;
-  const [now, setNow] = useState(() => Date.now());
+  const [cancellation, setCancellation] = useState<{ operationId: string; error?: string }>();
   const latestRequest = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -84,14 +87,6 @@ export function useCodeAiLifecycle(projectId?: string): CodeAiLifecycleOwner {
     return () => clearTimeout(timer);
   }, [delay, flow, refresh]);
 
-  // Coarse, because every tick re-renders the whole shell, on a headset too.
-  const building = Boolean(flow.watch && !flow.watch.restarting);
-  useEffect(() => {
-    if (!building) return;
-    const timer = setInterval(() => setNow(Date.now()), 5_000);
-    return () => clearInterval(timer);
-  }, [building]);
-
   useEffect(() => {
     if (!flow.reload) return;
     try { if (projectId) sessionStorage.setItem(RETURN_PROJECT_KEY, projectId); } catch { /* the first project opens instead */ }
@@ -99,7 +94,7 @@ export function useCodeAiLifecycle(projectId?: string): CodeAiLifecycleOwner {
   }, [flow.reload, projectId]);
 
   const confirm = useCallback(() => {
-    if (!flowRef.current.confirming || !lifecycleView(flowRef.current, Date.now()).canRequest) return;
+    if (!flowRef.current.confirming || !lifecycleView(flowRef.current).canRequest) return;
     // A read already in flight describes the server before this request.
     latestRequest.current += 1;
     flowRef.current = lifecycleReducer(flowRef.current, { type: 'confirm' });
@@ -114,7 +109,6 @@ export function useCodeAiLifecycle(projectId?: string): CodeAiLifecycleOwner {
         const result = data as { snapshot?: unknown; error?: string } | null;
         const snapshot = availableLifecycleSnapshotSchema.safeParse(result?.snapshot);
         if (!response.ok || !snapshot.success) throw new Error(result?.error || 'CodeAI could not start the build.');
-        setNow(Date.now());
         dispatch({ type: 'accepted', snapshot: snapshot.data });
       } catch (error) {
         // The request may have reached the supervisor despite its response being lost.
@@ -124,8 +118,39 @@ export function useCodeAiLifecycle(projectId?: string): CodeAiLifecycleOwner {
     })();
   }, [refresh]);
 
+  const view = lifecycleView(flow);
+  const currentCancellation = cancellation?.operationId === view.cancelOperationId ? cancellation : undefined;
+  const cancelPending = Boolean(currentCancellation && !currentCancellation.error);
+  const cancel = async () => {
+    const operationId = view.cancelOperationId;
+    if (!operationId || cancelPending) return;
+    const request = { operationId };
+    setCancellation(request);
+    try {
+      const { response, data } = await requestLifecycle({
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'cancel-restart', operationId }),
+      });
+      // A 409 carries the authoritative state if the build or another device won the race.
+      const snapshot = availableLifecycleSnapshotSchema.safeParse((data as { snapshot?: unknown } | null)?.snapshot);
+      if ((!response.ok && response.status !== 409) || !snapshot.success) throw new Error();
+      if (flowRef.current.watch?.operationId === operationId && flowRef.current.snapshot?.available
+        && flowRef.current.snapshot.phase === 'suspending') {
+        latestRequest.current++;
+        dispatch({ type: 'snapshot', snapshot: snapshot.data });
+      }
+      setCancellation(current => current === request ? undefined : current);
+    } catch {
+      setCancellation(current => current === request ? { operationId, error: 'Could not confirm cancellation. Try again.' } : current);
+      await refresh();
+    }
+  };
+
   return {
-    ...lifecycleView(flow, now),
+    ...view,
+    cancel,
+    cancelPending,
+    cancelError: currentCancellation?.error,
     confirming: flow.confirming,
     error: flow.error,
     refresh,

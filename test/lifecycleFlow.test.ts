@@ -11,7 +11,7 @@ const building: AvailableLifecycleSnapshot = {
   available: true, phase: 'building', releaseId: 'release-a', operationId: OPERATION, startedAt: '2026-09-23T10:00:00.000Z',
 };
 const restarting: AvailableLifecycleSnapshot = { ...building, phase: 'restarting', candidateReleaseId: 'release-b' };
-const finished = (outcome: 'succeeded' | 'build-failed' | 'rolled-back', releaseId: string, detail?: string): AvailableLifecycleSnapshot => ({
+const finished = (outcome: 'succeeded' | 'build-failed' | 'rolled-back' | 'cancelled', releaseId: string, detail?: string): AvailableLifecycleSnapshot => ({
   available: true, phase: 'idle', releaseId,
   lastOperation: { operationId: OPERATION, outcome, finishedAt: '2026-09-23T10:03:00.000Z', ...(detail ? { detail } : {}) },
 });
@@ -22,7 +22,7 @@ const seen = (snapshot: AvailableLifecycleSnapshot): LifecycleEvent => ({ type: 
 describe('the build-and-restart sequence', () => {
   it('needs an explicit ask and a second, confirming activation before anything is sent', () => {
     const shown = run([seen(idle)]);
-    expect(lifecycleView(shown, 0)).toMatchObject({ available: true, canRequest: true, busy: false });
+    expect(lifecycleView(shown)).toMatchObject({ available: true, canRequest: true, busy: false });
     expect(run([{ type: 'confirm' }], shown).submitting).toBe(false);
     const asked = run([{ type: 'ask' }], shown);
     expect(asked.confirming).toBe(true);
@@ -32,30 +32,30 @@ describe('the build-and-restart sequence', () => {
     for (const reason of ['not-managed', 'not-self-project'] as const) {
       const unavailable = run([{ type: 'snapshot', snapshot: { available: false, reason } }, { type: 'ask' }]);
       expect(unavailable.confirming).toBe(false);
-      expect(lifecycleView(unavailable, 0).available).toBe(false);
+      expect(lifecycleView(unavailable).available).toBe(false);
     }
   });
 
   it('shows the build with its elapsed time, then waits through the restart and reloads on the new release', () => {
     const accepted = run([seen(idle), { type: 'ask' }, { type: 'confirm' }, { type: 'accepted', snapshot: building }]);
     expect(accepted.watch).toEqual({ operationId: OPERATION, formerReleaseId: 'release-a', restarting: false, failures: 0 });
-    const view = lifecycleView(accepted, Date.parse('2026-09-23T10:01:05.000Z'));
+    const view = lifecycleView(accepted);
     expect(view).toMatchObject({ busy: true, canRequest: false });
-    expect(view.status).toContain('Building CodeAI · 1:05');
-    expect(view.badge).toBe('Building CodeAI · 1:05');
+    expect(view.startedAt).toBe(building.startedAt);
+    expect(view.badge).toBe('Building CodeAI');
     expect(lifecyclePollDelay(accepted)).toBe(2_000);
 
     // A request that fails while building is not a restart: the next building answer shows the build again.
     const blip = run([{ type: 'unreachable', at: 500 }], accepted);
-    expect(lifecycleView(blip, 0).status).toContain('Restarting CodeAI');
+    expect(lifecycleView(blip).status).toContain('Restarting CodeAI');
     const recovered = run([seen(building)], blip);
     expect(recovered.watch).toMatchObject({ restarting: false, failures: 0 });
-    expect(lifecycleView(recovered, Date.parse('2026-09-23T10:01:05.000Z')).status).toContain('Building CodeAI · 1:05');
+    expect(lifecycleView(recovered).startedAt).toBe(building.startedAt);
     expect(lifecyclePollDelay(recovered)).toBe(2_000);
 
     const gone = run([seen(restarting), { type: 'unreachable', at: 1_000 }, { type: 'unreachable', at: 2_000 }], accepted);
     expect(gone.watch).toMatchObject({ restarting: true, failures: 2 });
-    expect(lifecycleView(gone, 0).status).toContain('Restarting CodeAI');
+    expect(lifecycleView(gone).status).toContain('Restarting CodeAI');
     expect(gone.reload).toBe(false);
     // The old server still answering after announcing the restart is not the outcome.
     expect(run([seen(restarting)], gone).reload).toBe(false);
@@ -78,7 +78,7 @@ describe('the build-and-restart sequence', () => {
     const failed = run([seen(finished('build-failed', 'release-a', 'The build failed with exit code 1.'))], watching);
     expect(failed).toMatchObject({ reload: false, watch: undefined });
     expect(failed.error).toContain('The build failed with exit code 1.');
-    const view = lifecycleView(failed, 0);
+    const view = lifecycleView(failed);
     expect(view).toMatchObject({ busy: false, canRequest: true });
     expect(view.status).toContain('The build failed with exit code 1.');
     expect(lifecyclePollDelay(failed)).toBeUndefined();
@@ -91,7 +91,7 @@ describe('the build-and-restart sequence', () => {
   it('follows an operation it did not start, as after reloading this page mid-build', () => {
     const adopted = run([seen(building)]);
     expect(adopted.watch).toMatchObject({ operationId: OPERATION, formerReleaseId: 'release-a' });
-    expect(lifecycleView(adopted, 0).busy).toBe(true);
+    expect(lifecycleView(adopted).busy).toBe(true);
     expect(run([{ type: 'unreachable', at: 0 }, seen(finished('succeeded', 'release-b'))], adopted).reload).toBe(true);
   });
 
@@ -99,7 +99,7 @@ describe('the build-and-restart sequence', () => {
     const reconciled = run([seen(idle), { type: 'ask' }, { type: 'confirm' }, seen(building),
       { type: 'rejected', message: 'The submission response timed out.' }]);
     expect(reconciled).toMatchObject({ submitting: false, error: undefined, watch: { operationId: OPERATION } });
-    expect(lifecycleView(reconciled, 0)).toMatchObject({ busy: true, canRequest: false });
+    expect(lifecycleView(reconciled)).toMatchObject({ busy: true, canRequest: false });
     expect(run([seen(finished('build-failed', 'release-a'))], reconciled).submitting).toBe(false);
   });
 
@@ -140,25 +140,41 @@ describe('the build-and-restart sequence', () => {
     const refused = run([seen(idle), { type: 'ask' }, { type: 'confirm' }, { type: 'rejected', message: 'Agent turns are queued or running.' }]);
     expect(refused).toMatchObject({ submitting: false, error: 'Agent turns are queued or running.' });
     expect(refused.watch).toBeUndefined();
-    expect(lifecycleView(refused, 0)).toMatchObject({ canRequest: true, status: 'Agent turns are queued or running.' });
+    expect(lifecycleView(refused)).toMatchObject({ canRequest: true, status: 'Agent turns are queued or running.' });
     // A build another device started shows its progress, not the old refusal.
     const adopted = run([seen(building)], refused);
-    expect(lifecycleView(adopted, Date.parse('2026-09-23T10:00:30.000Z'))).toMatchObject({ busy: true, badge: 'Building CodeAI · 0:30' });
+    expect(lifecycleView(adopted)).toMatchObject({ busy: true, badge: 'Building CodeAI', startedAt: building.startedAt });
     // And the answer after giving up on a restart replaces the give-up message.
     let away = run([seen(restarting)], adopted);
     away = lifecycleReducer(away, { type: 'unreachable', at: 0 });
     away = lifecycleReducer(away, { type: 'unreachable', at: RECONNECT_LIMIT_MS + 1 });
-    expect(lifecycleView(away, 0).status).toContain('did not come back');
-    expect(lifecycleView(run([seen(idle)], away), 0).status).toBe('Serving release release-a.');
+    expect(lifecycleView(away).status).toContain('did not come back');
+    expect(lifecycleView(run([seen(idle)], away)).status).toBe('Serving release release-a.');
   });
 
   it('shows suspension progress and keeps failed-build recovery retryable without reloading', () => {
     const preparing = { ...building, phase: 'suspending' as const };
     let flow = run([seen(idle), seen(preparing)]);
-    expect(lifecycleView(flow, 0)).toMatchObject({ busy: true, canRequest: false, badge: expect.stringContaining('Preparing restart') });
+    expect(lifecycleView(flow)).toMatchObject({ busy: true, canRequest: false, badge: expect.stringContaining('Preparing restart') });
     flow = run([seen({ ...idle, phase: 'paused', detail: 'Build failed. Sessions remain suspended.' })], flow);
     expect(flow).toMatchObject({ reload: false, watch: undefined, error: 'Build failed. Sessions remain suspended.' });
-    expect(lifecycleView(flow, 0)).toMatchObject({ busy: false, canRequest: true });
+    expect(lifecycleView(flow)).toMatchObject({ busy: false, canRequest: true });
+  });
+
+  it('unblocks the workspace during cancellation, follows the outcome and reconciles a lost start response', () => {
+    const preparing = { ...building, phase: 'suspending' as const };
+    const submitting = run([seen(idle), { type: 'ask' }, { type: 'confirm' }]);
+    const watching = run([{ type: 'accepted', snapshot: preparing }], submitting);
+    expect(lifecycleView(watching).cancelOperationId).toBe(OPERATION);
+    const cancelling = run([seen({ ...preparing, phase: 'cancelling' })], watching);
+    expect(lifecycleView(cancelling)).toMatchObject({ busy: true, restoring: true, canRequest: false });
+    expect(lifecyclePollDelay(cancelling)).toBeDefined();
+    const cancelled = seen(finished('cancelled', idle.releaseId));
+    expect(run([cancelled], cancelling)).toMatchObject({ reload: false, watch: undefined });
+    expect(run([cancelled, { type: 'rejected', message: 'Response lost' }], submitting).error).toBeUndefined();
+    const changed = { ...preparing, operationId: crypto.randomUUID() };
+    expect(lifecycleView(run([seen(changed)], watching)).cancelOperationId).toBe(changed.operationId);
+    expect(run([seen({ ...changed, releaseId: 'new-release' })], watching).reload).toBe(true);
   });
 
   it('names the checkout, the local execution, and the end of a VR session in its confirmation', () => {

@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import type { CheckoutsResponse, DurableProject } from '../src/shared/types';
+import { expect, test, fulfillArenaSnapshot, pushArenaSnapshot } from './arena-stream';
+import type { ArenaSnapshot, CheckoutsResponse, DurableProject, PublicSession } from '../src/shared/types';
 import { LIFECYCLE_REQUEST_TIMEOUT_MS, RECONNECT_LIMIT_MS } from '../src/features/lifecycle/lifecycleFlow';
 
 for (const theme of ['light', 'dark']) for (const width of [960, 360]) {
@@ -41,6 +41,111 @@ for (const theme of ['light', 'dark']) for (const width of [960, 360]) {
     await expect(dialog).toBeHidden();
   });
 }
+
+test('Enter starts a restart, the waiting clock ticks each second, and cancellation returns to the workspace', async ({ page }) => {
+  const operationId = '9b187985-cc70-48d0-a520-89158fb767ae';
+  const start = new Date('2026-12-03T08:00:00Z');
+  const idle = { available: true, phase: 'idle', releaseId: 'original' };
+  const preparing = { ...idle, phase: 'suspending', operationId, startedAt: start.toISOString() };
+  const posted: unknown[] = [];
+  let snapshot = idle;
+  let reads = 0;
+  await page.route('**/api/codeai-lifecycle**', route => {
+    if (route.request().method() === 'GET') {
+      reads++;
+      return route.fulfill({ json: snapshot });
+    }
+    const body = route.request().postDataJSON();
+    posted.push(body);
+    snapshot = body.action === 'cancel-restart' ? { ...preparing, phase: 'cancelling' } : preparing;
+    return route.fulfill({ json: { snapshot } });
+  });
+  await page.goto('/arena');
+  await page.locator('.more-menu > button').click();
+  await page.getByRole('button', { name: 'Build & restart CodeAI' }).click();
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(start.getTime() + 100);
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog');
+  const heading = dialog.getByRole('heading');
+  await expect(heading).toHaveText('Preparing restart · 0:00');
+  const before = reads;
+  await page.clock.runFor(1_000);
+  await expect(heading).toHaveText('Preparing restart · 0:01');
+  expect(reads).toBe(before);
+  await page.clock.runFor(1_000);
+  await expect(heading).toHaveText('Preparing restart · 0:02');
+  await dialog.getByRole('button', { name: 'Cancel restart' }).click();
+  await page.clock.runFor(400);
+  await expect(dialog).toBeHidden();
+  snapshot = idle;
+  await page.clock.runFor(2_001);
+  await page.locator('.more-menu > button').click();
+  await expect(page.getByRole('button', { name: 'Build & restart CodeAI' })).toBeEnabled();
+  expect(posted).toEqual([{ action: 'build-and-restart' }, { action: 'cancel-restart', operationId }]);
+});
+
+test('a failed cancellation can be retried and a build that has started keeps its clock', async ({ page }) => {
+  const operationId = '20c7f64b-1e1e-49ef-a35a-da9cc85bbd3a';
+  const start = new Date('2026-12-03T08:00:00Z');
+  const snapshot = { available: true, phase: 'suspending', releaseId: 'original', operationId, startedAt: start.toISOString() };
+  let attempts = 0;
+  await page.route('**/api/codeai-lifecycle**', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: snapshot });
+    expect(route.request().postDataJSON()).toEqual({ action: 'cancel-restart', operationId });
+    if (++attempts === 1) return route.abort();
+    snapshot.phase = 'building';
+    return route.fulfill({ status: 409, json: { snapshot } });
+  });
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(start.getTime() + 100);
+  await page.goto('/arena');
+  const dialog = page.getByRole('dialog');
+  const cancel = dialog.getByRole('button', { name: 'Cancel restart' });
+  await cancel.click();
+  await expect(dialog.getByRole('alert')).toContainText('Could not confirm cancellation');
+  await cancel.click();
+  await expect(cancel).toHaveCount(0);
+  const title = dialog.getByRole('heading');
+  await expect(title).toHaveText('Building CodeAI · 0:00');
+  await page.clock.runFor(1_000);
+  await expect(title).toHaveText('Building CodeAI · 0:01');
+});
+
+test('an open conversation receives the result when its suspended turn resumes on the same release', async ({ page, request }) => {
+  const { checkouts } = await (await request.get('/api/checkouts')).json() as CheckoutsResponse;
+  const { session } = await (await request.post('/api/sessions', { data: {
+    provider: 'claude', checkoutId: checkouts.find(item => item.relativePath === 'alpha')!.id, allowAgentArchive: false,
+  } })).json() as { session: PublicSession };
+  const sent = await request.post('/api/agent/message', { data: {
+    sessionId: session.id, participantId: session.primaryAgentId, messageId: crypto.randomUUID(),
+    text: 'Finish the remaining work.', diagramAttachments: [], mode: 'ask',
+  } });
+  expect(sent.ok()).toBe(true);
+  const recent = await (await request.get(`/api/sessions/${session.id}?view=recent`)).json() as { session: PublicSession };
+  const paused = structuredClone(recent);
+  paused.session.messages = paused.session.messages.filter(message => message.role === 'user');
+  const user = paused.session.messages[0];
+  if (user?.role !== 'user' || !user.turn) throw new Error('Missing fixture turn');
+  user.status = 'sending';
+  user.turn.lifecycle = 'suspended';
+  const snapshot = await (await request.get('/api/arena')).json() as ArenaSnapshot;
+  const owner = snapshot.machines.find(machine => machine.machine.kind === 'local')!;
+  const completed = owner.runs.recent.find(run => run.runId === user.turn!.runId)!;
+  owner.runs = { recent: [{ ...completed, outcome: 'suspended' }], active: [] };
+  let resumed = false;
+  await page.route('**/api/arena', route => fulfillArenaSnapshot(route, { json: snapshot }));
+  await page.route(`**/api/sessions/${session.id}?view=recent*`, route => route.fulfill({ json: resumed ? recent : paused }));
+  await page.route('**/api/agent/runs*', route => route.fulfill({ json: owner.runs }));
+  await page.goto(`/?session=${session.id}`);
+  const chat = page.getByRole('complementary', { name: 'Conversation' });
+  await expect(chat).toContainText('Finish the remaining work.');
+  await expect(chat.locator('.chat-message.assistant.complete')).toHaveCount(0);
+  resumed = true;
+  owner.runs.recent = [completed];
+  await pushArenaSnapshot(page);
+  await expect(chat.locator('.chat-message.assistant.complete')).toHaveCount(1);
+});
 
 // The end-to-end server is plain `next start`, which no start:managed parent spawned (Story 64).
 test('an unmanaged server offers no Build & restart, even in CodeAI’s own project, and refuses the request', async ({ page, request, baseURL }) => {
@@ -125,7 +230,7 @@ test('a managed server confirms and blocks the UI through build, failure, restar
       await expect(page.locator('.desktop-picker-paper:visible')).toHaveCount(0);
       await expect(dialog).toBeVisible();
       await expect(dialog).toHaveAccessibleDescription(/from the installed CodeAI checkout\?.*uncommitted changes included.*runs it on this machine.*VR session ends/);
-      await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await expect(dialog.getByRole('button', { name: 'Build and restart', exact: true })).toBeFocused();
       for (const element of [dialog, dialog.locator('#lifecycle-confirmation-description'),
         dialog.getByRole('button', { name: 'Cancel' }), dialog.getByRole('button', { name: 'Build and restart', exact: true })]) {
         await expect(element).toBeInViewport({ ratio: 1 });

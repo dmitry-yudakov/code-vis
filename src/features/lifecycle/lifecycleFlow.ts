@@ -69,13 +69,18 @@ function observe(flow: LifecycleFlow, snapshot: CodeAiLifecycleSnapshot): Lifecy
     const reload = Boolean(flow.watch && serverMayBeGone(flow.watch));
     return { ...answered, confirming: false, watch: undefined, reload: flow.reload || reload };
   }
+  if (flow.watch && snapshot.releaseId !== flow.watch.formerReleaseId) {
+    return { ...answered, submitting: false, confirming: false, watch: undefined, reload: true };
+  }
   const previous = flow.snapshot?.available ? flow.snapshot : undefined;
   if (snapshot.phase === 'paused') return { ...answered, submitting: false, watch: undefined, error: snapshot.detail || 'Sessions remain suspended until CodeAI restarts.' };
   // A lost POST response can outlast the whole operation. Reconcile its newly recorded outcome
   // against the pre-submit snapshot even when no building snapshot reached this page.
   const completed = flow.submitting && snapshot.lastOperation?.operationId !== previous?.lastOperation?.operationId
     ? snapshot.lastOperation : undefined;
-  const watch = flow.watch || watchFor(snapshot) || (completed ? {
+  const ongoing = watchFor(snapshot);
+  const previousWatch = flow.watch;
+  const watch = (ongoing && ongoing.operationId !== previousWatch?.operationId ? ongoing : previousWatch) || (completed ? {
     operationId: completed.operationId, formerReleaseId: previous?.releaseId || snapshot.releaseId,
     restarting: false, failures: 0,
   } : undefined);
@@ -83,17 +88,17 @@ function observe(flow: LifecycleFlow, snapshot: CodeAiLifecycleSnapshot): Lifecy
     ? { ...answered, submitting: false, reload: true } : answered;
   if (snapshot.phase !== 'idle') {
     return {
-      ...answered,
+      ...answered, confirming: false,
       watch: { ...watch, restarting: watch.restarting || snapshot.phase === 'restarting', failures: 0, unreachableSince: undefined },
     };
   }
   // An idle answer ends the operation. Its recorded outcome says whether the page is still current;
   // without one, a server that may have been replaced, or a different release, means reload.
   const outcome = snapshot.lastOperation?.operationId === watch.operationId ? snapshot.lastOperation : undefined;
-  const reload = outcome ? outcome.outcome !== 'build-failed' : serverMayBeGone(watch) || snapshot.releaseId !== watch.formerReleaseId;
+  const reload = outcome ? (outcome.outcome === 'succeeded' || outcome.outcome === 'rolled-back') : serverMayBeGone(watch) || snapshot.releaseId !== watch.formerReleaseId;
   const error = outcome?.outcome === 'build-failed'
     ? [outcome.detail || 'The build failed.', 'The current release is still running.'].join(' ')
-    : undefined;
+    : outcome?.outcome === 'cancelled' ? outcome.detail : undefined;
   return { ...answered, error, submitting: false, watch: undefined, reload: flow.reload || reload };
 }
 
@@ -108,6 +113,7 @@ export function lifecycleReducer(flow: LifecycleFlow, event: LifecycleEvent): Li
     case 'accepted':
       return { ...flow, submitting: false, error: undefined, snapshot: event.snapshot, watch: watchFor(event.snapshot) };
     case 'rejected':
+      if (!flow.submitting) return flow;
       return { ...flow, submitting: false, error: flow.watch || flow.reload ? undefined : flow.error || event.message };
     case 'snapshot':
       return observe(flow, event.snapshot);
@@ -134,13 +140,14 @@ export function lifecyclePollDelay(flow: LifecycleFlow): number | undefined {
   return Math.min(RECONNECT_POLL_MS.max, backoff);
 }
 
-function elapsed(milliseconds: number): string {
+export function elapsed(milliseconds: number): string {
   const seconds = Math.max(0, Math.floor(milliseconds / 1_000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 const OUTCOME_TEXT: Record<CodeAiLifecycleOperation['outcome'], string> = {
   succeeded: 'the new release is running',
+  cancelled: 'cancelled before the build started',
   'build-failed': 'the build failed, so the release that was running kept serving',
   'rolled-back': 'the previous release is running again',
 };
@@ -151,16 +158,22 @@ export interface LifecycleView {
   canRequest: boolean;
   /** Building or restarting: new agent turns wait. */
   busy: boolean;
+  restoring?: boolean;
   /** A few words for a header pill while busy. */
   badge?: string;
+  startedAt?: string;
+  cancelOperationId?: string;
   status?: string;
 }
 
-export function lifecycleView(flow: LifecycleFlow, now: number): LifecycleView {
+export function lifecycleView(flow: LifecycleFlow): LifecycleView {
   const snapshot = flow.snapshot?.available ? flow.snapshot : undefined;
   const view = { available: Boolean(snapshot), canRequest: canRequest(flow), busy: Boolean(flow.watch || flow.submitting) };
   if (flow.reload) return { ...view, busy: true, badge: 'Reloading CodeAI', status: 'CodeAI is back. Reloading…' };
   if (flow.submitting) return { ...view, badge: 'Starting build', status: 'Starting the build…' };
+  if (flow.watch && snapshot?.phase === 'cancelling') {
+    return { ...view, restoring: true, status: 'Restart cancelled. Restoring paused work…' };
+  }
   if (flow.watch && serverMayBeGone(flow.watch)) {
     return {
       ...view, badge: 'Restarting CodeAI',
@@ -168,12 +181,11 @@ export function lifecycleView(flow: LifecycleFlow, now: number): LifecycleView {
     };
   }
   if (flow.watch && snapshot) {
-    const time = elapsed(now - (snapshot.startedAt ? Date.parse(snapshot.startedAt) : now));
-    if (snapshot.phase === 'suspending') return { ...view, badge: `Preparing restart · ${time}`,
+    if (snapshot.phase === 'suspending') return { ...view, badge: 'Preparing restart', startedAt: snapshot.startedAt, cancelOperationId: snapshot.operationId,
       status: 'Waiting for active responses and commands to pause. Sessions are saved before the build starts.' };
     return {
-      ...view, badge: `Building CodeAI · ${time}`,
-      status: `Building CodeAI · ${time}. The current release keeps serving; new agent turns wait until it restarts.`,
+      ...view, badge: 'Building CodeAI', startedAt: snapshot.startedAt,
+      status: 'The current release keeps serving. New agent turns wait until CodeAI restarts.',
     };
   }
   if (flow.error) return { ...view, status: flow.error };

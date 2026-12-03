@@ -434,7 +434,7 @@ npm run start:managed  # the start:remote settings and origin, plus Build & rest
 
 From any workspace, **More → Build & restart CodeAI** in the
 flat shell and **Session tools → CodeAI → Build & restart** in the headset start it. The first
-activation shows what will happen; a second, separate **Build and restart** starts it. Nothing an
+activation opens a confirmation. In the desktop dialog, **Enter** activates **Build and restart**. Nothing an
 agent writes can press it: an agent may suggest a restart, but only you confirm one.
 
 - **It runs the code you are about to test.** The build compiles the checkout as it is, uncommitted
@@ -443,7 +443,9 @@ agent writes can press it: an agent may suggest a restart, but only you confirm 
 - **It prepares active work for restart.** New turns and queued launches stop. Running turns wait
   for an observed response/tool boundary, then stop through provider cleanup; unfinished work and
   its original attachments are saved on disk. Work that finishes naturally stays complete. The
-  build starts after all turns and checkout helpers have stopped. A turn this home runs on an
+  build starts after all turns and checkout helpers have stopped. While preparation waits, choose
+  **Cancel restart** to return to the workspace. Running commands can finish and paused turns
+  resume on the current release. A turn this home runs on an
   attached executor keeps running there, and the page finds it again after the reload.
 - **Queued work survives restart.** Accepted waiting requests and their attachments are saved on
   disk immediately. They survive ordinary process restarts and Build & restart with the same data

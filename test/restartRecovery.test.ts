@@ -284,6 +284,91 @@ describe.sequential('planned restart recovery', () => {
     await runRegistry.wait(queued.runId);
   });
 
+  it('cancels a waiting restart, keeps a long command running and restores paused work in order', async () => {
+    const running = await send();
+    const paused = await send();
+    const followUp = await send({ queueIfBusy: true, text: 'Follow up after the paused turn' }, paused.session);
+    await vi.waitFor(() => expect(provider.jobs).toHaveLength(2));
+    const command = provider.jobs.find(job => job.input.runId === running.runId)!;
+    const other = provider.jobs.find(job => job.input.runId === paused.runId)!;
+    command.input.emit({ type: 'history', activity: { kind: 'tool', key: 'tests', tool: 'Shell', status: 'running' } });
+    const journal = new SuspendedTurns(dataDir);
+    const managed = lifecycle();
+    const operationId = crypto.randomUUID();
+    managed.instance.start(operationId);
+    await vi.waitFor(async () => expect((await journal.list()).filter(turn => turn.state === 'preparing')).toHaveLength(2));
+    other.input.emit({ type: 'response-boundary', responseFinal: false });
+    await vi.waitFor(() => expect(runRegistry.hasLiveRun(paused.runId)).toBe(false));
+    expect(managed.instance.cancel(crypto.randomUUID())).toBe(false);
+    expect(managed.instance.cancel(operationId)).toBe(true);
+    await vi.waitFor(() => expect(managed.instance.snapshot().phase).toBe('idle'));
+    command.input.emit({ type: 'response-boundary', responseFinal: false });
+    command.input.emit({ type: 'history', activity: { kind: 'tool', key: 'tests', tool: 'Shell', status: 'succeeded' } });
+    expect(command.input.signal.aborted).toBe(false);
+    await vi.waitFor(() => expect(provider.jobs[2]?.input.runId).toBe(paused.runId));
+    expect(runRegistry.list(paused.session.id).followUps?.map(run => run.runId)).toEqual([followUp.runId]);
+    command.finish();
+    provider.jobs[2].finish();
+    await Promise.all([runRegistry.wait(running.runId), runRegistry.wait(paused.runId)]);
+    await vi.waitFor(() => expect(provider.jobs[3]?.input.runId).toBe(followUp.runId));
+    provider.jobs[3].finish();
+    await runRegistry.wait(followUp.runId);
+    expect(await journal.list()).toEqual([]);
+    expect(managed.sent).toEqual([]);
+    expect(managed.instance.start()).toMatchObject({ accepted: true, snapshot: { phase: 'building' } });
+    expect(managed.instance.cancel(operationId)).toBe(false);
+    expect(managed.sent).toHaveLength(1);
+  });
+
+  it('restores a waiting idea with its original archive dependencies when a later session keeps running', async () => {
+    const earlier = await send();
+    await vi.waitFor(() => expect(provider.jobs).toHaveLength(1));
+    provider.jobs[0].finish();
+    await runRegistry.wait(earlier.runId);
+    const idea = await send({ waitForCheckout: true });
+    const later = await send();
+    await vi.waitFor(() => expect(provider.jobs[1]?.input.runId).toBe(later.runId));
+
+    const managed = lifecycle();
+    const operationId = crypto.randomUUID();
+    managed.instance.start(operationId);
+    await vi.waitFor(() => expect(runRegistry.hasLiveRun(idea.runId)).toBe(false));
+    expect(managed.instance.cancel(operationId)).toBe(true);
+    await vi.waitFor(() => expect(managed.instance.snapshot().phase).toBe('idle'));
+    provider.jobs[1].finish();
+    await runRegistry.wait(later.runId);
+    expect(runRegistry.list(idea.session.id).active[0]?.state).toBe('queued');
+
+    await archive(earlier.session.id);
+    await vi.waitFor(() => expect(provider.jobs[2]?.input.runId).toBe(idea.runId));
+    expect(managed.sent).toEqual([]);
+  });
+
+  it('reopens admission and restores healthy turns if one cancelled-restart continuation fails preflight', async () => {
+    const running = await send();
+    await vi.waitFor(() => expect(provider.jobs).toHaveLength(1));
+    const unavailable = await send({ queueIfBusy: true }, running.session);
+    const follower = await send({ queueIfBusy: true }, running.session);
+    const healthy = await send({ waitForCheckout: true });
+    const managed = lifecycle();
+    const operationId = crypto.randomUUID();
+    managed.instance.start(operationId);
+    await vi.waitFor(() => expect(runRegistry.currentRuns.map(run => run.runId)).toEqual([running.runId]));
+    const journal = new SuspendedTurns(dataDir);
+    await journal.save({ ...(await journal.get(unavailable.runId))!, hostId: crypto.randomUUID() });
+    expect(managed.instance.cancel(operationId)).toBe(true);
+    await vi.waitFor(() => expect(managed.instance.snapshot()).toMatchObject({ phase: 'idle',
+      lastOperation: { detail: expect.stringContaining('Some turns could not resume') } }));
+    expect(runRegistry.hasLiveRun(healthy.runId)).toBe(true);
+    expect(await journal.get(unavailable.runId)).toMatchObject({ state: 'ready' });
+    expect(await journal.get(follower.runId)).toMatchObject({ state: 'ready' });
+    expect(runRegistry.hasLiveRun(follower.runId)).toBe(false);
+    provider.finish = true;
+    const next = await send();
+    await runRegistry.wait(next.runId);
+    expect(managed.sent).toEqual([]);
+  });
+
   it('claims execution before starting a provider and never replays an uncertain attempt', async () => {
     const sent = await send();
     await vi.waitFor(() => expect(provider.jobs).toHaveLength(1));

@@ -97,6 +97,8 @@ Updated 2026-12-03. When a story ships, change the line that names it; each stor
   process restarts without blocking builds; 209 focused unit checks, 34 production-browser cases,
   TypeScript, isolated build, both-theme desktop/phone screenshot inspection and independent review pass.
   Wider-suite limits are recorded in the story.
+  The December 3 follow-up starts the confirmed restart with Enter, updates the dialog clock every
+  second and lets the user cancel during preparation. Paused turns resume on the current release.
   The running application has not been rebuilt or restarted.
 - **Shipped:** [Story 148](stories/STORY-20261118-observer-session-actions.md) — Observer acts as
   the user's assistant across sessions, with editable follow-ups, exact approval/denial previews,

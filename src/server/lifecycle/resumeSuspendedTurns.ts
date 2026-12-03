@@ -30,7 +30,24 @@ async function resume(config: AppConfig): Promise<void> {
   }
 }
 
-async function restore(records: SuspendedTurn[], journal: SuspendedTurns, config: AppConfig): Promise<void> {
+/** The cancelling drain still owns admission. Restore only work actually paused by that drain. */
+export async function resumeCancelledDrain(runIds: string[]): Promise<void> {
+  const config = getConfig();
+  const journal = new SuspendedTurns(config.dataDir);
+  const ready: SuspendedTurn[] = [];
+  for (const runId of runIds) {
+    const turn = await journal.get(runId).catch(() => undefined);
+    if (turn?.state === 'ready') ready.push(turn);
+    else console.error(`CodeAI restart recovery: could not read the paused turn ${runId}.`);
+  }
+  const restored = await restore(ready, journal, config);
+  if (!restored || ready.length !== runIds.length) {
+    throw new Error('Could not restore all turns paused for the cancelled restart.');
+  }
+}
+
+async function restore(records: SuspendedTurn[], journal: SuspendedTurns, config: AppConfig): Promise<boolean> {
+  let restored = true;
   const store = getSessionStore(config.dataDir, config.hostLabel);
   await store.host(); // Acquire the canonical store's process-wide writer lock before claiming work.
   const sessionSlots = new Map<string, number[]>();
@@ -56,21 +73,33 @@ async function restore(records: SuspendedTurn[], journal: SuspendedTurns, config
     if (turn.request.waitForCheckout) laterQueuedSessions.delete(turn.request.sessionId);
     try {
       const session = await store.getSession(turn.request.sessionId);
-      const message = session.messages.find(item => item.id === turn.request.messageId);
+      const index = session.messages.findIndex(item => item.id === turn.request.messageId);
+      const message = session.messages[index];
       if (!message || message.role !== 'user' || message.status === 'sent' || message.status === 'cancelled') {
         await journal.remove(turn.runId);
         continue;
       }
       if (turn.state !== 'ready') {
+        restored = false;
         console.error(`CodeAI restart recovery: ${turn.runId} did not finish a clean suspension; it was not replayed.`);
+        continue;
+      }
+      if (session.messages.some((item, position) => position < index && item.role === 'user' && item.turn?.lifecycle === 'suspended')) {
+        restored = false;
+        console.error(`CodeAI restart recovery: ${turn.runId} is waiting for an earlier suspended turn in its conversation.`);
         continue;
       }
       const response = await submitMessage(new Request('http://codeai.internal/resume', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(turn.request),
       }), turn, laterQueuedSessions);
-      if (response.status !== 202) console.error(`CodeAI restart recovery: ${turn.runId} remains suspended (${response.status}).`);
+      if (response.status !== 202) {
+        restored = false;
+        console.error(`CodeAI restart recovery: ${turn.runId} remains suspended (${response.status}).`);
+      }
     } catch {
+      restored = false;
       console.error(`CodeAI restart recovery: ${turn.runId} could not resume. Its saved request was retained.`);
     }
   }
+  return restored;
 }
