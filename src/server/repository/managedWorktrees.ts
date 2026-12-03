@@ -12,6 +12,7 @@ import { readBoundedTextFile } from '@/server/boundedTextFile';
 import { runRegistry, type WorktreeAdmissionConflict, type WorktreeCreationLease } from '@/server/runs/runRegistry';
 import type { WorktreeCreationConflict } from '@/shared/worktreeCreation';
 import { atomicWrite, getSessionStore, SessionStoreError, type SessionStore } from '@/server/storage/sessionStore';
+import { savedWorktreeName } from '@/server/storage/worktreeName';
 import { sameWorktree, worktreeName } from '@/shared/worktreeDisplay';
 import { sessionWorktreeTarget, type SessionWorktreeTarget } from '@/shared/worktreeHandoff';
 import { durableSessionSchema, sessionWorktreeSchema } from '@/shared/sessionSchema';
@@ -388,18 +389,20 @@ async function linkage(record: WorktreeRecord, config: AppConfig, writeLease?: s
   return { branch, gitDirectory: { path: expected, identity: identity(gitInfo) } };
 }
 
-export function worktreeSummary(record: WorktreeRecord, branch?: string) {
+export async function worktreeSummary(record: WorktreeRecord, dataDir: string, branch?: string) {
   const stored = record.session.worktree!;
-  const name = worktreeName(stored, branch);
+  const assignedName = await savedWorktreeName(dataDir, stored);
+  const worktree = assignedName ? { ...stored, name: assignedName } : stored;
+  const name = worktreeName(worktree, branch);
   return { id: record.checkoutId, name: `Worktree · ${name}`, relativePath: `worktrees/${stored.id}`,
-    worktree: stored, ...(record.session.projectId ? { worktreeProjectId: record.session.projectId } : {}) };
+    worktree, ...(record.session.projectId ? { worktreeProjectId: record.session.projectId } : {}) };
 }
 
 export async function resolveManagedWorktree(record: WorktreeRecord, config: AppConfig, checkoutWriteLease?: symbol): Promise<ServerCheckout> {
   if (record.state !== 'ready') conflict(record.reason || 'Worktree creation is unfinished. Retry its original creation request.');
   try {
     const { branch } = await linkage(record, config, checkoutWriteLease);
-    return { ...worktreeSummary(record, branch), realPath: record.destination, branch };
+    return { ...await worktreeSummary(record, config.dataDir, branch), realPath: record.destination, branch };
   } catch (error) {
     if (error instanceof SessionStoreError) throw error;
     return conflict('The managed worktree or its source is missing, moved, or changed. History remains available. Restore its recorded location to resume.');

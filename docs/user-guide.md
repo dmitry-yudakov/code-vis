@@ -1488,6 +1488,10 @@ Each worktree tile uses the same logo and adds a label such as **· Worktree cal
 Open its title to browse the checkout or start a session there with **New session**.
 The setting is saved on this device.
 
+To give a worktree a descriptive name, open its three-dot menu and choose **Rename worktree**.
+The name appears on every device connected to that machine and in worktree pickers.
+The Git branch is shown separately.
+
 Expand **Worktree unavailable** to see why CodeAI could not verify the checkout.
 To hide the tile on this device, open its three-dot project menu and choose **Close in Arena**.
 Its sessions appear under the project and keep their worktree binding. To show the tile again,

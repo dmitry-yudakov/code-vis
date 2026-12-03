@@ -22,6 +22,8 @@ import { RepositoryModelStore } from '@/server/model/repositoryModelStore';
 import { createSessionRequestSchema } from '@/shared/protocol';
 import { durableSessionSchema, publicSessionSchema } from '@/shared/sessionSchema';
 import { POST } from '@/app/api/sessions/route';
+import { PATCH as RENAME_WORKTREE } from '@/app/api/projects/[projectId]/worktrees/[worktreeId]/route';
+import { machineOperationAllowed } from '@/server/machines/machineRoutePolicy';
 import { PUT as PUT_REPOSITORIES } from '@/app/api/sessions/[sessionId]/repositories/route';
 import { DockerRuntime, DockerTerminationError } from '@/server/execution/dockerRuntime';
 import { validateDockerCheckout } from '@/server/execution/dockerProfile';
@@ -55,6 +57,67 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); await store.close(); vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); });
 
 describe('managed session worktrees with real Git', () => {
+  const renameWorktree = (projectId: string, worktreeId: string, name: string, expectedName: string) => {
+    const url = `http://localhost/api/projects/${projectId}/worktrees/${worktreeId}`;
+    return RENAME_WORKTREE(new Request(url, { method: 'PATCH', body: JSON.stringify({ name, expectedName }) }),
+      { params: Promise.resolve({ projectId, worktreeId }) });
+  };
+
+  it('renames a generated worktree for its project and preserves its original creation receipt and checkout', async () => {
+    const config = getConfig();
+    const privateData = path.join(root, 'private-data');
+    await mkdir(privateData);
+    await symlink(privateData, config.dataDir);
+    const project = await store.createProject('CodeAI Dev', [checkoutId]);
+    const other = await store.createProject('Other project', [checkoutId]);
+    const input = request({ checkoutId: undefined, projectId: project.id });
+    const session = await createManagedWorktree(input, config);
+    const tree = session.worktree!;
+    const original = `Worktree ${tree.id.slice(0, 8)}`;
+    const name = 'Architecture Change Atlas';
+    const [record] = await readWorktreeRecords(config.dataDir);
+    const registry = getCheckoutRegistry(source);
+    const route = ['projects', project.id, 'worktrees', tree.id];
+    expect(machineOperationAllowed('PATCH', route)).toBe(true);
+    expect(machineOperationAllowed('DELETE', route)).toBe(false);
+    expect((await renameWorktree(other.id, tree.id, name, original)).status).toBe(404);
+    expect((await renameWorktree(project.id, randomUUID(), name, original)).status).toBe(404);
+    for (const invalid of ['   ', 'x'.repeat(101)]) {
+      expect((await renameWorktree(project.id, tree.id, invalid, original)).status).toBe(400);
+    }
+    expect((await renameWorktree(project.id, tree.id, `  ${name}  `, original)).status).toBe(200);
+    expect((await renameWorktree(project.id, tree.id, name, original)).status).toBe(200);
+    expect((await registry.list()).find(item => item.id === record.checkoutId)).toMatchObject({
+      name: `Worktree · ${name}`, worktree: { ...tree, name }, branch: tree.branch, worktreeProjectId: project.id,
+    });
+    expect((await registry.resolve(record.checkoutId)).realPath).toBe(record.destination);
+    expect(await git(record.destination, 'branch', '--show-current')).toBe(tree.branch);
+    expect(await readWorktreeRecords(config.dataDir)).toEqual([record]);
+    expect(await createManagedWorktree(input, config)).toEqual(session);
+    expect(await store.getProject(project.id)).toEqual(project);
+  });
+
+  it('serializes competing renames of a named worktree and shows the winning name when the checkout is missing', async () => {
+    const config = getConfig();
+    const project = await store.createProject('CodeAI Dev', [checkoutId]);
+    const session = await store.createSession({ projectId: project.id, provider: 'claude' });
+    const target = { kind: 'create' as const, name: 'Atlas' };
+    const requestId = randomUUID();
+    const checkout = await prepareSessionWorktree(session, target, requestId, config);
+    const treeId = checkout.worktree!.id;
+    const names = ['Architecture map', 'Architecture history'];
+    const responses = await Promise.all(names.map(name => renameWorktree(project.id, treeId, name, target.name)));
+    expect(responses.map(response => response.status).sort()).toEqual([200, 409]);
+    const winner = names[responses.findIndex(response => response.ok)];
+    expect(await responses.find(response => response.status === 409)!.json()).toMatchObject({ currentName: winner });
+    // Replaying the original switch still resolves the same checkout.
+    expect((await prepareSessionWorktree(session, target, requestId, config)).id).toBe(checkout.id);
+    await rename(checkout.realPath, path.join(root, 'moved'));
+    expect((await getCheckoutRegistry(source).list()).find(item => item.id === checkout.id)).toMatchObject({
+      worktree: { id: treeId, name: winner }, unavailableReason: expect.any(String),
+    });
+  });
+
   it.each([false, true])('adopts an agent-created linked checkout with both dirty indexes intact (detached: %s)', async detached => {
     const config = getConfig();
     const project = await store.createProject('Bookings', [checkoutId]);

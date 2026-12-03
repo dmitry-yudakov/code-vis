@@ -10,6 +10,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useRef, useState, type FormEvent } from 'react';
 import type { DurableProject } from '@/shared/types';
+import { MAX_WORKTREE_NAME_LENGTH } from '@/shared/worktreeHandoff';
 import type { ProjectAction } from './ProjectActions';
 
 const actionLabels = {
@@ -19,29 +20,41 @@ const actionLabels = {
   delete: { verb: 'Delete', pending: 'Deleting…' },
 } satisfies Record<ProjectAction, { verb: string; pending: string }>;
 
-export function ProjectManagementDialog({ project, action, online, blockedReason, onSubmit, onClose }: {
-  project: DurableProject;
-  action: ProjectAction;
+type ManagementDialogProps = {
   online: boolean;
   blockedReason?: string;
-  onSubmit(name?: string): Promise<void>;
   onClose(): void;
-}) {
-  const [name, setName] = useState(project.name);
+} & (
+  | { project: DurableProject; action: ProjectAction; onSubmit(name?: string): Promise<void> }
+  | { worktreeName: string; onRename(name: string): Promise<void> }
+);
+
+export function ProjectManagementDialog(props: ManagementDialogProps) {
+  const { online, blockedReason, onClose } = props;
+  const worktree = 'worktreeName' in props;
+  const currentName = worktree ? props.worktreeName : props.project.name;
+  const action = worktree ? 'rename' : props.action;
+  const [name, setName] = useState(currentName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const saving = useRef(false);
   const renaming = action === 'rename';
   const { verb, pending } = actionLabels[action];
-  const title = `${verb} project`;
-  const valid = online && !blockedReason && (!renaming || Boolean(name.trim() && name.trim() !== project.name));
+  const subject = worktree ? 'worktree' : 'project';
+  const title = `${verb} ${subject}`;
+  const maxLength = worktree ? MAX_WORKTREE_NAME_LENGTH : 200;
+  const valid = online && !blockedReason && (!renaming || Boolean(name.trim() && name.trim() !== currentName && name.trim().length <= maxLength));
   const submit = async () => {
     if (saving.current || !valid) return;
     saving.current = true;
     setBusy(true);
     setError(undefined);
-    try { await onSubmit(renaming ? name.trim() : undefined); onClose(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not update the project.'); }
+    try {
+      if (worktree) await props.onRename(name.trim());
+      else await props.onSubmit(renaming ? name.trim() : undefined);
+      onClose();
+    }
+    catch (cause) { setError(cause instanceof Error ? cause.message : `Could not update the ${subject}.`); }
     finally { saving.current = false; setBusy(false); }
   };
   return <Dialog open fullWidth maxWidth="xs" aria-labelledby="project-management-title"
@@ -49,10 +62,10 @@ export function ProjectManagementDialog({ project, action, online, blockedReason
     slotProps={{ paper: { component: 'form', onSubmit: (event: FormEvent) => { event.preventDefault(); void submit(); } } }}>
     <DialogTitle id="project-management-title">{title}</DialogTitle>
     <DialogContent dividers sx={{ display: 'grid', gap: 2 }}>
-      {renaming ? <TextField autoFocus fullWidth label="Project name" value={name} disabled={busy}
-        slotProps={{ htmlInput: { maxLength: 200 } }} onChange={event => setName(event.target.value)} />
+      {renaming ? <TextField autoFocus fullWidth label={worktree ? 'Worktree name' : 'Project name'} value={name} disabled={busy}
+        slotProps={{ htmlInput: { maxLength } }} onFocus={worktree ? event => event.target.select() : undefined} onChange={event => setName(event.target.value)} />
         : <>
-          <Typography sx={{ overflowWrap: 'anywhere' }}>{verb} “{project.name}”?</Typography>
+          <Typography sx={{ overflowWrap: 'anywhere' }}>{verb} “{currentName}”?</Typography>
           <Typography variant="body2">{action === 'archive' ? 'The project and its conversations will leave Active. Restore them together from Arena → Archived.'
             : action === 'restore' ? 'The project will return to Active with its conversations and repositories.'
             : 'Repository files and conversations are kept. Conversations move to No project.'}</Typography>

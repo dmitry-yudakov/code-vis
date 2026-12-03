@@ -333,6 +333,88 @@ test('Arena creates an independent worktree and labels its source and live branc
   await expect(arena.locator(`a[href*="session=${session.id}"]`)).toContainText(`Worktree · ${session.worktree!.branch} · Source: source`);
 });
 
+test('Arena renames a benched worktree and keeps its checkout, branch and session together', async ({ page, browser }) => {
+  const { checkouts } = await (await page.request.get(`${origin}/api/checkouts`)).json() as CheckoutsResponse;
+  const sourceId = checkouts.find(checkout => checkout.relativePath === '.')!.id;
+  const { project } = await (await page.request.post(`${origin}/api/projects`, {
+    data: { name: 'CodeAI Dev', checkoutIds: [sourceId] },
+  })).json();
+  const { session } = await (await page.request.post(`${origin}/api/sessions`, { data: {
+    projectId: project.id, provider: 'claude', checkoutMode: 'worktree', creationRequestId: crypto.randomUUID(),
+  } })).json() as { session: PublicSession };
+  expect((await page.request.post(`${origin}/api/sessions/${session.id}/bench`, {
+    data: { expectedRevision: session.revision, benched: true },
+  })).ok()).toBe(true);
+  const { id, branch } = session.worktree!;
+  const original = `Worktree ${id.slice(0, 8)}`;
+  const name = 'Architecture Change Atlas';
+  const href = `/?project=${project.id}&worktree=${id}`;
+  const workspace = await browser.newPage();
+  try {
+    await workspace.goto(origin + href);
+    const workspaceTitle = workspace.locator('.project-search-trigger');
+    await expect(workspaceTitle).toContainText(original);
+    await selectWorkspaceView(workspace, 'Files', { ensureOpen: true });
+    await workspace.getByRole('complementary', { name: 'Files', exact: true })
+      .getByRole('button', { name: 'a.txt', exact: true }).click();
+    const file = workspace.getByRole('region', { name: 'File view' });
+    await expect(file).toContainText(original);
+    await page.goto(`${origin}/arena`);
+    await page.getByRole('checkbox', { name: 'Show worktrees separately' }).check();
+    const link = page.locator(`a[href="${href}"]`);
+    const tile = page.locator('section.arena-group').filter({ has: link });
+    const menu = tile.getByRole('button', { name: /^Project actions for / });
+    const dialog = page.getByRole('dialog', { name: 'Rename worktree' });
+    const field = dialog.getByRole('textbox', { name: 'Worktree name' });
+    const edit = async () => {
+      await menu.click();
+      await page.getByRole('menuitem', { name: 'Rename worktree' }).click();
+      await expect(field).toBeFocused();
+    };
+    await edit();
+    await expect(field).toHaveValue(original);
+    await field.fill('   ');
+    await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(menu).toBeFocused();
+    await edit();
+    await field.fill(name);
+    const otherName = 'Atlas planning';
+    const otherSave = await workspace.request.patch(`${origin}/api/projects/${project.id}/worktrees/${id}`, {
+      data: { name: otherName, expectedName: original },
+    });
+    expect(otherSave.ok()).toBe(true);
+    await field.press('Enter');
+    await expect(dialog.getByRole('alert')).toContainText(otherName);
+    await expect(field).toHaveValue(name);
+    await field.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(link).toHaveText(`${project.name} · Worktree ${name}`);
+    await expect(workspaceTitle).toContainText(name);
+    await expect(file).toContainText(name);
+    await workspace.route('**/api/arena', route => route.fulfill({ status: 503, body: '' }));
+    const disconnected = workspace.waitForResponse(response => response.url().endsWith('/api/arena')
+      && response.status() === 503 && response.request().headers().accept?.includes('ndjson') === true);
+    await workspace.bringToFront();
+    await workspace.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await disconnected;
+    await menu.click();
+    await page.getByRole('menuitem', { name: 'Close in Arena' }).click();
+    await page.reload();
+    const parent = page.getByRole('region', { name: project.name, exact: true });
+    await parent.getByText('Closed worktrees (1)').click();
+    await parent.getByRole('button', { name: `Reopen ${name} in Arena` }).click();
+    await expect(tile).toContainText(branch);
+    await tile.getByText('Benched (1)', { exact: true }).click();
+    await expect(tile.getByRole('button', { name: `Resume ${session.title}` })).toBeEnabled();
+    await tile.screenshot({ path: test.info().outputPath('renamed-worktree.png') });
+    await tile.getByRole('button', { name: /New session in/ }).click();
+    await expect(page.getByRole('dialog', { name: 'New session' })).toContainText(name);
+    await expect(workspaceTitle).toContainText(name);
+    await expect(file).toContainText(name);
+  } finally { await workspace.close(); }
+});
+
 test('Arena opens Files and starts a first turn in an empty project worktree', async ({ page }) => {
   const { checkouts } = await (await page.request.get(`${origin}/api/checkouts`)).json() as CheckoutsResponse;
   const sourceId = checkouts.find(checkout => checkout.relativePath === '.')!.id;

@@ -190,3 +190,45 @@ The 103 focused Arena model and worktree unit tests and 19 Chrome cases in
 its branch tip, index, working copy, untracked and ignored files across close, reload and reopen.
 The browser sent zero API mutations during those actions. TypeScript, the isolated production
 build and independent review also passed.
+
+## Follow-up — Rename a worktree in Arena
+
+**Status:** Shipped
+
+A generated heading such as **Worktree e1344684** gives little indication of what a benched
+conversation will return to. A user can give that checkout a lasting name such as
+**Architecture Change Atlas**.
+
+### Where the code is
+
+- The [Arena tile menu](../src/features/arena/Arena.tsx#L351) opens the editor for the selected worktree.
+- The [rename operation](../src/server/storage/sessionStore.ts#L475) checks project ownership and
+  the last assigned name before saving. The [checkout summary](../src/server/repository/managedWorktrees.ts#L392)
+  supplies that name to Arena, the workspace and worktree pickers.
+
+### Acceptance criteria
+
+- [x] **Rename worktree** opens with the current worktree name. Enter saves a trimmed name of
+      up to 100 characters. Cancel discards the edit. A failed save keeps the draft for retry.
+- [x] A saved name appears in Arena and worktree selection and survives reload, closing and
+      reopening a tile. Active, benched and empty worktrees use the same name.
+- [x] Rename addresses the owning machine, project and registered worktree. Concurrent edits
+      report the newer name for review, and a repeated successful save is idempotent.
+- [x] Preserve the directory, branch, checkout ID, session bindings and original creation receipt,
+      including for generated worktrees created before naming was available.
+
+### How to verify
+
+Rename a generated worktree with a benched session in Arena. Reload, reopen its menu and open
+the checkout. Check the visible name, branch, session and checkout URL. Run the real-Git worktree
+tests and focused Arena browser journeys.
+
+All 194 focused unit tests, 50 Chrome cases, TypeScript, the isolated production build and
+independent review passed. Two browser contexts exercised a conflicting rename and verified the
+new label in an already-open file through a dropped overview connection. A phone-width case
+checked routing to an attached executor. Real-Git tests covered a symlinked data directory,
+creation replay, concurrent renames and an unavailable checkout.
+
+One additional Arena shortcut test timed out on both the previous build and the changed build.
+Its fixture creates a project without a repository and then tries to start a first message,
+which requires a primary repository.

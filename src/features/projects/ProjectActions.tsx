@@ -12,7 +12,7 @@ type ProjectActionsProps = {
   name: string;
   disabled?: boolean;
   id?: string;
-} & ({ onAction(action: ProjectAction): void } | { onCloseWorktree(): void });
+} & ({ onAction(action: ProjectAction): void } | { onRenameWorktree?(): void; onCloseWorktree(): void });
 
 export function ProjectActions(props: ProjectActionsProps) {
   const generatedId = useId();
@@ -32,8 +32,11 @@ export function ProjectActions(props: ProjectActionsProps) {
     <Menu anchorEl={anchor} open={Boolean(anchor) && !disabled} onClose={() => { anchor?.focus(); setAnchor(null); }}
       disableRestoreFocus slotProps={{ list: { id: `${id}-menu`, 'aria-labelledby': id } }}>
       {'onCloseWorktree' in props
-        ? <MenuItem title="Hide this tile on this device. Sessions stay in the project."
-            onClick={props.onCloseWorktree}>Close in Arena</MenuItem>
+        ? [
+          props.onRenameWorktree && <MenuItem key="rename" onClick={() => choose(props.onRenameWorktree!)}>Rename worktree</MenuItem>,
+          <MenuItem key="close" title="Hide this tile on this device. Sessions stay in the project."
+            onClick={props.onCloseWorktree}>Close in Arena</MenuItem>,
+        ]
         : [
           <MenuItem key="rename" onClick={() => choose(() => props.onAction('rename'))}>Rename project</MenuItem>,
           <MenuItem key="archive" onClick={() => choose(() => props.onAction('archive'))}>Archive project</MenuItem>,

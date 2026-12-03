@@ -340,7 +340,7 @@ test('worktree tiles close and reopen across renames while keeping sessions, dra
   await expect(local.getByRole('region', { name: project.name, exact: true }).locator('article')).toHaveCount(2);
 });
 
-test('reloading an attached worktree uses the executor’s fresh project and checkout catalogs', async ({ page, request }) => {
+test('opening and renaming an attached worktree uses the executor’s project and checkout catalogs', async ({ page, request }) => {
   const { snapshot, owner, projects } = await projectFixture(request, [0]);
   const remoteId = crypto.randomUUID();
   const project = { ...projects[0], id: crypto.randomUUID(), name: 'Attached project',
@@ -367,4 +367,24 @@ test('reloading an attached worktree uses the executor’s fresh project and che
   await page.reload();
   await expect(files.getByRole('button', { name: 'remote-tree.txt', exact: true })).toBeVisible();
   expect(new Set(checkoutReads)).toEqual(new Set([checkout.id]));
+
+  const renamePath = `/api/machines/${remoteId}/projects/${project.id}/worktrees/${tree.id}`;
+  const name = 'Shared feature development';
+  await page.route(`**${renamePath}`, async route => {
+    expect(route.request().method()).toBe('PATCH');
+    expect(route.request().postDataJSON()).toEqual({ name, expectedName: tree.name });
+    tree.name = name;
+    await route.fulfill({ json: { name } });
+  });
+  Object.assign(remote, { projects: [project], checkouts: [checkout] });
+  await page.goto('/arena');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('checkbox', { name: 'Show worktrees separately' }).check();
+  await page.getByRole('button', { name: 'Project actions for Attached project · Worktree feature' }).click();
+  await page.getByRole('menuitem', { name: 'Rename worktree' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Rename worktree' });
+  await dialog.getByLabel('Worktree name').fill(name);
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('link', { name: `Open project Attached project · Worktree ${name}` }))
+    .toHaveAttribute('href', `/?project=${project.id}&worktree=${tree.id}&machine=${remoteId}`);
 });

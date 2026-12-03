@@ -36,6 +36,7 @@ import { SecurityLevelNotice } from './SecurityLevelNotice';
 import { ARENA_SECTION_PATHS, type ArenaSection } from './routes';
 import { ProjectLogoButton } from '@/features/projects/ProjectLogo';
 import { ProjectActions, type ProjectAction } from '@/features/projects/ProjectActions';
+import { ProjectManagementDialog } from '@/features/projects/ProjectManagementDialog';
 import { machineApiBase } from '@/features/machines/routes';
 import { worktreeName } from '@/shared/worktreeDisplay';
 import { workspaceHref } from '@/features/shell/workspaceLocation';
@@ -171,6 +172,8 @@ export function Arena({
   const [archiveLimit, setArchiveLimit] = useState(ARENA_ARCHIVE_PAGE_SIZE);
   const [projectDrag, setProjectDrag] = useState<{ machineId: string; projectId: string; targetId?: string }>();
   const [moveAnnouncement, setMoveAnnouncement] = useState('');
+  const [renamingWorktree, setRenamingWorktree] = useState<{ machineId: string; url: string; name: string }>();
+  const renameMachine = renamingWorktree && machines.find(machine => machine.machine.id === renamingWorktree.machineId);
   const archiveGroups = useMemo(() => section === 'archived' ? groupArchivedArenaSessions(machines, archiveLimit) : [], [machines, archiveLimit, section]);
   const desktop = useMediaQuery('(min-width: 741px)');
   const [layout, setLayout] = useState<'list' | 'tiles'>('list');
@@ -210,6 +213,23 @@ export function Arena({
     <main className={`arena${tiles && section === 'sessions' ? ' arena-project-tiles' : ''}`} aria-label="Arena">
       {localMachine && <SecurityLevelNotice key={`${localMachine.machine.id}:${localMachine.securityLevel}`}
         machineId={localMachine.machine.id} level={localMachine.securityLevel || 'guarded'} />}
+
+      {renamingWorktree && <ProjectManagementDialog worktreeName={renamingWorktree.name}
+        online={renameMachine?.machine.state === 'online'}
+        blockedReason={renameMachine?.snapshotFresh === false ? 'Waiting for a fresh overview from the execution machine.' : undefined}
+        onClose={() => setRenamingWorktree(undefined)}
+        onRename={async name => {
+          const response = await fetch(renamingWorktree.url, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, expectedName: renamingWorktree.name }) });
+          const data = await response.json().catch(() => undefined);
+          if (!response.ok || data?.name !== name) {
+            if (response.status === 409 && typeof data?.currentName === 'string') {
+              setRenamingWorktree({ ...renamingWorktree, name: data.currentName });
+            }
+            throw new Error(data?.error || 'Could not rename the worktree on this machine.');
+          }
+          void onRefresh();
+        }} />}
 
       {refreshError && (
         <Alert className="arena-refresh-error" severity="warning" role="status" action={<Button type="button" disabled={refreshing} onClick={() => { void onRefresh(); }}>Try again</Button>}>{refreshError} Showing the last good overview.</Alert>
@@ -327,7 +347,12 @@ export function Arena({
                           </Box> : (!tree || treeDetail) && <span className="arena-project-repositories">
                             {tree ? treeDetail : repositoryNames(projectCheckoutIds, checkoutById, true)}
                           </span>}
-                          {tree ? <ProjectActions name={group.name} id={worktreeMenuId(tree.id)} onCloseWorktree={() => changeTile(tree.id, true)} />
+                          {tree ? <ProjectActions name={group.name} id={worktreeMenuId(tree.id)}
+                            onRenameWorktree={localMachine && online && machine.snapshotFresh !== false && group.checkout ? () => setRenamingWorktree({
+                              machineId, name: worktreeName(tree, treeBranch),
+                              url: `${machineApiBase(machineId, localMachine.machine.id)}/projects/${group.id}/worktrees/${tree.id}`,
+                            }) : undefined}
+                            onCloseWorktree={() => changeTile(tree.id, true)} />
                             : project && <ProjectActions name={project.name} disabled={!online}
                             onAction={action => onManageProject(machineId, project, action)} />}
                         </div>}

@@ -214,6 +214,18 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { preferences, update: updatePreferences } = useDevicePreferences();
   const arena = useArena();
   const liveMachine = arena.machines.find(entry => entry.machine.id === machineId && entry.machine.state === 'online');
+  const liveCheckouts = liveMachine?.snapshotFresh ? liveMachine.checkouts : undefined;
+  useEffect(() => {
+    if (!liveCheckouts || !checkouts.some(item => item.worktree)) return;
+    const liveById = new Map(liveCheckouts.map(item => [item.id, item]));
+    const updated = checkouts.map(checkout => {
+      const live = liveById.get(checkout.id);
+      if (!checkout.worktree || !live?.worktree?.name || checkout.worktree.name === live.worktree.name
+        || live.worktreeProjectId !== checkout.worktreeProjectId || !sameWorktree(checkout.worktree, live.worktree)) return checkout;
+      return { ...checkout, name: live.name, worktree: { ...checkout.worktree, name: live.worktree.name } };
+    });
+    if (updated.some((item, index) => item !== checkouts[index])) setCheckouts(updated);
+  }, [checkouts, liveCheckouts]);
   const liveProjects = liveMachine?.projects;
   const projects = useMemo(() => {
     if (!liveProjects) return catalogProjects;

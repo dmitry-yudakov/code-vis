@@ -5,7 +5,7 @@ import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuI
 import { createUuid } from '@/shared/uuid';
 import { worktreeName } from '@/shared/worktreeDisplay';
 import type { CheckoutSummary, PublicSession } from '@/shared/types';
-import type { SessionWorktreeTarget } from '@/shared/worktreeHandoff';
+import { MAX_WORKTREE_NAME_LENGTH, type SessionWorktreeTarget } from '@/shared/worktreeHandoff';
 
 export interface SessionWorktreeControls {
   session: PublicSession;
@@ -68,7 +68,7 @@ export function SessionWorktreeDialog({ controls, onClose }: { controls: Session
         </TextField>
         {selection === 'create' || selection === 'directory' ? <TextField autoFocus fullWidth disabled={busy}
           label={selection === 'create' ? 'Worktree name' : 'Worktree directory'} value={value}
-          slotProps={{ htmlInput: { maxLength: selection === 'create' ? 100 : 4096 } }}
+          slotProps={{ htmlInput: { maxLength: selection === 'create' ? MAX_WORKTREE_NAME_LENGTH : 4096 } }}
           onChange={event => { setValue(event.target.value); setError(''); }} /> : null}
         <Typography variant="body2" color="text.secondary">{selection === 'create' ? 'The new worktree starts at the current commit. ' : ''}Edits stay in their current directory.</Typography>
       </>}

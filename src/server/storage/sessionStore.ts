@@ -30,6 +30,7 @@ import { repairClaudeActivity } from './claudeActivityRepair';
 import { workspaceChanged } from '@/server/workspace/workspaceChanges';
 import { automaticActivityActor, type ActivityActor, type ActivityInput } from '@/shared/activityLog';
 import { recordActivity } from './activityLog';
+import { savedWorktreeName, worktreeNamePath } from './worktreeName';
 import {
   AGENT_ROLE_DEFAULT_MODES, AGENT_ROLE_LABELS, PROVIDER_LABELS, humanParticipantId,
 } from '@/shared/participants';
@@ -471,6 +472,25 @@ export class SessionStore {
     });
   }
 
+  async renameProjectWorktree(projectId: string, worktreeId: string, input: { name: string; expectedName: string }, actor?: ActivityActor) {
+    return this.enqueue(async () => {
+      await this.getProject(projectId);
+      const { readWorktreeRecords } = await import('@/server/repository/managedWorktrees');
+      const record = (await readWorktreeRecords(this.dataDirectory)).find(item =>
+        item.session.projectId === projectId && item.session.worktree?.id === worktreeId);
+      if (!record) throw new SessionStoreError('unknown', 'This worktree is no longer registered to this project.');
+      const tree = record.session.worktree!;
+      const currentName = await savedWorktreeName(this.dataDirectory, tree);
+      if (currentName === input.name) return { name: currentName };
+      // The branch or short-ID fallback is only a suggestion until the first explicit rename.
+      if (currentName && currentName !== input.expectedName) return { currentName };
+      await atomicWrite(await worktreeNamePath(this.dataDirectory, tree), input.name, this.beforeRename);
+      workspaceChanged(this.dataDirectory);
+      if (actor) await recordActivity(this.dataDirectory, { actor, action: 'project.update', projectId, checkoutId: record.checkoutId });
+      return { name: input.name };
+    });
+  }
+
   async setProjectArchived(id: string, expectedRevision: number, archived: boolean, actor?: ActivityActor): Promise<DurableProject> {
     return this.enqueue(async () => {
       const project = await this.getProject(id);
@@ -813,7 +833,7 @@ export class SessionStore {
         id: randomUUID(), hostId: this.manifest!.host.id, checkoutId: input.checkoutId, role: 'primary' as const,
       }] : []));
       const managed = repositories.length === 1 ? records.find((record) => record.checkoutId === repositories[0].checkoutId) : undefined;
-      const worktree = input.worktree || source?.worktree || (managed && worktreeSummary(managed).worktree);
+      const worktree = input.worktree || source?.worktree || (managed && (await worktreeSummary(managed, this.dataDirectory)).worktree);
       if (managed && !source && !input.persistWorktreeIntent) {
         const { resolveManagedWorktree } = await import('@/server/repository/managedWorktrees');
         await resolveManagedWorktree(managed, (await import('@/server/config')).getConfig());

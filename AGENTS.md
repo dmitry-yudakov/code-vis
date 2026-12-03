@@ -41,7 +41,8 @@ Updated 2026-12-03. When a story ships, change the line that names it; each stor
 - **Shipped:** [Story 159](stories/STORY-20261201-session-worktree-handoff.md) — **Use worktree…**
   switches the open session’s Files, Changes and Git actions. Local writing agents can request the
   same switch. Arena shows why a worktree is unavailable and lets you close and reopen its tile
-  on this device while keeping its sessions accessible under the project.
+  on this device while keeping its sessions accessible under the project. Its three-dot menu
+  also renames the worktree across devices.
 - **Shipped:** [Story 158](stories/STORY-20261128-bench-sessions.md) — the three-dot menu beside the
   conversation title offers Bench, Archive and Export. Resume benched work from the open project’s
   header or its Arena listing to reopen the same conversation with its device-local draft.

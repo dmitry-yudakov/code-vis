@@ -1,10 +1,17 @@
 import { z } from 'zod';
 import { AGENT_MODES } from './agentModes';
 
+export const MAX_WORKTREE_NAME_LENGTH = 100;
+export const worktreeNameSchema = z.string().trim().min(1).max(MAX_WORKTREE_NAME_LENGTH);
+export const renameWorktreeRequest = z.object({
+  name: worktreeNameSchema,
+  expectedName: z.string().min(1).max(1024), // The initial label may come from a branch or directory.
+}).strict();
+
 export const sessionWorktreeTarget = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('existing'), worktreeId: z.string().uuid() }).strict(),
   z.object({ kind: z.literal('directory'), path: z.string().trim().min(1).max(4096) }).strict(),
-  z.object({ kind: z.literal('create'), name: z.string().trim().min(1).max(100) }).strict(),
+  z.object({ kind: z.literal('create'), name: worktreeNameSchema }).strict(),
 ]);
 export type SessionWorktreeTarget = z.infer<typeof sessionWorktreeTarget>;
 

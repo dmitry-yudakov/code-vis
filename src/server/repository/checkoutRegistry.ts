@@ -95,7 +95,7 @@ export class CheckoutRegistry {
         let checkout: ServerCheckout;
         try { checkout = await resolveManagedWorktree(record, this.config); }
         catch (error) {
-          checkout = { ...worktreeSummary(record), realPath: record.destination,
+          checkout = { ...await worktreeSummary(record, this.config.dataDir), realPath: record.destination,
             unavailableReason: error instanceof Error ? error.message.slice(0, 500) : 'Managed worktree is unavailable.' };
         }
         checkouts.set(checkout.id, checkout);
