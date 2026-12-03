@@ -1,4 +1,4 @@
-import { expect, test, fulfillArenaSnapshot, pushArenaSnapshot, type APIRequestContext } from './arena-stream';
+import { expect, test, fulfillArenaSnapshot, pushArenaSnapshot, type APIRequestContext, type Route } from './arena-stream';
 import type { ArenaSnapshot, CheckoutsResponse, DurableProject, PublicSession } from '../src/shared/types';
 
 async function projectFixture(request: APIRequestContext, sessionCounts = [3, 1, 1, 1, 1, 1]) {
@@ -262,7 +262,7 @@ test('project panels contain long names and keep machine boundaries and offline 
   await localRegion.locator('.arena-group').first().screenshot({ path: testInfo.outputPath('long-project-names.png') });
 });
 
-test('worktree tiles follow project renames, keep shared sessions together and distinguish an offline machine', async ({ page, request }) => {
+test('worktree tiles close and reopen across renames while keeping sessions, drafts and machines separate', async ({ page, request }) => {
   const { snapshot, owner, projects } = await projectFixture(request, [3, 0]);
   const project = projects[0];
   const tree = { id: crypto.randomUUID(), name: 'calendar-sync', branch: 'calendar-branch',
@@ -290,9 +290,43 @@ test('worktree tiles follow project renames, keep shared sessions together and d
   await expect(localTile.getByRole('button', { name: /Resume Session/ })).toBeEnabled();
   await expect(remoteTile.getByRole('link', { name: `Open project ${name}` })).toHaveAttribute('href', `/?project=${project.id}&worktree=${tree.id}&machine=${remote.machine.id}`);
   await expect(remoteTile.getByRole('button', { name: /New session/ })).toBeDisabled();
-  project.name = 'Renamed project';
+  await expect(remoteTile.getByText('Machine offline', { exact: true })).toBeVisible();
+  const unavailableOverview = (route: Route) => route.fulfill({ status: 503, body: '' });
+  await page.route('**/api/arena', unavailableOverview);
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(localTile.getByText('Waiting for overview', { exact: true })).toBeVisible();
+  await expect(localTile.getByRole('button', { name: /New session/ })).toBeDisabled();
+  await page.unroute('**/api/arena', unavailableOverview);
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(localTile.getByRole('button', { name: /New session/ })).toBeEnabled();
+  const reason = 'The source repository or its Git metadata moved or changed.';
+  owner.checkouts.find(item => item.id === checkout.id)!.unavailableReason = reason;
   await pushArenaSnapshot(page);
-  await expect(local.getByRole('region', { name: 'Renamed project · Worktree calendar-sync', exact: true })).toBeVisible();
+  await localTile.getByText('Worktree unavailable', { exact: true }).click();
+  await expect(localTile.getByText(reason, { exact: true })).toBeVisible();
+  await expect(localTile.getByRole('button', { name: /New session/ })).toBeDisabled();
+  await localTile.getByRole('textbox').first().fill('Keep this worktree draft');
+  await localTile.getByRole('button', { name: 'Close in Arena' }).click();
+  await expect(localTile).toHaveCount(0);
+  await expect(local.getByText('Closed worktrees (1)')).toBeFocused();
+  await expect(remoteTile).toBeVisible();
+  project.name = 'Renamed project';
+  // The catalog entry can disappear while a conversation still refers to this worktree.
+  owner.checkouts = owner.checkouts.filter(item => item.id !== checkout.id);
+  await page.reload();
+  const parent = local.getByRole('region', { name: project.name, exact: true });
+  await expect(parent.locator('article')).toHaveCount(2);
+  await expect(parent.getByRole('textbox').first()).toHaveValue('Keep this worktree draft');
+  await parent.getByText('Benched (1)', { exact: true }).click();
+  await expect(parent.getByRole('button', { name: /Resume Session/ })).toBeEnabled();
+  await page.setViewportSize({ width: 390, height: 900 });
+  await parent.getByText('Closed worktrees (1)').click();
+  await parent.getByRole('button', { name: 'Reopen calendar-sync in Arena' }).click();
+  const reopened = local.getByRole('region', { name: 'Renamed project · Worktree calendar-sync', exact: true });
+  await expect(reopened.getByRole('button', { name: 'Close in Arena' })).toBeFocused();
+  await reopened.getByText('Worktree unavailable', { exact: true }).click();
+  await expect(reopened.getByText('This session’s worktree is missing from the machine’s checkout list.')).toBeVisible();
+  await expect(reopened.locator('article')).toHaveCount(2);
   await expect(remoteTile).toBeVisible();
   await page.getByRole('checkbox', { name: 'Show worktrees separately' }).uncheck();
   await expect(local.locator('.arena-group')).toHaveCount(2);

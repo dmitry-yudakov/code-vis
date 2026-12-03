@@ -1488,6 +1488,11 @@ Each worktree tile uses the same logo and adds a label such as **· Worktree cal
 Open its title to browse the checkout or start a session there with **New session**.
 The setting is saved on this device.
 
+Expand **Worktree unavailable** to see why CodeAI could not verify the checkout.
+**Close in Arena** hides that tile on this device. Its sessions appear under the project and
+keep their worktree binding. Closing changes only the Arena view. To show the tile again,
+expand **Closed worktrees** on the project and choose **Reopen**.
+
 ## Canvas workflow
 
 Ask a normal question. Markdown-only answers are complete answers. Zero or more fenced Mermaid

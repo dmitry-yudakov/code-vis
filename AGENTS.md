@@ -30,7 +30,7 @@ Prefer a concise, functional UI that makes the next action clear. Avoid walls of
 
 ## Now
 
-Updated 2026-12-01. When a story ships, change the line that names it; each story file keeps its own
+Updated 2026-12-03. When a story ships, change the line that names it; each story file keeps its own
 `Status:`, so nothing here duplicates it.
 
 - **Development queue:** [docs/development-queue.md](docs/development-queue.md) — ordered work for
@@ -40,7 +40,8 @@ Updated 2026-12-01. When a story ships, change the line that names it; each stor
   or the workspace picker and restore it from Arena’s Archived tab with its conversations and repositories.
 - **Shipped:** [Story 159](stories/STORY-20261201-session-worktree-handoff.md) — **Use worktree…**
   switches the open session’s Files, Changes and Git actions. Local writing agents can request the
-  same switch, and Arena can show a separate tile for each registered project worktree.
+  same switch. Arena shows why a worktree is unavailable and lets you close and reopen its tile
+  on this device while keeping its sessions accessible under the project.
 - **Shipped:** [Story 158](stories/STORY-20261128-bench-sessions.md) — the three-dot menu beside the
   conversation title offers Bench, Archive and Export. Resume benched work from the open project’s
   header or its Arena listing to reopen the same conversation with its device-local draft.

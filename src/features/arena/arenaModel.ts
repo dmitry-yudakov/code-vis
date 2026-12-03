@@ -38,11 +38,12 @@ export interface ArenaProjectGroup {
 interface ArenaCheckoutGroup extends ArenaProjectGroup {
   worktree?: SessionWorktree;
   checkout?: CheckoutSummary;
+  closedWorktrees?: { id: string; name: string }[];
 }
 
 /** Project order remains the unit of reordering; checkout groups are projections of that project. */
 export function arenaCheckoutGroups(groups: ArenaProjectGroup[], projects: readonly DurableProject[],
-  checkouts: readonly CheckoutSummary[], separate: boolean): ArenaCheckoutGroup[] {
+  checkouts: readonly CheckoutSummary[], separate: boolean, isClosed?: (projectId: string, treeId: string) => boolean): ArenaCheckoutGroup[] {
   if (!separate) return groups;
   const catalog = new Map(checkouts.map(checkout => [checkout.id, checkout]));
   const projectIds = new Set(projects.map(project => project.id));
@@ -56,18 +57,23 @@ export function arenaCheckoutGroups(groups: ArenaProjectGroup[], projects: reado
   return groups.flatMap((group): ArenaCheckoutGroup[] => {
     if (!projectIds.has(group.id)) return [group];
     const siblings = new Map<string, ArenaCheckoutGroup>();
+    const base: ArenaCheckoutGroup = { ...group, sessions: [], benchedSessions: [] };
     const sibling = (tree: SessionWorktree, checkout?: CheckoutSummary) => {
       let entry = siblings.get(tree.id);
       if (!entry) {
         const name = worktreeName(tree, checkout?.branch);
-        const label = name.startsWith('Worktree ') ? name : `Worktree ${name}`;
-        entry = { ...group, name: `${group.name} · ${label}`, sessions: [], benchedSessions: [], worktree: tree, checkout };
+        if (isClosed?.(group.id, tree.id)) {
+          (base.closedWorktrees ??= []).push({ id: tree.id, name });
+          entry = base;
+        } else {
+          const label = name.startsWith('Worktree ') ? name : `Worktree ${name}`;
+          entry = { ...group, name: `${group.name} · ${label}`, sessions: [], benchedSessions: [], worktree: tree, checkout };
+        }
         siblings.set(tree.id, entry);
       }
       return entry;
     };
     for (const checkout of owned.get(group.id) ?? []) sibling(checkout.worktree!, checkout);
-    const base: ArenaCheckoutGroup = { ...group, sessions: [], benchedSessions: [] };
     const destination = (session: ArenaSessionSummary) => {
       if (session.repositoryCheckoutIds.length !== 1) return base;
       const checkout = catalog.get(session.repositoryCheckoutIds[0]);
@@ -76,7 +82,9 @@ export function arenaCheckoutGroups(groups: ArenaProjectGroup[], projects: reado
     };
     for (const card of group.sessions) destination(card.session).sessions.push(card);
     for (const session of group.benchedSessions) destination(session).benchedSessions.push(session);
-    return [base, ...[...siblings.values()].sort((a, b) => a.name.localeCompare(b.name) || a.worktree!.id.localeCompare(b.worktree!.id))];
+    base.closedWorktrees?.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    const open = [...siblings.values()].filter(entry => entry !== base);
+    return [base, ...open.sort((a, b) => a.name.localeCompare(b.name) || a.worktree!.id.localeCompare(b.worktree!.id))];
   });
 }
 

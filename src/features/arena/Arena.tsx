@@ -43,6 +43,7 @@ import { ContextUsage, contextUsageLabel } from '@/features/agents/ContextUsage'
 import { ArenaTileBody } from './ArenaTileBody';
 import { ArenaProjectHandle } from './ArenaProjectHandle';
 import { useArenaNow } from './useArenaNow';
+import { useClosedWorktreeTiles } from './useClosedWorktreeTiles';
 import type { ArenaReplyOptions, useArenaReplies } from './useArenaReplies';
 
 const LAYOUT_KEY = 'code-ai:device:arena-layout';
@@ -97,6 +98,17 @@ function machineTime(machine: ArenaMachineSnapshot): string {
   if (machine.machine.state === 'online') return machine.machine.kind === 'local' ? 'This machine' : 'Online';
   if (!machine.machine.lastSeenAt) return 'Offline · never reached';
   return `Offline · last seen ${new Date(machine.machine.lastSeenAt).toLocaleString()}`;
+}
+
+function worktreeProblem(machine: ArenaMachineSnapshot, checkout?: CheckoutSummary) {
+  if (machine.machine.state === 'offline') return {
+    label: 'Machine offline', reason: 'Reconnect the execution machine to check this worktree.',
+  };
+  if (machine.snapshotFresh === false) return {
+    label: 'Waiting for overview', reason: 'Waiting for a fresh overview from the execution machine.',
+  };
+  const reason = checkout ? checkout.unavailableReason : 'This session’s worktree is missing from the machine’s checkout list.';
+  if (reason) return { label: 'Worktree unavailable', reason };
 }
 
 export function Arena({
@@ -164,6 +176,7 @@ export function Arena({
   const [layout, setLayout] = useState<'list' | 'tiles'>('list');
   useEffect(() => { try { if (localStorage.getItem(LAYOUT_KEY) === 'tiles') setLayout('tiles'); } catch { /* optional device preference */ } }, []);
   const [separateWorktrees, setSeparateWorktrees] = useState(false);
+  const { isTileClosed, setTileClosed } = useClosedWorktreeTiles();
   useEffect(() => { try { setSeparateWorktrees(localStorage.getItem(WORKTREES_KEY) === 'true'); } catch { /* optional device preference */ } }, []);
   const tiles = desktop && layout === 'tiles';
 
@@ -254,12 +267,19 @@ export function Arena({
                 )}
                 {!groups.length && <div className="arena-machine-empty">No active sessions on this machine.</div>}
                 <div className="arena-project-grid">
-                {arenaCheckoutGroups(groups, view.projects, machine.checkouts, separateWorktrees).map(group => {
+                {arenaCheckoutGroups(groups, view.projects, machine.checkouts, separateWorktrees,
+                  (projectId, treeId) => isTileClosed(machineId, projectId, treeId)).map(group => {
                   const groupKey = group.worktree ? `${group.id}-${group.worktree.id}` : group.id;
-                  const treeUnavailable = group.worktree && (!group.checkout || group.checkout.unavailableReason || machine.snapshotFresh === false);
+                  const tree = group.worktree;
+                  const treeProblem = tree && worktreeProblem(machine, group.checkout);
                   const treeBranch = group.checkout?.branch;
-                  const treeDetail = treeUnavailable ? 'Worktree unavailable'
-                    : treeBranch && group.worktree && treeBranch !== worktreeName(group.worktree, treeBranch) ? treeBranch : undefined;
+                  const treeDetail = treeBranch && tree && treeBranch !== worktreeName(tree, treeBranch) ? treeBranch : undefined;
+                  const closedListId = `arena-closed-worktrees-${machineId}-${group.id}`;
+                  const closeButtonId = (id: string) => `arena-close-worktree-${machineId}-${group.id}-${id}`;
+                  const changeTile = (treeId: string, close: boolean) => {
+                    setTileClosed(machineId, group.id, treeId, close);
+                    requestAnimationFrame(() => document.getElementById(close ? closedListId : closeButtonId(treeId))?.focus());
+                  };
                   const project = projectsById.get(group.id);
                   const projectCheckoutIds = group.worktree ? group.checkout ? [group.checkout.id] : [] : project?.repositories.map(binding => binding.checkoutId);
                   const canReorder = tiles && !group.worktree && Boolean(project) && orderedProjects.length > 1;
@@ -294,20 +314,28 @@ export function Arena({
                         <h3 id={`arena-project-${machine.machine.id}-${groupKey}`} aria-label={group.name}>
                         {project ? <ButtonBase component={Link} aria-label={`Open project ${group.name}`}
                           href={workspaceHref({ projectId: project.id, machineId: machine.machine.id, worktreeId: group.worktree?.id }, localMachine?.machine.id)}
-                          disabled={!online || Boolean(treeUnavailable)} sx={{ font: 'inherit', textAlign: 'left', borderRadius: 1 }}>
+                          disabled={!online || Boolean(treeProblem)} sx={{ font: 'inherit', textAlign: 'left', borderRadius: 1 }}>
                           {group.name}
                         </ButtonBase> : group.name}
                         </h3></div>
-                        {projectCheckoutIds && (!group.worktree || treeDetail) && <div className="arena-project-details">
+                        {treeProblem ? <Box component="details" sx={{ typography: 'body2', color: 'text.secondary', overflowWrap: 'anywhere' }}>
+                          <Box component="summary" sx={{ cursor: 'pointer' }}>
+                            {treeProblem.label}
+                          </Box>
+                          <Box component="p" sx={{ my: 0.5 }}>{treeProblem.reason}</Box>
+                        </Box> : projectCheckoutIds && (!group.worktree || treeDetail) && <div className="arena-project-details">
                           <span className="arena-project-repositories">{group.worktree ? treeDetail : repositoryNames(projectCheckoutIds, checkoutById, true)}</span>
                           {project && !group.worktree && <ProjectActions name={project.name} disabled={!online}
                             onAction={action => onManageProject(machineId, project, action)} />}
                         </div>}
                       </div>
                       <div className="arena-project-actions">
-                      {(group.id === 'none' || project) && <IconButton type="button" disabled={!online || Boolean(treeUnavailable)}
+                      {(group.id === 'none' || project) && <IconButton type="button" disabled={!online || Boolean(treeProblem)}
                         aria-label={`New session in ${group.name}`} title={`New session in ${group.name}`}
                         onClick={() => onNewProjectSession(machine.machine.id, group.id === 'none' ? undefined : group.id, group.worktree?.id)}><ShellIcon name="newChat" /></IconButton>}
+                      {tree && <Button id={closeButtonId(tree.id)} size="small"
+                        title="Hide this tile on this device. Sessions stay in the project."
+                        onClick={() => changeTile(tree.id, true)}>Close in Arena</Button>}
                       {canReorder && <ArenaProjectHandle name={project!.name} previousId={orderedProjects[projectIndex - 1]?.id} nextId={orderedProjects[projectIndex + 1]?.id}
                         onMove={targetId => moveProject(group.id, targetId)}
                         onDragStart={event => {
@@ -382,6 +410,18 @@ export function Arena({
                               setResuming(actionKey(machineId, item.id));
                               void onResumeSession(machine, item).finally(() => setResuming(undefined));
                             }}>Resume</Button>
+                        </ListItem>)}
+                      </List>
+                    </Box>}
+                    {group.closedWorktrees && <Box component="details" sx={{ mt: 1, typography: 'body2' }}>
+                      <Box id={closedListId} component="summary" sx={{ cursor: 'pointer', color: 'text.secondary', py: 0.5 }}>
+                        Closed worktrees ({group.closedWorktrees.length})
+                      </Box>
+                      <List dense disablePadding>
+                        {group.closedWorktrees.map(item => <ListItem key={item.id} disableGutters sx={{ gap: 1 }}>
+                          <ListItemText primary={item.name} sx={{ overflowWrap: 'anywhere' }} />
+                          <Button size="small" aria-label={`Reopen ${item.name} in Arena`}
+                            onClick={() => changeTile(item.id, false)}>Reopen</Button>
                         </ListItem>)}
                       </List>
                     </Box>}

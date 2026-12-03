@@ -153,3 +153,40 @@ session launch and attached-machine catalogs.
 The isolated production build and 50 Chrome cases passed. The full unit suite also reported three
 visual assertions that reproduce on the preceding commit. They concern CSS color literals, the
 font loader and the list of animations.
+
+## Follow-up — Close a worktree tile in Arena
+
+**Status:** Shipped
+
+Arena previously used one availability label for a missing checkout, a rejected checkout and a
+stale overview. A user who wants to tidy the list may have local edits in any of those worktrees.
+Closing a tile is a reversible view preference, including when Git cannot inspect it.
+
+### Where the code is
+
+- [Arena headers](../src/features/arena/Arena.tsx#L269) own the worktree status and tile actions.
+- [Checkout grouping](../src/features/arena/arenaModel.ts#L44) already knows the owning project,
+  active and benched sessions, and session-only entries missing from the catalog.
+- [Checkout discovery](../src/server/repository/checkoutRegistry.ts#L95) supplies a reason when
+  verification of a registered worktree fails.
+
+### Acceptance criteria
+
+- [x] An unavailable tile exposes the executor's reason or explains a missing catalog entry.
+      An offline machine or stale overview identifies the connection issue.
+- [x] **Close in Arena** hides one tile on this device. Its active and benched sessions stay in
+      their original order under the project and keep their original checkout and drafts.
+      Closing and reopening issue no repository or session mutations.
+- [x] The project's **Closed worktrees** list reopens the tile, including an empty tile. The
+      preference survives a reload and is scoped to the machine, project and worktree IDs.
+
+### How to verify
+
+In Arena's separate worktree view, close an unavailable tile, reload and reopen it from the
+project. Check its availability details, its sessions and a draft before and after the round trip.
+
+The 103 focused Arena model and worktree unit tests and 19 Chrome cases in
+`arena-project-tiles.spec.ts` and `session-worktrees.spec.ts` passed. A real Git fixture retained
+its branch tip, index, working copy, untracked and ignored files across close, reload and reopen.
+The browser sent zero API mutations during those actions. TypeScript, the isolated production
+build and independent review also passed.

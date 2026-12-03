@@ -83,6 +83,16 @@ describe('Arena presentation model', () => {
     expect(b.map(group => group.name)).toEqual([PROJECT_B, `${PROJECT_B} · Worktree bbbbbbbb`]);
     expect(b[1].sessions[0].state).toBe('offline');
     expect(b[1].checkout).toBeUndefined();
+
+    // Closing a tile changes where its cards appear, including those known only from a session.
+    const closed = arenaCheckoutGroups(groups, projects, [checkout, empty], true, (projectId, treeId) =>
+      (projectId === PROJECT_A && treeId === SESSION_A) || (projectId === PROJECT_B && treeId === SESSION_B));
+    const parent = closed.find(group => group.id === PROJECT_A && !group.worktree)!;
+    expect(parent.closedWorktrees).toEqual([{ id: SESSION_A, name: 'calendar' }]);
+    expect(parent.sessions).toEqual(groups.find(group => group.id === PROJECT_A)!.sessions);
+    expect(parent.benchedSessions).toEqual([benched]);
+    expect(closed.filter(group => group.worktree).map(group => group.checkout)).toEqual([empty]);
+    expect(closed.find(group => group.id === PROJECT_B)?.sessions[0].session).toBe(missing);
   });
 
   it('keeps successful replies Ready for one hour independently of metadata edits and unread state', () => {
