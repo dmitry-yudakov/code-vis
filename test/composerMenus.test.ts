@@ -1,11 +1,11 @@
-import { createElement } from 'react';
+import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatMessage } from '@/features/conversation/ChatMessage';
-import { InstructionComposer } from '@/features/conversation/InstructionComposer';
+import { ExecutionLine, InstructionComposer } from '@/features/conversation/InstructionComposer';
 import type { RecentCanvas } from '@/features/conversation/recentCanvases';
 import type {
-  AgentExecution, AgentMode, ChatMessage as ChatMessageRecord, DiagramArtifact, InstructionsLine, Participant,
+  AgentExecution, AgentMode, ChatMessage as ChatMessageRecord, DiagramArtifact, Participant,
 } from '@/shared/types';
 
 // Inspect menu contents independently of the portal; real overlay interaction is covered in Chrome.
@@ -37,15 +37,12 @@ function render(options: {
   running?: boolean;
   attachedIds?: string[];
   reports?: boolean;
-  unavailable?: string;
-  busy?: boolean;
-  instructions?: InstructionsLine;
 } = {}) {
   const attachedIds = options.attachedIds ?? [];
   return renderToStaticMarkup(createElement(InstructionComposer, {
     draft: { getSnapshot: () => '', subscribe: () => () => {} },
     execution: options.execution,
-    instructions: options.instructions,
+    settingsControl: createElement('input', { type: 'checkbox' }),
     running: options.running ?? false,
     attached: CANVASES.filter((canvas) => attachedIds.includes(canvas.id)).map((canvas) => canvas.target),
     activeDiagramId: 'diagram-8',
@@ -56,7 +53,7 @@ function render(options: {
     modelSelection: {},
     theme: 'light',
     recentCanvases: CANVASES,
-    continuation: { unavailable: options.unavailable, busy: options.busy, onContinue: vi.fn() },
+    continuation: { onContinue: vi.fn() },
     onChange: vi.fn(),
     onModeChange: vi.fn(),
     onModelSelectionChange: vi.fn(),
@@ -67,6 +64,13 @@ function render(options: {
     onOpenHistory: vi.fn(),
     onNewSketch: vi.fn(),
     onOpenReports: options.reports ? vi.fn() : undefined,
+  })).replace(/<style[^>]*>[\s\S]*?<\/style>/g, '');
+}
+
+function renderExecution(options: Partial<ComponentProps<typeof ExecutionLine>> = {}) {
+  return renderToStaticMarkup(createElement(ExecutionLine, {
+    execution: 'local', mode: 'plan', level: 'guarded', provider: 'claude', continuation: { onContinue: vi.fn() },
+    ...options,
   })).replace(/<style[^>]*>[\s\S]*?<\/style>/g, '');
 }
 
@@ -132,7 +136,7 @@ describe('composer mode picker', () => {
         + 'Network, commits, and writes outside the checkout always ask.',
     });
     // The execution line under the composer carries the same hint.
-    expect(render({ unsupportedModes: [], mode: 'auto' })).toContain('Edits in a sandbox · asks beyond it');
+    expect(renderExecution({ mode: 'auto' })).toContain('Edits in a sandbox · asks beyond it');
   });
 
   it('keeps repeated mode badges out of user messages and answers', () => {
@@ -222,48 +226,55 @@ describe('composer attach menu', () => {
 });
 
 describe('composer execution line', () => {
+  it('starts collapsed with the session settings', () => {
+    const markup = render();
+    expect(markup).toContain('aria-label="Session settings"');
+    expect(markup).not.toContain('execution-line');
+  });
+
   it('names the execution once, followed by the mode\'s hint', () => {
-    const markup = render({ execution: 'docker', mode: 'agent' });
-    expect(markup).not.toContain('composer-hint');
+    const markup = renderExecution({ execution: 'docker', mode: 'agent' });
     const execution = menu(markup, 'execution-menu')!;
     expect(execution).toMatchObject({ label: 'Execution: Docker', text: 'Docker', disabled: false, heading: 'Docker session' });
     expect(markup).toMatch(/<span class="execution-hint">autonomous direct edits<\/span>/);
-    expect(render({ mode: 'plan' })).toMatch(/<span class="execution-hint">Read-only · ends in a plan<\/span>/);
-    expect(menu(render(), 'execution-menu')!.label).toBe('Execution: Local');
+    expect(renderExecution()).toMatch(/<span class="execution-hint">Read-only · ends in a plan<\/span>/);
+    expect(menu(renderExecution(), 'execution-menu')!.label).toBe('Execution: Local');
   });
 
   it('ends with whether the addressed agent gets the user\'s global instructions, once that is known', () => {
     const line = (markup: string) => markup.match(/<div class="execution-line">[\s\S]*?<\/details>([\s\S]*?)<\/div>$/)![1].replace(/<[^>]+>/g, '');
-    expect(line(render({ mode: 'plan', instructions: 'global' }))).toBe('·Read-only · ends in a plan·global instructions');
-    expect(line(render({ mode: 'plan', instructions: 'isolated' }))).toBe('·Read-only · ends in a plan·isolated');
+    expect(line(renderExecution({ instructions: 'global' }))).toBe('·Read-only · ends in a plan·global instructions');
+    expect(line(renderExecution({ instructions: 'isolated' }))).toBe('·Read-only · ends in a plan·isolated');
     // An executor's own switch is not known on this machine, so nothing is claimed.
-    expect(line(render({ mode: 'plan' }))).toBe('·Read-only · ends in a plan');
+    expect(line(renderExecution())).toBe('·Read-only · ends in a plan');
     // On but with nothing to give: the clean installation a user must be able to see.
-    expect(line(render({ mode: 'plan', instructions: 'unavailable' }))).toBe('·Read-only · ends in a plan·global instructions unavailable');
-    expect(render({ instructions: 'unavailable' })).toContain('this machine has none it can give it');
+    expect(line(renderExecution({ instructions: 'unavailable' }))).toBe('·Read-only · ends in a plan·global instructions unavailable');
+    expect(renderExecution({ instructions: 'unavailable' })).toContain('this machine has none it can give it');
     // Claude keeps the prompt a provider session started with, so both settings say when a change arrives.
     for (const instructions of ['global', 'isolated'] as const) {
-      expect(render({ instructions })).toMatch(/title="This agent (gets|runs without) your global instructions\. A change reaches the next Docker Codex turn and a Claude agent&#x27;s next provider session\."/);
+      expect(renderExecution({ instructions })).toMatch(/title="This agent (gets|runs without) your global instructions\. A change reaches the next Docker Codex turn and a Claude agent&#x27;s next provider session\."/);
     }
   });
 
   it('continues in the other execution, or says why it cannot', () => {
-    expect(menu(render(), 'execution-menu')!.items).toMatchObject([
+    expect(menu(renderExecution(), 'execution-menu')!.items).toMatchObject([
       { role: 'menuitem', name: 'Continue in Docker…', disabled: false, detail: 'Opens a new session with an editable recap.' },
     ]);
-    expect(menu(render({ unavailable: 'Enable Docker in More → Machine settings to continue there.' }), 'execution-menu')!.items[0])
+    expect(menu(renderExecution({ continuation: { unavailable: 'Enable Docker in More → Machine settings to continue there.', onContinue: vi.fn() } }), 'execution-menu')!.items[0])
       .toMatchObject({ disabled: true, detail: 'Enable Docker in More → Machine settings to continue there.' });
-    expect(menu(render({ execution: 'docker' }), 'execution-menu')!.items[0].name).toBe('Continue in Local…');
+    expect(menu(renderExecution({ execution: 'docker' }), 'execution-menu')!.items[0].name).toBe('Continue in Local…');
   });
 
   it('says a continuation is being created, where the hint was', () => {
-    const markup = render({ busy: true });
+    const markup = renderExecution({ continuation: { busy: true, onContinue: vi.fn() } });
     expect(menu(markup, 'execution-menu')!.items[0].disabled).toBe(true);
-    expect(markup).toMatch(/<span class="execution-hint is-busy">Creating a Docker session…<\/span>/);
+    expect(markup).toMatch(/<span class="execution-hint">Creating a Docker session…<\/span>/);
   });
 
-  it('stays open to a running turn, whose reason the continuation carries', () => {
-    expect(menu(render({ running: true, unavailable: 'Wait for this turn to finish.' }), 'execution-menu')!.disabled).toBe(false);
+  it('lets the user see why continuation is disabled during a turn', () => {
+    const execution = menu(renderExecution({ continuation: { unavailable: 'Wait for this turn to finish.', onContinue: vi.fn() } }), 'execution-menu')!;
+    expect(execution.disabled).toBe(false);
+    expect(execution.items[0]).toMatchObject({ disabled: true, detail: 'Wait for this turn to finish.' });
   });
 });
 

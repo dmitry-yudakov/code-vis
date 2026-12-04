@@ -2,6 +2,7 @@ import { startWithMessage } from './first-message';
 import { sessionTab, selectedSessionId } from './session-tabs';
 import { expect, test } from '@playwright/test';
 import { openMachineSettings } from './machine-settings';
+import { showSessionSettings } from './workspace-navigation';
 
 test.beforeEach(async ({ request, baseURL }) => {
   const response = await request.patch('/api/execution/docker', {
@@ -143,6 +144,7 @@ function execution(scope: Scope) {
 
 /** Its menu holds the one way to continue in the other execution. */
 async function continuation(scope: Scope, target: 'Docker' | 'Local') {
+  await showSessionSettings(scope);
   await execution(scope).click();
   const page = 'page' in scope ? scope.page() : scope;
   return page.getByRole('menu', { name: 'Execution' }).getByRole('menuitem', { name: `Continue in ${target}…`, exact: true });
@@ -151,10 +153,12 @@ async function continuation(scope: Scope, target: 'Docker' | 'Local') {
 async function continueIn(scope: Scope, target: 'Docker' | 'Local') {
   await (await continuation(scope, target)).click();
   const page = 'page' in scope ? scope.page() : scope;
+  const sourceUrl = page.url();
   const setup = page.getByRole('dialog', { name: 'New session' });
   await expect(setup.getByRole('textbox', { name: 'First message' })).toBeEmpty();
   await expect(setup.getByRole('button', { name: 'Start session', exact: true })).toBeDisabled();
   await startWithMessage(page, 'Continue reviewing the checkout.');
+  await expect(page).toHaveURL(url => url.searchParams.has('session') && url.href !== sourceUrl);
 }
 
 async function expectContinuationDisabled(scope: Scope, target: 'Docker' | 'Local') {
@@ -245,6 +249,7 @@ test('project creation offers Docker without a host provider and keeps the selec
   await form.getByRole('button', { name: 'Write first message' }).click();
   await startWithMessage(page, 'Review this checkout.');
   const conversation = page.getByRole('complementary', { name: 'Conversation', exact: true });
+  await showSessionSettings(conversation);
   await expect(execution(conversation)).toHaveText('Docker');
   await expect(page.locator('.project-search-trigger')).toContainText(project.name);
   expect(creations[0]).toMatchObject({ provider: 'claude', execution: 'docker', projectId: project.id, checkoutMode: 'current' });
@@ -271,6 +276,7 @@ test('continuation opens fresh sessions in both directions with an editable reca
   await page.getByRole('form', { name: 'Create project session' }).getByRole('button', { name: 'Write first message' }).click();
   await startWithMessage(page, 'Review this checkout.');
   const conversation = page.getByRole('complementary', { name: 'Conversation', exact: true });
+  await showSessionSettings(conversation);
   await expect(execution(conversation)).toHaveText('Local');
   const sourceId = await selectedSessionId(page);
   await conversation.locator('textarea').fill('Remember this source request for the next session.');
@@ -281,6 +287,7 @@ test('continuation opens fresh sessions in both directions with an editable reca
   const draft = 'Unsent original draft. '.repeat(100);
   await conversation.locator('textarea').fill(draft);
   await continueIn(conversation, 'Docker');
+  await showSessionSettings(conversation);
   await expect(execution(conversation)).toHaveText('Docker');
   const dockerId = await selectedSessionId(page);
   expect(dockerId).not.toBe(sourceId);
@@ -294,6 +301,7 @@ test('continuation opens fresh sessions in both directions with an editable reca
   await expect.poll(async () => (await (await request.get('/api/agent/runs')).json()).active).toEqual([]);
   await conversation.locator('textarea').fill('Edited recap for Local.');
   await continueIn(conversation, 'Local');
+  await showSessionSettings(conversation);
   await expect(execution(conversation)).toHaveText('Local');
   expect(creations[2]).toMatchObject({ provider: 'claude', execution: 'local', sourceSessionId: dockerId });
   await expect(conversation.locator('.chat-message.user').first()).toContainText('Edited recap for Local.');
@@ -309,6 +317,7 @@ test('a new Docker session never inherits Agent, and continuing carries the agen
   await startWithMessage(page, 'Review this checkout.');
   const conversation = page.getByRole('complementary', { name: 'Conversation', exact: true });
   const executionLine = execution(conversation);
+  await showSessionSettings(conversation);
   await expect(executionLine).toHaveText('Local');
   const localId = await selectedSessionId(page);
   const modePicker = conversation.getByLabel(/^Mode: /);
@@ -342,16 +351,22 @@ test('a new Docker session never inherits Agent, and continuing carries the agen
   await picker.getByRole('combobox', { name: 'Execution', exact: true }).selectOption('docker');
   await picker.getByRole('button', { name: 'Write first message' }).click();
   await startWithMessage(page, 'Review the current checkout.');
+  await expect(page).toHaveURL(url => url.searchParams.has('session') && url.searchParams.get('session') !== localId);
+  await showSessionSettings(conversation);
   await expect(executionLine).toHaveText('Docker');
   await expect(modePicker).toHaveText('Ask');
 
   // The Docker worker lists no models here, yet the round trip brings the main agent's own choice back.
   await sessionTab(page, localId).click();
+  await expect(page).toHaveURL(url => url.searchParams.get('session') === localId);
+  await showSessionSettings(conversation);
   await expect(executionLine).toHaveText('Local');
   await continueIn(conversation, 'Docker');
+  await showSessionSettings(conversation);
   await expect(executionLine).toHaveText('Docker');
   await expect(modePicker).toHaveText('Ask');
   await continueIn(conversation, 'Local');
+  await showSessionSettings(conversation);
   await expect(executionLine).toHaveText('Local');
   await expect(menu.locator(':scope > button')).toHaveText('Opus · High');
 });
@@ -379,6 +394,8 @@ test('loose Docker creation selects a checkout and failed creation keeps its opt
   await expect(setup.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
   failures.create = false;
   await setup.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(setup).toBeHidden();
+  await showSessionSettings(page);
   await expect(execution(page)).toHaveText('Docker');
   expect(creations[0]).toMatchObject({ provider: 'claude', execution: 'docker', checkoutId: checkouts[0].id, checkoutMode: 'current' });
 });

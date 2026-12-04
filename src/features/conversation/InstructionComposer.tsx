@@ -2,12 +2,13 @@
 
 import TextField from '@mui/material/TextField';
 import Paper from '@mui/material/Paper';
+import IconButton from '@mui/material/IconButton';
 import ListItemButton from '@mui/material/ListItemButton';
 import Alert from '@mui/material/Alert';
 import { AttachmentChip } from './AttachmentChip';
 import { useRepositoryFiles } from '@/features/repository/RepositoryFilesProvider';
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { DraftSource } from './draftLifecycle';
 import type { ThemeName } from '@/shared/design/tokens';
 import { AGENT_MODES, isLaunchMode } from '@/shared/agentModes';
@@ -20,6 +21,7 @@ import { CanvasThumbnail } from '@/features/diagram/components/CanvasThumbnail';
 import { offeredEfforts, offeredModelSelection } from '@/shared/modelChoices';
 import Button from '@mui/material/Button';
 import { DesktopPopover } from '@/features/shell/DesktopPopover';
+import { ShellIcon } from '@/features/shell/ShellIcon';
 import type { TextFile } from '@/shared/textFiles';
 import { carriesFiles, pastedImageFiles, pendingImageDetail, type PendingImage } from './imageAttachments';
 import { chatCommand } from './chatCommands';
@@ -205,18 +207,20 @@ const INSTRUCTIONS_LINE: Record<InstructionsLine, { label: string; title: string
  * hint, or that a continuation is being created, and last whether the addressed agent gets the
  * user's global instructions.
  */
-function ExecutionLine({ execution, mode, continuation, instructions, level, provider }: {
+export function ExecutionLine({ id, execution, mode, continuation, instructions, level, provider, onKeyDown }: {
+  id?: string;
   execution: AgentExecution;
   mode: AgentMode;
   continuation: ComposerContinuation;
   instructions?: InstructionsLine;
   level: SecurityLevel;
   provider: AgentProvider;
+  onKeyDown?(event: KeyboardEvent<HTMLDivElement>): void;
 }) {
   const name = execution === 'docker' ? 'Docker' : 'Local';
   const other = execution === 'docker' ? 'Local' : 'Docker';
   return (
-    <div className="execution-line">
+    <div id={id} className="execution-line" onKeyDown={onKeyDown}>
       {/* Two pieces: where a narrow panel has no room for both, the second moves under the first whole. */}
       <div className="execution-part">
       <ComposerMenu className="execution-menu" label={`Execution: ${name}`}
@@ -233,8 +237,8 @@ function ExecutionLine({ execution, mode, continuation, instructions, level, pro
         </>)}
       </ComposerMenu>
       {execution === 'local' && level === 'native' && <span className="execution-instructions" title={NATIVE_SETTING}>Native</span>}
-      <span className="execution-hint-separator" aria-hidden="true">·</span>
-      <span className={`execution-hint${continuation.busy ? ' is-busy' : ''}`}>
+      <span aria-hidden="true">·</span>
+      <span className="execution-hint">
         {continuation.busy ? `Creating a ${other} session…` : executionModeHint(mode, execution, level, provider)}
       </span>
       </div>
@@ -371,6 +375,18 @@ export function InstructionComposer({
   const repositoryFiles = useRepositoryFiles();
   const activeFile = repositoryFiles?.activeFile;
   const fileInput = useRef<HTMLInputElement>(null);
+  const [settingsExpanded, setSettingsExpanded] = useState(false);
+  const settingsId = useId();
+  const executionId = `${settingsId}-execution`;
+  const settingsTrigger = useRef<HTMLButtonElement>(null);
+  const closeSettingsOnEscape = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || !settingsExpanded
+      || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSettingsExpanded(false);
+    settingsTrigger.current?.focus();
+  };
   const [dropTarget, setDropTarget] = useState(false);
   const commandBusy = useRef(false);
   const [commandPending, setCommandPending] = useState(false);
@@ -565,7 +581,19 @@ export function InstructionComposer({
         />
         <ModePicker mode={mode} execution={execution} unsupportedModes={unsupportedModes} disabled={false} onChange={onModeChange} level={securityLevel} provider={provider} isolated={isolated} />
         <ModelMenu choices={modelChoices} selection={modelSelection} disabled={running} onChange={onModelSelectionChange} />
-        {settingsControl}
+        {settingsControl && <>
+          <IconButton ref={settingsTrigger} type="button" aria-label="Session settings"
+            title="Session settings · Type /autoclose to enable or /autoclose off to disable"
+            aria-expanded={settingsExpanded} aria-controls={settingsExpanded ? `${settingsId} ${executionId}` : undefined}
+            onKeyDown={closeSettingsOnEscape}
+            onClick={() => setSettingsExpanded(current => !current)}>
+            <ShellIcon name="ellipsis" />
+          </IconButton>
+          <div id={settingsId} role="group" aria-label="Session settings" className="session-settings-options" hidden={!settingsExpanded}
+            onKeyDown={closeSettingsOnEscape}>
+            {settingsControl}
+          </div>
+        </>}
         <div className={`composer-submit${running && onQueue ? ' with-queue' : ''}`}>
           <Button
             type="button"
@@ -585,7 +613,8 @@ export function InstructionComposer({
         </div>
       </div>
     </Paper>
-    <ExecutionLine execution={execution} mode={mode} continuation={continuation} instructions={instructions} level={securityLevel} provider={provider} />
+    {settingsExpanded && <ExecutionLine id={executionId} execution={execution} mode={mode} continuation={continuation}
+      instructions={instructions} level={securityLevel} provider={provider} onKeyDown={closeSettingsOnEscape} />}
     </div>
   );
 }

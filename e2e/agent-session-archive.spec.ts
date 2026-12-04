@@ -118,8 +118,10 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     const conversation = page.getByRole('complementary', { name: 'Conversation', exact: true });
     const composer = conversation.locator('.instruction-composer');
     const settings = composer.getByRole('button', { name: 'Session settings', exact: true });
+    const execution = conversation.locator('.execution-line');
     await expect(conversation.locator('header').getByRole('button', { name: 'Session settings', exact: true })).toHaveCount(0);
     await expect(settings).toHaveAttribute('aria-expanded', 'false');
+    await expect(execution).toBeHidden();
     const model = await composer.locator('.model-menu').boundingBox();
     const more = await settings.boundingBox();
     expect(more!.x).toBeGreaterThanOrEqual(model!.x + model!.width);
@@ -129,10 +131,16 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     const inlinePermission = composer.getByRole('checkbox', { name: 'Allow agent to archive', exact: true });
     await expect(inlinePermission).toBeChecked();
     await expect(settings).toHaveAttribute('aria-expanded', 'true');
+    await expect(execution.getByRole('button', { name: 'Execution: Local', exact: true })).toBeVisible();
+    await expect(execution.locator('.execution-hint')).toBeVisible();
+    const [composerBounds, executionBounds] = await Promise.all([composer.boundingBox(), execution.boundingBox()]);
+    expect(executionBounds!.y).toBeGreaterThanOrEqual(composerBounds!.y + composerBounds!.height);
+    expect(await execution.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     const permissionBounds = await composer.locator('label').filter({ hasText: 'Allow agent to archive' }).boundingBox();
     if (width === 1280) {
-      expect(permissionBounds!.x).toBeGreaterThanOrEqual(more!.x + more!.width);
-      expect(Math.abs(permissionBounds!.y + permissionBounds!.height / 2 - more!.y - more!.height / 2)).toBeLessThan(5);
+      const expandedMore = (await settings.boundingBox())!;
+      expect(permissionBounds!.x).toBeGreaterThanOrEqual(expandedMore.x + expandedMore.width);
+      expect(Math.abs(permissionBounds!.y + permissionBounds!.height / 2 - expandedMore.y - expandedMore.height / 2)).toBeLessThan(5);
     }
     expect(await composer.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     await expect(composer.getByRole('button', { name: 'Send', exact: true })).toBeInViewport();
@@ -140,15 +148,25 @@ for (const theme of ['light', 'dark']) for (const width of [1280, 390]) {
     await settings.click();
     await expect(settings).toHaveAttribute('aria-expanded', 'false');
     await expect(page.getByRole('checkbox', { name: 'Allow agent to archive', exact: true })).toBeHidden();
+    await expect(execution).toBeHidden();
     await settings.focus();
     await page.keyboard.press('Space');
     await expect(page.getByRole('checkbox', { name: 'Allow agent to archive', exact: true })).toBeChecked();
-    await expect(composer.getByRole('textbox', { name: 'Instruction', exact: true })).toHaveValue('Keep this draft while changing settings.');
+    const instruction = composer.getByRole('textbox', { name: 'Instruction', exact: true });
+    await expect(instruction).toHaveValue('Keep this draft while changing settings.');
+    await instruction.press('Escape');
+    await expect(instruction).toBeFocused();
+    await expect(execution).toBeVisible();
     await composer.getByRole('button', { name: /^Model and effort for this agent/ }).click();
     await expect(settings).toHaveAttribute('aria-expanded', 'true');
     await expect(inlinePermission).toBeChecked();
     await page.keyboard.press('Escape');
+    await expect(execution).toBeVisible();
     await page.getByRole('checkbox', { name: 'Allow agent to archive', exact: true }).uncheck();
+    const executionButton = execution.getByRole('button', { name: 'Execution: Local', exact: true });
+    await executionButton.press('Escape');
+    await expect(execution).toBeHidden();
+    await expect(settings).toBeFocused();
     await expect.poll(async () => (await saved(request, session.id)).allowAgentArchive).toBe(false);
     await page.reload();
     await page.getByRole('button', { name: 'Session settings', exact: true }).click();

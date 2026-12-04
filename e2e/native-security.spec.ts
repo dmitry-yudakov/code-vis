@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { openMachineSettings } from './machine-settings';
+import { showSessionSettings } from './workspace-navigation';
 import type { PublicSession } from '../src/shared/types';
 
 let server: ChildProcess;
@@ -25,7 +26,7 @@ test.beforeAll(async () => {
       CODEAI_CODEX_BIN: path.resolve('test/fixtures/not-a-real-codex'),
       CLAUDE_CONFIG_DIR: path.resolve('test/fixtures/provider-homes/claude'),
       CODEX_HOME: path.resolve('test/fixtures/provider-homes/codex'),
-      CODEAI_DIST_DIR: '.next-e2e',
+      CODEAI_DIST_DIR: process.env.CODEAI_DIST_DIR || '.next-e2e',
     }, stdio: 'ignore',
   });
   await expect.poll(async () => {
@@ -89,7 +90,7 @@ for (const appearance of ['light', 'dark']) {
       expect(await model.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
       const row = conversation.locator('.composer-actions');
       expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-      const controls = await Promise.all((await row.locator(':scope > *').all()).map(item => item.boundingBox()));
+      const controls = await Promise.all((await row.locator(':scope > :visible').all()).map(item => item.boundingBox()));
       for (const [index, box] of controls.entries()) {
         expect(box!.x).toBeGreaterThanOrEqual(0);
         expect(box!.x + box!.width).toBeLessThanOrEqual(width);
@@ -107,6 +108,13 @@ for (const appearance of ['light', 'dark']) {
     await expect(auto).toContainText('Codex sandbox · your settings');
     await page.keyboard.press('Escape');
     await expect(mode).toBeFocused();
+    const execution = conversation.locator('.execution-line');
+    await expect(execution).toBeHidden();
+    await showSessionSettings(conversation);
+    await expect(execution).toContainText('Native');
+    await expect(execution.locator('.execution-hint')).toHaveText('Codex sandbox · your settings');
+    await expect(execution.locator('.instructions-part')).toHaveText(/global instructions/);
+    await expect(execution.locator('.execution-hint')).toBeVisible();
   });
 }
 
@@ -194,6 +202,7 @@ test('runs Native modes without repeated message badges, isolates Claude, and ke
   await page.getByRole('button', { name: 'Write first message' }).click();
   await startWithMessage(page, 'Review the current checkout.');
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
+  await showSessionSettings(conversation);
   await expect(conversation.locator('.execution-line')).toContainText('Native');
   for (const mode of ['Agent', 'Accept edits', 'Auto', 'Full access']) {
     await conversation.locator('.mode-menu > button').click();

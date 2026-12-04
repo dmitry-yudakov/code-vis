@@ -1,6 +1,6 @@
 import { startWithMessage } from './first-message';
 import { sessionTab, selectedSessionId } from './session-tabs';
-import { selectWorkspaceView } from './workspace-navigation';
+import { selectWorkspaceView, showSessionSettings } from './workspace-navigation';
 import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 
@@ -1713,8 +1713,8 @@ test('sends each agent\'s own model and effort, keeps them across a reload, and 
   await expect(row).toBeVisible();
   const boxes = (await Promise.all((await row.locator(':scope > *').all()).map((item) => item.boundingBox())))
     .filter((box): box is NonNullable<typeof box> => Boolean(box && box.width > 0));
-  // Attach, the mode picker, the model menu, and Send.
-  expect(boxes).toHaveLength(4);
+  // Attach, the mode picker, the model menu, session settings, and Send.
+  expect(boxes).toHaveLength(5);
   const rowBox = (await row.boundingBox())!;
   for (const [index, box] of boxes.entries()) {
     expect(box.x).toBeGreaterThanOrEqual(rowBox.x - 0.5);
@@ -1732,10 +1732,14 @@ test('sends each agent\'s own model and effort, keeps them across a reload, and 
     expect(panel.x + panel.width).toBeLessThanOrEqual(390);
     expect(panel.y).toBeGreaterThanOrEqual(0);
   };
-  for (const menu of [row.locator('.attach-menu'), row.locator('.mode-menu'), conversation.locator('.execution-menu')]) {
+  for (const menu of [row.locator('.attach-menu'), row.locator('.mode-menu')]) {
     await expectOnScreen(menu);
     await page.keyboard.press('Escape');
   }
+  await showSessionSettings(conversation);
+  await expectOnScreen(conversation.locator('.execution-menu'));
+  await page.keyboard.press('Escape');
+  await conversation.getByRole('button', { name: 'Session settings', exact: true }).click();
   await expectOnScreen(row.locator('.model-menu'));
 
   // Escape and a press outside close the menu, and so does a turn starting while it is open.
@@ -1908,6 +1912,7 @@ test('offers Auto only where the provider advertises it and remembers it for new
   await modePicker(conversation).click();
   await chooseMode(conversation, 'Auto');
   await expect(modePicker(conversation)).toHaveAccessibleName('Mode: Auto. Edits in a sandbox · asks beyond it');
+  await showSessionSettings(conversation);
   await expect(conversation.locator('.execution-line')).toContainText('Edits in a sandbox · asks beyond it');
 
   // The turn names Auto and nothing else about its policy. The real server still refuses it for a
@@ -1955,6 +1960,7 @@ test('attaches from the composer, picks a mode from the keyboard, and names the 
 
   // The execution is named once, under the composer, followed by the mode's hint.
   await expect(conversation.locator(':scope > header')).not.toContainText(/Local|Docker|Continue in/);
+  await showSessionSettings(conversation);
   await expect(conversation.getByLabel(/^Execution: /)).toHaveText('Local');
   await expect(picker).toHaveText('Ask');
   await expect(hint).toHaveText('Read-only · git history');

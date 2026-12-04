@@ -1,4 +1,11 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
+
+export async function showSessionSettings(scope: Locator | Page) {
+  const settings = scope.getByRole('button', { name: 'Session settings', exact: true });
+  await expect(settings).toBeVisible();
+  if (await settings.getAttribute('aria-expanded') === 'false') await settings.click();
+  await expect(settings).toHaveAttribute('aria-expanded', 'true');
+}
 
 /** Select a workspace view through its visible control at the current viewport. */
 export async function selectWorkspaceView(page: Page, name: string | RegExp, { ensureOpen = false } = {}) {

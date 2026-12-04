@@ -1,6 +1,7 @@
 import { fetchArenaSnapshot, fulfillArenaSnapshot } from './arena-stream';
 import { expect, test } from './arena-stream';
 import { openMachineSettings } from './machine-settings';
+import { showSessionSettings } from './workspace-navigation';
 import type { AgentMessageRequest, ArenaMachineSnapshot, PublicSession, UserMessage } from '../src/shared/types';
 
 const MACHINE_ID = '11111111-1111-4111-8111-111111111111';
@@ -186,6 +187,7 @@ test(`opens a ${securityLevel} executor session, streams, and preserves its offl
   await expect(restart).not.toContainText('remote-repo');
   await restart.getByRole('button', { name: 'Cancel', exact: true }).click();
   if (securityLevel === 'native') {
+    await showSessionSettings(conversation);
     await expect(conversation.locator('.execution-line')).toContainText('Native');
     await conversation.locator('.mode-menu > button').click();
     await expect(page.getByRole('radio', { name: 'Accept edits', exact: true })).toBeVisible();
@@ -230,6 +232,7 @@ test(`opens a ${securityLevel} executor session, streams, and preserves its offl
   await settings.getByRole('checkbox', { name: 'Enable Docker' }).click();
   await expect(settings.getByRole('checkbox', { name: 'Enable Docker' })).toBeChecked();
   await settings.getByRole('button', { name: 'Close settings' }).click();
+  await showSessionSettings(conversation);
   await conversation.getByLabel(/^Execution: /).click();
   const continuation = page.getByRole('menuitem', { name: 'Continue in Docker…', exact: true });
   await expect(continuation).toBeDisabled();
@@ -240,6 +243,7 @@ test(`opens a ${securityLevel} executor session, streams, and preserves its offl
   await page.getByRole('link', { name: 'Arena', exact: true }).click();
   await page.locator('.app-header').getByRole('button', { name: 'Refresh' }).click();
   await page.goBack();
+  await showSessionSettings(conversation);
   if (securityLevel === 'native') {
     await expect(conversation.locator('.execution-line')).toContainText('Native');
     await conversation.locator('.mode-menu > button').click();

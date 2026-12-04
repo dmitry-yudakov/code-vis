@@ -1,5 +1,6 @@
 import { startWithMessage } from './first-message';
 import { openMachineSettings } from './machine-settings';
+import { showSessionSettings } from './workspace-navigation';
 import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 
@@ -51,10 +52,14 @@ test('shows the global instructions in Machine settings, switches them, and isol
   await expect(page.locator('.project-search-trigger')).toContainText(projectName);
   const conversation = page.getByRole('complementary', { name: 'Conversation' });
   const line = conversation.locator('.execution-instructions');
+  const expectInstructions = async (label: string) => {
+    await showSessionSettings(conversation);
+    await expect(line).toHaveText(label);
+  };
 
   // A session on Default follows this machine's switch, which is on until it is changed.
   await startSession(page);
-  await expect(line).toHaveText('global instructions');
+  await expectInstructions('global instructions');
   await ask(page, WITH);
   const defaultSessionUrl = page.url();
 
@@ -90,14 +95,14 @@ test('shows the global instructions in Machine settings, switches them, and isol
 
   // The Default session now runs without them, and says so under its composer.
   await page.goto(defaultSessionUrl);
-  await expect(line).toHaveText('isolated');
+  await expectInstructions('isolated');
   await startSession(page);
-  await expect(line).toHaveText('isolated');
+  await expectInstructions('isolated');
   await ask(page, WITHOUT);
 
   // A session created with Use keeps them whatever the machine's switch says.
   await startSession(page, 'Use');
-  await expect(line).toHaveText('global instructions');
+  await expectInstructions('global instructions');
   await ask(page, WITH);
   const useSessionUrl = page.url();
 
@@ -107,9 +112,9 @@ test('shows the global instructions in Machine settings, switches them, and isol
   await claudeSwitch.click();
   await expect(claudeSwitch).toBeChecked();
   await page.goto(useSessionUrl);
-  await expect(line).toHaveText('global instructions');
+  await expectInstructions('global instructions');
   await startSession(page, 'Isolate');
-  await expect(line).toHaveText('isolated');
+  await expectInstructions('isolated');
   await expect(line).toHaveAttribute('title', /^This agent runs without your global instructions\./);
   await ask(page, WITHOUT);
   await page.locator('.new-session-menu > button').click();
@@ -129,7 +134,7 @@ test('shows the global instructions in Machine settings, switches them, and isol
   const created = page.waitForRequest((sent) => sent.url().endsWith('/api/sessions') && sent.method() === 'POST');
   await startWithMessage(page, 'Review this project.');
   expect((await created).postDataJSON()).not.toHaveProperty('instructions');
-  await expect(line).toHaveText('global instructions');
+  await expectInstructions('global instructions');
   await ask(page, WITH);
 
   // With a local Codex on offer, the forms set Isolate aside for it and keep the device's own choice.
@@ -141,7 +146,7 @@ test('shows the global instructions in Machine settings, switches them, and isol
     await route.fulfill({ response, json: body });
   });
   await page.reload();
-  await expect(line).toHaveText('global instructions');
+  await expectInstructions('global instructions');
   await startSession(page, 'Isolate');
   await page.getByRole('link', { name: 'Arena', exact: true }).click();
   await page.locator('.app-header').getByRole('button', { name: 'New session', exact: true }).click();
@@ -154,12 +159,17 @@ test('shows the global instructions in Machine settings, switches them, and isol
   await expect(isolate).toHaveJSProperty('disabled', true);
   await expect(isolate).toHaveText('Isolate · Docker only for Codex');
   await expect(isolate).toHaveAttribute('title', 'Local Codex always loads your global AGENTS.md. Use Docker for an isolated Codex.');
-  const codexCreated = page.waitForRequest((sent) => sent.url().endsWith('/api/sessions') && sent.method() === 'POST');
+  const codexCreated = page.waitForResponse(response => response.url().endsWith('/api/sessions') && response.request().method() === 'POST');
   await startWithMessage(page, 'Review this project.');
-  expect((await codexCreated).postDataJSON()).toMatchObject({ provider: 'codex' });
-  expect((await codexCreated).postDataJSON()).not.toHaveProperty('instructions');
+  const codexResponse = await codexCreated;
+  expect(codexResponse.request().postDataJSON()).toMatchObject({ provider: 'codex' });
+  expect(codexResponse.request().postDataJSON()).not.toHaveProperty('instructions');
+  expect(codexResponse.ok()).toBe(true);
+  const { session: codexSession } = await codexResponse.json();
+  // The fake readiness lists Codex, but this test server has no Codex CLI to start the first turn.
+  await page.goto(`/?session=${codexSession.id}`);
   // Local Codex always loads its own file, and the device still remembers Isolate for the next form.
-  await expect(line).toHaveText('global instructions');
+  await expectInstructions('global instructions');
   await page.locator('.new-session-menu > button').click();
   await page.locator('.desktop-picker-paper:visible').getByRole('group', { name: 'Provider', exact: true }).getByRole('button', { name: 'Claude', exact: true }).click();
   await expect(page.locator('.desktop-picker-paper:visible').getByLabel('Global instructions')).toHaveValue('isolated');
@@ -189,26 +199,26 @@ test('keeps the line under the composer inside a narrow conversation panel', asy
   const line = conversation.locator('.execution-line');
   const label = line.locator('.execution-instructions');
   const hint = line.locator('.execution-hint');
+  await showSessionSettings(conversation);
   await expect(label).toHaveText('global instructions unavailable');
 
   for (const width of [1280, 360, 320]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(page.locator('.app-shell')).toHaveClass(width < 740 ? /dock-capacity-0/ : /dock-capacity-2/);
     if (!await conversation.count()) await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: /^(Conversation|Chat)/ }).click();
-    if (width < 740) {
-      await expect(label).toBeHidden();
-      await expect(hint).toBeHidden();
-      await line.getByRole('button', { name: 'Execution: Local', exact: true }).click();
-      await expect(page.locator('.desktop-picker-paper:visible')).toContainText('global instructions unavailable');
-      await expect(page.locator('.desktop-picker-paper:visible')).toContainText('Read-only');
-      await page.keyboard.press('Escape');
-      continue;
-    }
+    await showSessionSettings(conversation);
     await expect(label).toBeVisible();
+    await expect(hint).toBeVisible();
     const [panel, labelBox, hintBox] = await Promise.all([conversation.boundingBox(), label.boundingBox(), hint.boundingBox()]);
     // Nothing reaches past the panel, the label is whole, and the mode's hint keeps room to be read.
     expect(labelBox!.x + labelBox!.width, `label at ${width}`).toBeLessThanOrEqual(panel!.x + panel!.width + 0.5);
     expect(await label.evaluate((element) => element.scrollWidth <= element.clientWidth), `label whole at ${width}`).toBe(true);
     expect(hintBox!.width, `hint at ${width}`).toBeGreaterThan(90);
+
+    await line.getByRole('button', { name: 'Execution: Local', exact: true }).click();
+    await expect(page.locator('.desktop-picker-paper:visible')).toContainText('global instructions unavailable');
+    await expect(page.locator('.desktop-picker-paper:visible')).toContainText('Read-only');
+    await page.keyboard.press('Escape');
+    await expect(line).toBeVisible();
   }
 });

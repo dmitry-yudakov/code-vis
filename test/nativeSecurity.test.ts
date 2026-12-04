@@ -9,7 +9,7 @@ import { buildCodexAppServerArgs, codexDeveloperInstructions, codexThreadConfig,
 import { buildConversationPrompt } from '@/server/conversation/prompt';
 import { AGENT_MODES, changesCheckout, composerMode, unsupportedModes } from '@/shared/agentModes';
 import { instructionsLine, nativeClaudeIsolationIssue } from '@/shared/globalInstructions';
-import { InstructionComposer } from '@/features/conversation/InstructionComposer';
+import { ExecutionLine, InstructionComposer } from '@/features/conversation/InstructionComposer';
 import { inheritedMode } from '@/features/shell/devicePreferences';
 import { immersiveMessageEntry } from '@/features/diagram/spatial/immersiveTranscript';
 import type { AgentMode, SecurityLevel } from '@/shared/types';
@@ -149,7 +149,7 @@ describe('Native modes in the conversation', () => {
     }
     expect(buildConversationPrompt({ userText: 'hi', attachmentDirectory: '/context', attachedCanvasNames: [], mode: 'full', level: 'native' })).toContain('Uncommitted work has no backup');
   });
-  it('shows Native modes, Native execution and isolated-mode reasons in the picker', () => {
+  it('shows Native modes and isolation reasons in the picker and labels the execution details', () => {
     const render = (securityLevel: SecurityLevel, isolated = false) => renderToStaticMarkup(createElement(InstructionComposer, {
       draft: { getSnapshot: () => '', subscribe: () => () => {} }, running: false, attached: [], markCounts: {}, mode: 'auto', unsupportedModes: [], securityLevel, provider: 'claude', isolated,
       modelSelection: {}, theme: 'light', recentCanvases: [], continuation: { onContinue() {} },
@@ -158,7 +158,10 @@ describe('Native modes in the conversation', () => {
     }));
     const native = render('native');
     expect(native).toContain('Accept edits'); expect(native).toContain('Full access');
-    expect(native).toContain('A model approves each action'); expect(native).toContain('>Native<');
+    expect(native).toContain('A model approves each action');
+    expect(renderToStaticMarkup(createElement(ExecutionLine, {
+      execution: 'local', level: 'native', mode: 'auto', provider: 'claude', continuation: { onContinue() {} },
+    }))).toContain('>Native<');
     expect(native).not.toContain('More modes at Native');
     expect(render('native', true)).toContain('This session runs without your global instructions');
     expect(render('guarded')).toContain('More modes at Native');
