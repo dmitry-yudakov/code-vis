@@ -3,7 +3,9 @@
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
+import Tooltip from '@mui/material/Tooltip';
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { ShellIcon } from './ShellIcon';
 import { toastLifetime, type Toast, type ToastTone } from './toasts';
 
 /** How long a leaving toast takes to close its row; matches the `.toast-slot` transition. */
@@ -89,6 +91,7 @@ function ToastCard({ toast, paused, onRemove }: {
 }) {
   // Keep dismissal and action selection distinct while the leaving card is inert.
   const [leaving, setLeaving] = useState<'dismissed' | 'chosen'>();
+  const [copyState, setCopyState] = useState<'copied' | 'failed'>();
   const swipe = useRef<{ pointerId: number; x: number; y: number }>(null);
   const [swipeX, setSwipeX] = useState<number>();
   const swiping = swipeX !== undefined && !leaving;
@@ -110,6 +113,11 @@ function ToastCard({ toast, paused, onRemove }: {
     const timer = window.setTimeout(() => onRemove(toastRef.current, leaving === 'dismissed'), LEAVE_MS);
     return () => window.clearTimeout(timer);
   }, [leaving, onRemove]);
+  useEffect(() => {
+    if (copyState !== 'copied') return;
+    const timer = window.setTimeout(() => setCopyState(undefined), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copyState]);
 
   const finishSwipe = (event: ReactPointerEvent) => {
     const start = swipe.current;
@@ -130,7 +138,15 @@ function ToastCard({ toast, paused, onRemove }: {
       <Alert
         severity={toast.tone}
         icon={<span className="toast-glyph" aria-hidden="true"><svg viewBox="0 0 24 24">{GLYPHS[toast.tone]}</svg></span>}
-        action={<IconButton type="button" className="toast-dismiss" aria-label="Dismiss notification" onClick={() => setLeaving('dismissed')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M7 7l10 10" /></svg></IconButton>}
+        action={<>
+          <Tooltip title="Copy notification">
+            <IconButton type="button" className="toast-copy" aria-label="Copy notification" onClick={async () => {
+              try { await navigator.clipboard.writeText(toast.message); setCopyState('copied'); }
+              catch { setCopyState('failed'); }
+            }}><ShellIcon name="copy" /></IconButton>
+          </Tooltip>
+          <IconButton type="button" className="toast-dismiss" aria-label="Dismiss notification" onClick={() => setLeaving('dismissed')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M7 7l10 10" /></svg></IconButton>
+        </>}
         className="toast"
         data-tone={toast.tone}
         data-swiping={swiping ? '' : undefined}
@@ -161,11 +177,12 @@ function ToastCard({ toast, paused, onRemove }: {
       >
         <div className="toast-body">
           <p>
-            {toast.message}
+            <span className="toast-message">{toast.message}</span>
             {toast.count > 1 && (
               <span className="toast-count"><span aria-hidden="true">{`×${toast.count}`}</span><span className="sr-only">{` (${toast.count} times)`}</span></span>
             )}
           </p>
+          <p aria-live="polite">{copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Could not copy. Select the message to copy it.' : null}</p>
           {Boolean(toast.actions?.length) && (
             <div className="toast-actions">
               {toast.actions!.map((action) => (

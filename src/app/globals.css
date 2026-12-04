@@ -665,9 +665,10 @@ body[data-wide-titlebar] .app-header :is(a, button, input, select, textarea, sum
 /* An error stays until dismissed, so its edge says so too. */
 .toast[data-tone="error"] { border-color: var(--stop-line); }
 /* Tone is a glyph's shape and its disc's tint, never colour alone; news stays achromatic. */
-.toast-glyph svg, .toast-dismiss svg, .immersive-notice button svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.toast-glyph svg, .toast-copy svg, .toast-dismiss svg, .immersive-notice button svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .toast-body { min-width: 0; padding-top: 2px; }
 .toast-body p { margin: 0; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.toast-message { user-select: text; white-space: pre-wrap; }
 .toast-count { margin-left: 6px; padding: 1px 5px; border-radius: 999px; color: var(--ink-2); background: var(--control-wash); font: 600 9px/1.4 var(--mono); vertical-align: 1px; }
 .toast-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
 

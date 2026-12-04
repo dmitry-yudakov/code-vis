@@ -488,6 +488,16 @@ describe('the user\'s own setup', () => {
     expect(message).toContain('GH006');
     expect(message.length).toBeLessThanOrEqual(500);
   });
+
+  it('explains how to recover from failed SSH host verification', () => {
+    const message = pushFailureMessage('Host key verification failed.\nfatal: Could not read from remote repository.');
+    expect(message).toMatch(/machine running CodeAI.*verify.*known_hosts/i);
+  });
+
+  it('explains how to recover from rejected SSH credentials', () => {
+    const message = pushFailureMessage('git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.');
+    expect(message).toMatch(/machine running CodeAI.*SSH key.*access/i);
+  });
 });
 
 describe('exclusive checkout access', () => {

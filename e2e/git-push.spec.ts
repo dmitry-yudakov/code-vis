@@ -100,6 +100,52 @@ test('keeps a refusal on screen, refreshes status, and allows a retry', async ({
   await expect.poll(() => statusReads).toBeGreaterThan(before);
 });
 
+test('allows selecting and copying a push error from its notification', async ({ page, request, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await mockStatus(page, () => ({ upstream: 'origin/feature/thing', pushTarget: 'origin/feature/thing', ahead: 1 }));
+  const error = 'Host key verification failed.\nVerify the SSH host key before pushing again.';
+  await page.route('**/api/repository/push', route => route.fulfill({ status: 409, json: { error } }));
+  await openChanges(page, request);
+  await page.getByRole('button', { name: 'Push 1 commit to origin/feature/thing', exact: true }).click();
+  const notification = toast(page, 'Host key verification failed.');
+  const message = notification.getByText('Host key verification failed.', { exact: false });
+  await message.click({ button: 'right', position: { x: 12, y: 6 } });
+  expect(await page.evaluate(() => window.getSelection()?.toString())).not.toBe(error);
+
+  const selectedText = 'Host key';
+  const drag = await message.evaluate((element, length) => {
+    const range = document.createRange();
+    range.setStart(element.firstChild!, 0);
+    range.setEnd(element.firstChild!, length);
+    const { x, y, width, height } = range.getBoundingClientRect();
+    return { left: x, right: x + width, middle: y + height / 2 };
+  }, selectedText.length);
+  await page.mouse.click(drag.left + 1, drag.middle);
+  await page.mouse.down();
+  await page.mouse.move(drag.right - 1, drag.middle, { steps: 8 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(selectedText);
+
+  await page.evaluate(() => {
+    window.addEventListener('contextmenu', event => {
+      document.body.dataset.nativeContextMenu = String(!event.defaultPrevented);
+    }, { once: true });
+  });
+  await page.mouse.click((drag.left + drag.right) / 2, drag.middle, { button: 'right' });
+  await expect(page.locator('body')).toHaveAttribute('data-native-context-menu', 'true');
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(selectedText);
+
+  await page.keyboard.press('ControlOrMeta+c');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(selectedText);
+  const copy = notification.getByRole('button', { name: 'Copy notification' });
+  await copy.click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(error);
+  await expect(notification.getByText('Copied', { exact: true })).toBeVisible();
+  await notification.getByRole('button', { name: 'Dismiss notification' }).click();
+  await expect(notification).toBeHidden();
+});
+
 test('fits a phone beside a long branch name', async ({ page, request }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => localStorage.setItem('code-ai:theme', 'dark'));

@@ -72,6 +72,12 @@ const redactUserInfo = (text: string) => text.replaceAll(/:\/\/[^\s/]*@/g, '://'
 /** What a failed push tells the user: the remote's own reason matters, its URL's secrets do not. */
 export function pushFailureMessage(stderr: string): string {
   const text = redactUserInfo(stderr).trim();
+  if (/^Host key verification failed\.\r?$/m.test(text)) {
+    return 'SSH host key verification failed. On the machine running CodeAI, verify the remote’s host key with your Git provider and update the SSH known_hosts file, then retry.';
+  }
+  if (/^(?:\S+: )?Permission denied \([^)]*\bpublickey\b[^)]*\)\.?\r?$/m.test(text)) {
+    return 'SSH authentication failed (publickey). On the machine running CodeAI, configure an SSH key with access to this remote, then retry.';
+  }
   if (/transport '[^']*' not allowed/.test(text)) return 'CodeAI pushes over HTTPS and SSH only. Push to this remote from a terminal.';
   if (/\bnon-fast-forward\b|\bfetch first\b/.test(text)) return 'The remote has commits this branch lacks. Pull them first, then push again.';
   return text ? `Push failed: ${text.slice(-480)}` : 'Push failed.';
