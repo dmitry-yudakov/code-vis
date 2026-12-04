@@ -149,7 +149,7 @@ export function WorkspaceTabs({
             // selected tab visible until the user deliberately scrolls with arrows/wheel/touch.
             onScroll: () => { if (keepSelectionVisible.current) revealSelected(); },
           },
-          list: { sx: { width: '100%' } },
+          list: { sx: { width: '100%', gap: '6px' } },
         }}
         onChange={(_, id: string) => onFocus(id)}>
         {sessions.map((session, index) => {

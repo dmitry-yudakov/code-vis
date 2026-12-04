@@ -40,7 +40,7 @@ export function SessionArchivePicker({ archivedSessions, benchedSessions, active
   const current = active?.sessions.find(session => session.id === active.value);
   const status = current && active?.runs[current.id]?.status;
   const compactTitle = current?.title || benchLabel || 'Sessions';
-  const triggerLabel = active ? (benchLabel && !current ? `${benchLabel} and archived sessions` : 'Session') : 'Bench & archive';
+  const triggerLabel = active ? (benchLabel && !current ? `${benchLabel} and archived sessions` : 'Session') : 'Benched and archived sessions';
 
   async function restore(session: ArenaSessionSummary) {
     if (busy.current || !online) return;
@@ -73,12 +73,9 @@ export function SessionArchivePicker({ archivedSessions, benchedSessions, active
   }
 
   return <DesktopPopover key={active ? 'compact' : 'desktop'} control={popover}
-    className="session-archive-menu" label={triggerLabel}
+    className="session-archive-menu" label={triggerLabel} icon={!active}
     description={current ? [current.title, status, benchLabel].filter(Boolean).join(' · ') : !active ? benchLabel : undefined}
-    summary={<>{active ? <span className="session-selector-title">{compactTitle}</span> : <>
-      <span className="session-archive-label">Bench &amp; archive</span>
-      {benchLabel && <span className="session-bench-count" aria-hidden="true">{benchedSessions.length}</span>}
-    </>}
+    summary={<>{active && <span className="session-selector-title">{compactTitle}</span>}
       <ShellIcon name="chevronDown" /></>} placement="bottom-end" width={400}
     onOpenChange={open => { opened.current = open; if (open) void onRefresh(); }}>
     {close => <Box component="section" aria-label="Project sessions">

@@ -103,8 +103,9 @@ for (const width of [1280, 390]) test(`resume benched work from the open project
   await bench(saved);
   await page.goto(sibling ? `/?session=${sibling.id}` : `/?project=${project.id}`);
   const header = page.getByRole('navigation', { name: 'Current project and session' });
-  const picker = header.getByRole('button', { name: width === 390 ? 'Benched (1) and archived sessions' : 'Bench & archive', exact: true });
-  await expect(picker).toHaveText(width === 390 ? 'Benched (1)' : /Bench & archive\s*1/);
+  const picker = header.getByRole('button', { name: width === 390 ? 'Benched (1) and archived sessions' : 'Benched and archived sessions', exact: true });
+  await expect(picker).toHaveText(width === 390 ? 'Benched (1)' : '');
+  if (width === 1280) await expect(picker).toHaveAttribute('title', 'Benched and archived sessions · Benched (1)');
   await picker.click();
   const panel = page.getByRole('region', { name: 'Project sessions' });
   await expect(panel.getByRole('button', { name: /^Resume / })).toHaveCount(1);
