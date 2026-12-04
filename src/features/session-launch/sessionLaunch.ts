@@ -30,12 +30,14 @@ export interface LaunchContent {
   files: TextFile[];
   reportIds: string[];
 }
-export interface LaunchAttempt {
+export interface SessionCreation {
   settings: LaunchSettings;
-  content: LaunchContent;
   creationRequestId: string;
-  messageId: string;
   session?: PublicSession;
+}
+export interface LaunchAttempt extends SessionCreation {
+  content: LaunchContent;
+  messageId: string;
   messageAttempted?: boolean;
 }
 export class LaunchFailure extends Error {
@@ -44,26 +46,15 @@ export class LaunchFailure extends Error {
 }
 export interface LaunchResult { session: PublicSession; started: boolean; queued?: boolean; runId?: string }
 
-/** Explicit captured target throughout. Never reads or selects the open conversation. */
-export async function launchSession(attempt: LaunchAttempt, localMachineId: string,
-  request: typeof fetch = fetch, onCreated?: (session: PublicSession) => void): Promise<LaunchResult> {
-  const { settings, content } = attempt;
-  const instruction = content.text.trim();
-  if (!instruction) throw new LaunchFailure('Enter a first message.', true);
-  const text = settings.source?.context ? instruction + '\n\n' + settings.source.context : instruction;
-  if (text.length > MAX_MESSAGE_TEXT_CHARS) throw new LaunchFailure('Shorten the first message or its continuation context before starting.', true);
-  const instructions = launchInstructions(settings.instructions, settings.execution, settings.provider);
-  validateTextFiles(content.files);
-  const payloadBytes = new TextEncoder().encode(JSON.stringify({ ...content, text, settings,
-    sessionId: '00000000-0000-0000-0000-000000000000', participantId: '00000000-0000-0000-0000-000000000000', messageId: attempt.messageId })).length;
-  if (payloadBytes > 5_999_000) throw new LaunchFailure('The complete message is too large. Remove evidence before starting.', true);
-
-  const api = (path: string) => machineApiPath(path, settings.machineId, localMachineId);
+export async function createLaunchSession(attempt: SessionCreation, localMachineId: string,
+  request: typeof fetch = fetch, onCreated?: (session: PublicSession) => void): Promise<PublicSession> {
+  const { settings } = attempt;
   const creating = !attempt.session;
   if (!attempt.session) {
+    const instructions = launchInstructions(settings.instructions, settings.execution, settings.provider);
     let response: Response;
     try {
-      response = await request(settings.codeai ? '/api/codeai-session' : api('/api/sessions'), {
+      response = await request(settings.codeai ? '/api/codeai-session' : machineApiPath('/api/sessions', settings.machineId, localMachineId), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(settings.codeai ? {
           action: 'create', preparedContext: settings.codeai, provider: settings.provider, role: settings.role, instructions,
@@ -91,6 +82,24 @@ export async function launchSession(attempt: LaunchAttempt, localMachineId: stri
   if (creating) onCreated?.(session);
   if (session.archivedAt) throw new LaunchFailure('This session is archived. Open it in Archived to restore it, or clear setup.', true);
   if (session.benchedAt) throw new LaunchFailure('This session is benched. Resume it from Arena, or clear setup.', true);
+  return session;
+}
+
+/** Explicit captured target throughout. Never reads or selects the open conversation. */
+export async function launchSession(attempt: LaunchAttempt, localMachineId: string,
+  request: typeof fetch = fetch, onCreated?: (session: PublicSession) => void): Promise<LaunchResult> {
+  const { settings, content } = attempt;
+  const instruction = content.text.trim();
+  if (!instruction) throw new LaunchFailure('Enter a first message.', true);
+  const text = settings.source?.context ? instruction + '\n\n' + settings.source.context : instruction;
+  if (text.length > MAX_MESSAGE_TEXT_CHARS) throw new LaunchFailure('Shorten the first message or its continuation context before starting.', true);
+  validateTextFiles(content.files);
+  const payloadBytes = new TextEncoder().encode(JSON.stringify({ ...content, text, settings,
+    sessionId: '00000000-0000-0000-0000-000000000000', participantId: '00000000-0000-0000-0000-000000000000', messageId: attempt.messageId })).length;
+  if (payloadBytes > 5_999_000) throw new LaunchFailure('The complete message is too large. Remove evidence before starting.', true);
+
+  const api = (path: string) => machineApiPath(path, settings.machineId, localMachineId);
+  const session = await createLaunchSession(attempt, localMachineId, request, onCreated);
   if (!session.repositories.some((binding) => binding.role === 'primary')) {
     throw new LaunchFailure('The session was created. Choose a repository in it before sending an instruction.', true);
   }

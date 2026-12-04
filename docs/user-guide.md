@@ -833,16 +833,15 @@ Files are limited to four, 128 KiB each, 256 KiB per message, and 8 MiB saved pe
 binary, invalid UTF-8, and unsafe filenames are rejected without discarding valid attachments.
 The regular composer accepts the same text files, and Retry restores their exact text.
 
-Choose **Expand setup** for more writing space, or click an attached image to open its full-screen
-drawing canvas. **Back to setup** keeps the drawing with the draft. You can close setup and reopen
-it on the same page to keep editing. **Discard draft** in Settings clears the draft.
+Choose **Open session workspace** to create and open the session with your unsent draft. Clicking
+an attached image does the same and opens that image on the canvas so you can draw on it before
+sending. You can close setup and reopen it on the same page to keep editing. **Discard draft** in
+Settings clears the setup draft.
 
-Starting or queueing a new session requires a first message. You can attach and annotate images
-before writing it. In compact setup, **Start in background** sends
-the first message and offers an **Open session** action. In full-size setup, **Start session**
-opens the conversation. The first message includes your text and any marks drawn on attached images.
-Setup evidence stays in browser memory. Retries retain the captured session/message IDs when
-delivery is uncertain.
+Starting or queueing from setup requires a first message. **Start in background** sends the first
+message and offers an **Open session** action. When you open the workspace to edit first, use its
+composer to send the draft. Images, their marks, and unsent text file attachments stay in browser
+memory. Retries retain the captured session/message IDs when delivery is uncertain.
 A fresh Arena/Inbox snapshot marks an accepted Local instruction without an active or terminal run
 as **Execution status unavailable**; deliberate Retry explains that it may already have run.
 

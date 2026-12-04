@@ -468,6 +468,48 @@ test('lost creation retries the same UUID and retained errors keep settings froz
   expect(sessions).toHaveLength(1);
 });
 
+test('opening the session workspace recovers a lost creation and carries the unsent draft into Files and chat', async ({ page, request }) => {
+  const { project: target } = await project(request);
+  const creations: unknown[] = [];
+  const turns: unknown[] = [];
+  page.on('request', req => {
+    if (req.url().endsWith('/api/agent/message')) turns.push(req.postDataJSON());
+  });
+  await page.route('**/api/sessions', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    creations.push(route.request().postDataJSON());
+    const response = await route.fetch();
+    if (creations.length === 1) return route.abort('connectionreset');
+    return route.fulfill({ response });
+  });
+  const dialog = await openSetup(page, target);
+  await dialog.getByRole('textbox', { name: 'First message' }).fill('Review these notes.');
+  await dialog.getByLabel('Mode', { exact: true }).selectOption('plan');
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Keep these notes') });
+  await expect(dialog).toContainText('notes.txt');
+  await dialog.getByRole('button', { name: 'Open session workspace' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Creation status is unknown');
+  await expect(dialog.getByRole('textbox', { name: 'First message' })).toHaveValue('Review these notes.');
+  await expect(dialog.getByLabel('Project', { exact: true })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const composer = page.locator('.instruction-composer');
+  await expect(composer.locator('textarea')).toHaveValue('Review these notes.');
+  await expect(composer.locator('textarea')).toBeFocused();
+  await expect(composer).toContainText('notes.txt');
+  await expect(page.getByLabel(/^Mode: /)).toHaveText('Plan');
+  await page.getByRole('navigation', { name: 'Views', exact: true }).getByRole('button', { name: 'Files', exact: true }).click();
+  await page.getByRole('complementary', { name: 'Files', exact: true }).getByRole('button', { name: 'package.json', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'package.json' })).toBeVisible();
+  expect(creations).toHaveLength(2);
+  expect(creations[1]).toEqual(creations[0]);
+  expect(turns).toHaveLength(0);
+  const { sessions } = await (await request.get(`/api/sessions?projectId=${target.id}`)).json() as { sessions: PublicSession[] };
+  expect(sessions).toHaveLength(1);
+  expect(sessions[0].messages).toHaveLength(0);
+  await expect(page).toHaveURL(new RegExp(sessions[0].id));
+});
+
 test('managed gear setup targets CodeAI while preserving the source task and its files', async ({ page, request }) => {
   const lastMachine = '99999999-9999-4999-8999-999999999999';
   await page.addInitScript(machineId => localStorage.setItem('code-ai:device:v1:preferences', JSON.stringify({ version: 1, machineId })), lastMachine);

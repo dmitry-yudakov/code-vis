@@ -297,11 +297,7 @@ test('archive controls focus inline setup, retain failed setup and support Undo'
   const setup = page.getByRole('region', { name: 'New session', exact: true });
   const first = setup.getByRole('textbox', { name: 'First message', exact: true });
   await expect(first).toBeFocused();
-  await setup.getByRole('button', { name: 'Expand setup' }).click();
-  const full = page.getByRole('dialog', { name: 'New session', exact: true });
-  await expect(full.getByRole('textbox')).toBeFocused();
-  await full.getByRole('button', { name: 'Compact setup' }).click();
-  await expect(first).toBeFocused();
+  await expect(setup.getByRole('button', { name: 'Open session workspace' })).toBeEnabled();
   await page.route('**/api/sessions', route => route.request().method() === 'POST'
     ? route.fulfill({ status: 503, json: { error: 'Setup unavailable.' } }) : route.continue(), { times: 1 });
   await first.fill('Keep this setup draft');

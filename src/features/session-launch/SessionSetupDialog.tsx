@@ -25,9 +25,7 @@ import { CheckoutChoice } from '@/features/conversation/CheckoutChoice';
 import { ModelMenu } from '@/features/conversation/InstructionComposer';
 import { DesktopPopover } from '@/features/shell/DesktopPopover';
 import { ShellIcon } from '@/features/shell/ShellIcon';
-import { useTheme } from '@/features/shell/useTheme';
 import { useDialogFocus } from '@/features/shell/useDialogFocus';
-import { DiagramCanvas, isSharedMarks } from '@/features/diagram/components/DiagramCanvas';
 import { reportCaptureLabel, reportDescription, reportTitle } from '@/features/reports/reportModel';
 import { immersiveReportPath } from '@/features/reports/useImmersiveReports';
 import { pastedImageFiles } from '@/features/conversation/imageAttachments';
@@ -41,17 +39,13 @@ import { isolatesLocalCodex } from '@/shared/globalInstructions';
 import type { SessionLauncher } from './useSessionLauncher';
 
 export function SessionSetupDialog({ launcher, immersive, inline = false }: { launcher: SessionLauncher; immersive: boolean; inline?: boolean }) {
-  const { resolved: theme } = useTheme();
-  const [view, setView] = useState<'compact' | 'full' | { imageId: string }>('compact');
-  const expanded = view !== 'compact';
   const [previewReportId, setPreviewReportId] = useState<string>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [reportsOpen, setReportsOpen] = useState(false);
   const settingsId = useId();
   const draft = launcher.draft;
   const open = launcher.isOpen && !immersive;
-  const image = typeof view === 'object' ? draft?.images.find(item => item.id === view.imageId) : undefined;
-  const commandInput = useChatCommandInput(draft?.text ?? '', launcher.setText, open && !image && !launcher.settingsLocked,
+  const commandInput = useChatCommandInput(draft?.text ?? '', launcher.setText, open && !launcher.settingsLocked,
     { placement: 'bottom-start', autocloseOnly: true });
   const input = commandInput.ref;
   const submitButton = useRef<HTMLButtonElement>(null);
@@ -59,11 +53,11 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
   const focusedDraft = useRef<HTMLElement | null>(null);
   const restoreFocus = useDialogFocus(open && !inline, '.more-menu > button', launcher.opener.current);
   useEffect(() => {
-    if (!open) { setView('compact'); setPreviewReportId(undefined); setSettingsOpen(false); setReportsOpen(false); }
-    if (!open || image || launcher.busy) focusedDraft.current = null;
+    if (!open) { setPreviewReportId(undefined); setSettingsOpen(false); setReportsOpen(false); }
+    if (!open || launcher.busy) focusedDraft.current = null;
     const target = launcher.frozen ? submitButton.current : input.current;
     if (open && !launcher.busy && draft && target && focusedDraft.current !== target) { target.focus(); focusedDraft.current = target; }
-  }, [open, launcher.busy, launcher.frozen, Boolean(draft), image?.id, expanded]);
+  }, [open, launcher.busy, launcher.frozen, Boolean(draft)]);
   const settings = draft?.settings;
   const locked = launcher.settingsLocked;
   const previewReport = launcher.reports.reports.find((report) => report.id === previewReportId && report.screenshot);
@@ -84,27 +78,18 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
   const activeProjectSessions = launcher.selectedProject && launcher.machine?.machine.state === 'online' && launcher.machine.snapshotFresh !== false
     ? launcher.machine.sessions.filter((session) => session.projectId === launcher.selectedProject?.id
       && !session.archivedAt && session.id !== launcher.createdSession?.id).length : 0;
-  const sizeLabel = expanded ? 'Compact setup' : 'Expand setup';
-  const startSession = () => launcher.submit({ openAfterStart: expanded });
-  const content = image && draft && open ? <>
-    <DialogTitle component="header" id="session-setup-header"><h2 id="session-setup-title">Image {draft.images.indexOf(image) + 1}</h2>
-      <Button autoFocus onClick={() => setView('full')}>Back to setup</Button>
-    </DialogTitle>
-    <Box className="canvas-stage" sx={{ flex: 1 }}>
-      <DiagramCanvas key={image.id} target={{ kind: 'image', image }} theme={theme} initialMarks={image.marks ?? []}
-        readOnly={launcher.frozen} onMarksChange={marks => {
-          if (!isSharedMarks(marks, image.marks ?? [])) launcher.setImageMarks(image.id, marks);
-        }} />
-    </Box>
-  </> : <>
+  const content = <>
     <DialogTitle component="header" id="session-setup-header"><h2 id="session-setup-title">{settings?.codeai ? 'New CodeAI session' : 'New session'}</h2>
-      {draft && !launcher.busy && <Tooltip title={sizeLabel}><IconButton type="button" aria-label={sizeLabel} sx={{ ml: 'auto' }}
-        onClick={() => setView(expanded ? 'compact' : 'full')}><ShellIcon name={expanded ? 'restore' : 'maximize'} /></IconButton></Tooltip>}
+      {draft && !launcher.busy && <Tooltip title="Open session workspace"><span style={{ marginLeft: 'auto' }}>
+        <IconButton type="button" aria-label="Open session workspace" disabled={!launcher.canOpenWorkspace}
+          onClick={() => void launcher.openWorkspace()}><ShellIcon name="arrowUpRight" /></IconButton>
+      </span></Tooltip>}
       <IconButton type="button" aria-label="Close setup" title="Close and keep draft" onClick={launcher.close}>×</IconButton></DialogTitle>
-    <DialogContent className="session-setup-body" sx={expanded ? { width: '100%', maxWidth: 960, mx: 'auto' } : undefined}>
+    <DialogContent className="session-setup-body">
     {launcher.busy ? <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 3 }}>
       <CircularProgress size={20} />
-      {launcher.createdSession && launcher.hasContent ? 'Session created. Sending message…' : settings?.waitForCheckout ? 'Queueing session…' : 'Starting session…'}
+      {launcher.workspaceLaunch ? 'Opening session workspace…' : launcher.createdSession && launcher.hasContent ? 'Session created. Sending message…'
+        : settings?.waitForCheckout ? 'Queueing session…' : 'Starting session…'}
     </Box> : <>
     {launcher.preparing && !draft && <p role="status">Preparing CodeAI project…</p>}
     {open && draft && settings && <>
@@ -120,7 +105,7 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
       </Box>
       <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
         {commandInput.list}
-        <TextField label="First message" required multiline fullWidth variant="standard" inputRef={input} value={draft.text} rows={expanded ? 10 : 4}
+        <TextField label="First message" required multiline fullWidth variant="standard" inputRef={input} value={draft.text} rows={4}
           slotProps={{ input: { disableUnderline: true }, htmlInput: { maxLength: 8_000, 'aria-label': 'First message', ...commandInput.aria } }} disabled={launcher.frozen}
           onChange={commandInput.onChange}
           onFocus={commandInput.onFocus}
@@ -134,13 +119,14 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !event.repeat) {
               event.preventDefault();
               if (event.ctrlKey || event.metaKey || queueRequested) { if (canQueue) void launcher.submit({ waitForCheckout: true }); }
-              else if (launcher.canSubmit) void startSession();
+              else if (launcher.canSubmit) void launcher.submit();
             }
           }} />
         <div className="session-setup-attachments">
           {draft.images.map((image, index) => <AttachmentChip className="image" key={image.id}
             removeLabel={`Remove image ${index + 1}`} disabled={launcher.frozen} onRemove={() => launcher.removeImage(image.id)}>
-            <Button type="button" variant="text" className="image-open" onClick={() => setView({ imageId: image.id })} aria-label={`Open image ${index + 1} on canvas`} title="Open on canvas to draw">
+            <Button type="button" variant="text" className="image-open" disabled={!launcher.canOpenWorkspace}
+              onClick={() => void launcher.openWorkspace(image.id)} aria-label={`Open image ${index + 1} on canvas`} title="Open in the session canvas">
               <img src={image.dataUrl} alt={`Pending image ${index + 1}`} /><span>Image {index + 1}{image.marks?.length ? ` · ${image.marks.length} ${image.marks.length === 1 ? 'mark' : 'marks'}` : ''}</span>
             </Button>
           </AttachmentChip>)}
@@ -228,7 +214,7 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
         </Box>
       </Collapse>
       {settings.execution === 'docker' && <p>Agent edits this repository directly and runs commands without individual approvals. Mounted files, including ignored files, are accessible.</p>}
-      {launcher.createdSession && <Button onClick={launcher.openCreated}>Open created session</Button>}
+      {launcher.createdSession && !launcher.workspaceLaunch && <Button onClick={launcher.openCreated}>Open created session</Button>}
     </>}
     {open && previewUrl && <div className="session-setup-preview"><img src={previewUrl} alt="Attachment preview" /><Button onClick={() => setPreviewReportId(undefined)}>Close preview</Button></div>}
     {launcher.blocker && !launcher.error && <p role="status">{launcher.blocker}</p>}
@@ -252,22 +238,20 @@ export function SessionSetupDialog({ launcher, immersive, inline = false }: { la
             onClick={() => void launcher.submit({ waitForCheckout: true })}>Queue session</Button></span>
         </Tooltip>}
         <Button ref={submitButton} variant={queueRequested && queueOffered ? 'outlined' : 'contained'} disabled={!launcher.canSubmit} onClick={() => {
-          void startSession();
+          void launcher.submit();
           if (launcher.autocloseOnly) input.current?.focus();
         }}>
-          {launcher.submitFailed ? 'Retry' : launcher.autocloseOnly ? 'Apply auto-close' : inline || expanded || draft.launch === 'open' ? 'Start session' : 'Start in background'}
+          {launcher.submitFailed ? 'Retry' : launcher.autocloseOnly ? 'Apply auto-close' : inline || draft.launch === 'open' ? 'Start session' : 'Start in background'}
         </Button>
       </>}
     </DialogActions>
   </>;
-  if (inline && !expanded) return open ? <Paper component="section" variant="outlined" aria-label="New session" className="session-setup-dialog"
+  if (inline) return open ? <Paper component="section" variant="outlined" aria-label="New session" className="session-setup-dialog"
     sx={{ width: '100%', maxWidth: 600, minWidth: 0, flexShrink: 1, my: 'auto' }}>{content}</Paper> : null;
-  return <Dialog open={open} keepMounted disableRestoreFocus fullScreen={expanded} fullWidth maxWidth={expanded ? false : 'sm'} aria-labelledby="session-setup-title"
+  return <Dialog open={open} keepMounted disableRestoreFocus fullWidth maxWidth="sm" aria-labelledby="session-setup-title"
     onClose={(_, reason) => {
       if (reason !== 'escapeKeyDown') return;
-      if (image) setView('full');
-      else if (previewReportId) setPreviewReportId(undefined);
-      else if (expanded) setView('compact');
+      if (previewReportId) setPreviewReportId(undefined);
       else launcher.close();
     }}
     slotProps={{ paper: { className: 'session-setup-dialog' }, transition: {

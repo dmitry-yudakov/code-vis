@@ -151,3 +151,10 @@ Desktop and phone screenshots were inspected, and the independent review finding
 The shared launcher checks the draft before sending a creation request. The machine API still supports separate creation and message delivery for integrations.
 
 Verification included 173 unit tests, 39 Chrome cases, TypeScript on the staged changes, and an isolated production build. Browser coverage included desktop and phone layouts, foreground focus, zero requests for attachment-only drafts, retained source settings, Docker continuation, and managed worktree retry and restore.
+
+## Open the session workspace — December 4
+
+The setup header opens the new session with the text and attachments in its unsent composer.
+Selecting an image also reveals the session canvas with that image ready to mark. The user can
+open repository files and use the rest of the workspace before sending. If the creation response
+is lost, Retry uses the same creation request and carries the draft into the recovered session.

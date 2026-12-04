@@ -164,7 +164,7 @@ export function usePanelLayout(shellRef: RefObject<HTMLElement | null>, reposito
       return !current.filesOpen && (dockCapacity === 0 || dockCapacity === 1 && !isCanvasHidden(next, dockCapacity)) ? { ...next, repositoryOpen: false } : next;
     });
   }, [dockCapacity, setLayout]);
-  const openConversationFor = useCallback((targetViewId: string, hasCanvasContent = false) => {
+  const openConversationFor = useCallback((targetViewId: string, hasCanvasContent = false, showImage = false) => {
     setLayouts((current) => {
       const prior = initialSessionLayout(current[targetViewId], defaultLayout, hasCanvasContent);
       return storePanelLayout(current, targetViewId, {
@@ -173,6 +173,7 @@ export function usePanelLayout(shellRef: RefObject<HTMLElement | null>, reposito
         repositoryOpen: dockCapacity <= 1 ? false : prior.repositoryOpen,
         maximized: null,
         conversationOpen: true,
+        ...(showImage ? { canvasOpen: true, filesOpen: false, lastOpened: 'canvas' } : {}),
       });
     });
   }, [defaultLayout, dockCapacity]);

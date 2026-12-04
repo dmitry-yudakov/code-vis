@@ -53,7 +53,7 @@ import { WorkspaceTabs } from '@/features/conversation/WorkspaceTabs';
 import { SessionArchivePicker } from '@/features/conversation/SessionArchivePicker';
 import { useSessionLauncher } from '@/features/session-launch/useSessionLauncher';
 import { SessionSetupDialog } from '@/features/session-launch/SessionSetupDialog';
-import type { LaunchSettings } from '@/features/session-launch/sessionLaunch';
+import { LaunchFailure, type LaunchSettings } from '@/features/session-launch/sessionLaunch';
 import { Arena } from '@/features/arena/Arena';
 import { MachineSettingsDialog } from '@/features/arena/MachineSettingsDialog';
 import { ActivityLogDialog } from '@/features/arena/ActivityLogDialog';
@@ -2458,15 +2458,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const launchOrigin = pathname.startsWith('/arena') ? pathname : JSON.stringify([pathname, machineId, projectId, sessionId, projectWorktreeId]);
   const launchNavigation = useRef(launchOrigin);
   launchNavigation.current = launchOrigin;
-  const announceLaunch = (result: import('@/features/session-launch/sessionLaunch').LaunchResult, settings: LaunchSettings) => notify({
+  const announceLaunch = (result: import('@/features/session-launch/sessionLaunch').LaunchResult, settings: LaunchSettings, showImage = false) => notify({
     key: `launch:${result.session.id}`, tone: 'success', message: result.queued ? 'Session queued. It will start after earlier sessions are benched or archived.'
       : result.started && settings.waitForCheckout && result.queued === undefined ? 'Session submitted. Open it to check progress.'
       : result.started ? 'Session started in the background.' : 'Session created.',
-    actions: [{ label: 'Open session', onSelect: () => { void openLaunchedSession(result.session, settings); } }],
+    actions: [{ label: 'Open session', onSelect: () => { void openLaunchedSession(result.session, settings, undefined, showImage); } }],
   });
-  const openLaunchedSession = async (saved: PublicSession, settings: LaunchSettings, expectedNavigation?: string) => {
+  const openLaunchedSession = async (saved: PublicSession, settings: LaunchSettings, expectedNavigation?: string, showImage = false) => {
     try {
-      const target = arena.machines.find((entry) => entry.machine.id === settings.machineId);
+      const target = arenaMachinesRef.current.find((entry) => entry.machine.id === settings.machineId);
       if (!target || target.machine.state !== 'online') throw new Error('The session’s machine is offline. Find it in Arena when it reconnects.');
       if (saved.benchedAt) { router.push(ARENA_SECTION_PATHS.sessions); return; }
       if (saved.archivedAt) { router.push('/arena/archived'); return; }
@@ -2483,7 +2483,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       const summary: ArenaSessionSummary = { id: data.session.id, revision: data.session.revision, title: data.session.title,
         projectId: data.session.projectId, updatedAt: data.session.updatedAt, repositoryCheckoutIds: data.session.repositories.map((binding) => binding.checkoutId), agents: [] };
       if (expectedNavigation !== undefined && launchNavigation.current !== expectedNavigation) {
-        announceLaunch({ session: data.session, started: false }, settings); return;
+        announceLaunch({ session: data.session, started: false }, settings, showImage); return;
       }
       if (settings.machineId === machineId && saved.projectId === projectId) applyServerSnapshot(data.session, settings.machineId);
       openArenaSession(catalog, summary);
@@ -2491,9 +2491,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       if (settings.machineId === machineId && saved.projectId === projectId) {
         setProjects(catalog.projects); setCheckouts(catalog.checkouts);
       }
-      panelLayout.openConversationFor(saved.id, getArtifacts(data.session).length + getSketches(data.session).length > 0);
-      setLaunchFocus({ sessionId: saved.id, request: createUuid() });
-    } catch (error) { notifyError(error, 'Could not open the new session.'); }
+      panelLayout.openConversationFor(saved.id, getArtifacts(data.session).length + getSketches(data.session).length > 0, showImage);
+      if (!showImage) setLaunchFocus({ sessionId: saved.id, request: createUuid() });
+    } catch (error) {
+      notify({ key: `launch:${saved.id}`, tone: 'error', message: error instanceof Error ? error.message : 'Could not open the new session.',
+        actions: [{ label: 'Open session', onSelect: () => { void openLaunchedSession(saved, settings, undefined, showImage); } }] });
+    }
   };
   const preserveCurrentChoices = () => {
     if (session) workspace.updateView(session.id, (current) => ({ ...current, defaultMode: current.defaultMode ?? mode,
@@ -2532,6 +2535,24 @@ export function AppShell({ children }: { children: ReactNode }) {
       }
       if (autoOpen) void openLaunchedSession(result.session, settings, launchNavigation.current);
       else announceLaunch(result, settings);
+    },
+    onWorkspace: (created, settings, draft, imageId, autoOpen) => {
+      const targetMachineId = settings.machineId === localMachineId ? undefined : settings.machineId;
+      const view = workspace.getScopeInProject(created.projectId, targetMachineId)?.views[created.id];
+      if (view?.composer || view?.pendingReportIds?.length || pendingImagesRef.current[created.id]?.length || pendingFilesRef.current[created.id]?.length) {
+        throw new LaunchFailure('The created session already has a draft. Clear it in the session before retrying setup.', true);
+      }
+      // Discard session listings captured before creation so they cannot prune the transferred draft.
+      recordLifecycleRevision(JSON.stringify([settings.machineId, created.id]), created.revision, true);
+      rememberLaunchChoices(created, settings);
+      const composer = [draft.text, settings.source?.context].filter(Boolean).join('\n\n');
+      workspace.updateViewInProject(created.projectId, created.id,
+        current => withPendingReports({ ...current, composer }, draft.reportIds), targetMachineId);
+      updatePendingImages(created.id, () => draft.images);
+      updatePendingFiles(created.id, () => draft.files);
+      if (imageId) setActiveImageIdsBySession(current => ({ ...current, [created.id]: imageId }));
+      if (autoOpen) void openLaunchedSession(created, settings, launchNavigation.current, Boolean(imageId));
+      else announceLaunch({ session: created, started: false }, settings, Boolean(imageId));
     },
     onOpen: (created, settings) => { void openLaunchedSession(created, settings); },
   });

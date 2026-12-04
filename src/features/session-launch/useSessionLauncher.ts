@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentMode, ArenaMachineSnapshot, DrawingMark, DurableProject, ExecutionHealth, PublicSession } from '@/shared/types';
+import type { AgentMode, ArenaMachineSnapshot, DurableProject, ExecutionHealth, PublicSession } from '@/shared/types';
 import type { CodeAiSessionAvailability, PreparedCodeAiContext } from '@/shared/codeAiSession';
 import { nativeClaudeIsolationIssue } from '@/shared/globalInstructions';
 import { offeredModelSelection } from '@/shared/modelChoices';
@@ -18,9 +18,11 @@ import { worktreeCreationError } from '@/features/conversation/worktreeCreationE
 import { useImmersiveReports } from '@/features/reports/useImmersiveReports';
 import type { ImmersiveReportSummary } from '@/shared/immersiveReport';
 import { launchChoice, launchModes, type DevicePreferences } from '@/features/shell/devicePreferences';
-import { LaunchFailure, launchSession, type LaunchAttempt, type LaunchResult, type LaunchSettings } from './sessionLaunch';
+import { createLaunchSession, LaunchFailure, launchSession, type LaunchAttempt, type LaunchResult, type LaunchSettings, type SessionCreation } from './sessionLaunch';
 
-interface Draft { settings: LaunchSettings; text: string; images: PendingImage[]; files: TextFile[]; reportIds: string[]; launch?: 'start' | 'queue' | 'open' }
+export interface SessionDraft { text: string; images: PendingImage[]; files: TextFile[]; reportIds: string[] }
+interface Draft extends SessionDraft { settings: LaunchSettings; launch?: 'start' | 'queue' | 'open' }
+interface WorkspaceLaunch { imageId?: string }
 function draftChanged(draft: Draft, initial?: LaunchSettings) {
   return Boolean(draft.text || draft.images.length || draft.files.length || draft.reportIds.length || JSON.stringify(draft.settings) !== JSON.stringify(initial));
 }
@@ -29,7 +31,7 @@ function firstMessage(draft: Draft) {
   return { command, text: command ? command.remainingText ?? '' : draft.text };
 }
 
-interface SetupState { open: boolean; inline?: boolean; inlineOrigin?: string; draft?: Draft; busy: boolean; preparing: boolean; voicePending: boolean; error?: string; submitFailed?: boolean; targetNotice?: string; frozen: boolean; outcome?: LaunchResult & { settings: LaunchSettings } }
+interface SetupState { open: boolean; inline?: boolean; inlineOrigin?: string; draft?: Draft; busy: boolean; preparing: boolean; voicePending: boolean; error?: string; submitFailed?: boolean; targetNotice?: string; frozen: boolean; workspaceLaunch?: WorkspaceLaunch; outcome?: LaunchResult & { settings: LaunchSettings } }
 export interface LauncherOptions {
   authorized: boolean; localMachineId?: string; machines: ArenaMachineSnapshot[]; executions?: ExecutionHealth;
   preferences: DevicePreferences; currentMachineId?: string; currentProjectId?: string; origin: string;
@@ -38,6 +40,7 @@ export interface LauncherOptions {
   onQueueError(error: string): void;
   onCreated(session: PublicSession, settings: LaunchSettings): void;
   onResult(result: LaunchResult, settings: LaunchSettings, autoOpen: boolean): void;
+  onWorkspace(session: PublicSession, settings: LaunchSettings, draft: SessionDraft, imageId: string | undefined, autoOpen: boolean): void;
   onOpen(session: PublicSession, settings: LaunchSettings): void;
 }
 
@@ -49,7 +52,7 @@ export function useSessionLauncher(options: LauncherOptions) {
   const generation = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
   const captureGeneration = useRef(0);
-  const attempt = useRef<LaunchAttempt | undefined>(undefined);
+  const attempt = useRef<SessionCreation | LaunchAttempt | undefined>(undefined);
   const initialSettings = useRef<LaunchSettings | undefined>(undefined);
   const [availabilityError, setAvailabilityError] = useState<string>();
   const [availability, setAvailability] = useState<CodeAiSessionAvailability>();
@@ -85,7 +88,7 @@ export function useSessionLauncher(options: LauncherOptions) {
     void refreshAvailability();
     if (!options.authorized) {
       generation.current++; captureGeneration.current++; attempt.current = undefined; setSelfProject(undefined);
-      patch({ open: false, draft: undefined, outcome: undefined, frozen: false, busy: false, preparing: false, voicePending: false, error: undefined, submitFailed: false, targetNotice: undefined });
+      patch({ open: false, draft: undefined, outcome: undefined, frozen: false, busy: false, preparing: false, voicePending: false, error: undefined, submitFailed: false, targetNotice: undefined, workspaceLaunch: undefined });
     }
     // Availability belongs to the paired home, independently of the selected project or executor.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -147,7 +150,7 @@ export function useSessionLauncher(options: LauncherOptions) {
       if (requested?.existingWorktreeId) settings.existingWorktreeId = requested.existingWorktreeId;
       if (machineId) settings.machineId = machineId;
       initialSettings.current = structuredClone(settings);
-      captureGeneration.current++; patch({ open: true, ...presentation, error: undefined, submitFailed: false, targetNotice: undefined, frozen: false,
+      captureGeneration.current++; patch({ open: true, ...presentation, error: undefined, submitFailed: false, targetNotice: undefined, frozen: false, workspaceLaunch: undefined,
         draft: { settings, text: seed?.text ?? '', launch: seed?.launch ?? (requested?.choices ? 'open' : undefined), images: [], files: [], reportIds: [] } });
       return true;
     }
@@ -187,10 +190,12 @@ export function useSessionLauncher(options: LauncherOptions) {
     if (!current.current.draft || current.current.busy || current.current.frozen) return;
     // A definitive first-message rejection may be edited, while keeping the exact created session.
     if (attempt.current?.session) {
-      attempt.current.messageId = createUuid(); attempt.current.messageAttempted = false;
+      if ('content' in attempt.current) {
+        attempt.current.messageId = createUuid(); attempt.current.messageAttempted = false;
+      }
       if (update.settings) attempt.current.settings = structuredClone(update.settings);
     } else attempt.current = undefined;
-    patch({ draft: { ...current.current.draft, ...update }, error: undefined, submitFailed: false, targetNotice: undefined });
+    patch({ draft: { ...current.current.draft, ...update }, error: undefined, submitFailed: false, targetNotice: undefined, workspaceLaunch: undefined });
   };
   const setSettings = (update: Partial<LaunchSettings>) => {
     const draft = current.current.draft;
@@ -245,10 +250,6 @@ export function useSessionLauncher(options: LauncherOptions) {
     } catch (error) { if (serial === generation.current) patch({ error: error instanceof Error ? error.message : 'Could not attach files.' }); }
     finally { if (serial === generation.current) patch({ preparing: false }); }
   };
-  const setImageMarks = (id: string, marks: DrawingMark[]) => {
-    const images = current.current.draft?.images;
-    if (images) edit({ images: images.map(item => item.id === id ? { ...item, marks } : item) });
-  };
   const attachReport = (id: string) => {
     const draft = current.current.draft;
     if (!draft || draft.reportIds.includes(id)) return;
@@ -264,47 +265,62 @@ export function useSessionLauncher(options: LauncherOptions) {
   const clear = () => {
     if (current.current.busy || current.current.frozen) return;
     generation.current++; captureGeneration.current++; attempt.current = undefined; setSelfProject(undefined);
-    patch({ draft: undefined, error: undefined, submitFailed: false, targetNotice: undefined, preparing: false, voicePending: false, open: false });
+    patch({ draft: undefined, error: undefined, submitFailed: false, targetNotice: undefined, preparing: false, voicePending: false, open: false, workspaceLaunch: undefined });
   };
-  const submit = async (start?: { waitForCheckout?: boolean; openAfterStart?: boolean }) => {
+  const submit = async (start?: { waitForCheckout?: boolean; workspace?: WorkspaceLaunch }) => {
     const setup = current.current;
-    if (!setup.draft || setup.busy || setup.preparing || setup.voicePending || !props.current.localMachineId) return;
-    if (!setup.frozen) {
-      const { command, text } = firstMessage(setup.draft);
-      if (command) {
-        if (attempt.current?.session) return;
-        edit({ text, settings: { ...setup.draft.settings, allowAgentArchive: command.allowed } });
-        if (!text) return;
+    const localMachineId = props.current.localMachineId;
+    if (!setup.draft || setup.busy || setup.preparing || setup.voicePending || !localMachineId || (start?.workspace && setup.frozen)) return;
+    const workspaceLaunch = setup.frozen ? setup.workspaceLaunch : start?.workspace ?? setup.workspaceLaunch;
+    if (workspaceLaunch) {
+      if (props.current.machines.find(entry => entry.machine.id === setup.draft?.settings.machineId)?.machine.state !== 'online') return;
+    } else {
+      if (!setup.frozen) {
+        const { command, text } = firstMessage(setup.draft);
+        if (command) {
+          if (attempt.current?.session) return;
+          edit({ text, settings: { ...setup.draft.settings, allowAgentArchive: command.allowed } });
+          if (!text) return;
+        }
       }
+      if (!current.current.draft?.text.trim()) return;
+      // Capture the action before creation; Retry preserves the exact submitted scheduling choice.
+      if (!setup.frozen && !setup.submitFailed) setSettings({ waitForCheckout: start?.waitForCheckout || undefined });
     }
-    if (!current.current.draft?.text.trim()) return;
-    // Capture the action before creation; Retry preserves the exact submitted scheduling choice.
-    if (!setup.frozen && !setup.submitFailed) setSettings({ waitForCheckout: start?.waitForCheckout || undefined });
     const draft = current.current.draft!;
-    const backgroundQueue = Boolean(draft.settings.waitForCheckout && !current.current.inline);
+    const backgroundQueue = Boolean(!workspaceLaunch && draft.settings.waitForCheckout && !current.current.inline);
     const serial = generation.current; const origin = props.current.origin;
     props.current.onSubmit();
-    patch({ busy: true, frozen: true, error: undefined, submitFailed: false, targetNotice: undefined, ...(backgroundQueue ? { open: false } : {}) });
+    patch({ busy: true, frozen: true, workspaceLaunch, error: undefined, submitFailed: false, targetNotice: undefined, ...(backgroundQueue ? { open: false } : {}) });
     if (backgroundQueue) props.current.onQueuePending();
     try {
-      // Editing a rejected message clears messageAttempted. An unchanged retry reuses its encoded pixels.
-      if (!attempt.current || (!setup.frozen && !attempt.current.messageAttempted)) {
-        const images = await Promise.all(draft.images.map(prepareImageForSend)).catch((error: unknown) => {
-          throw new LaunchFailure(error instanceof Error ? error.message : 'Could not prepare the attached image.', true);
-        });
-        if (generation.current !== serial) return;
-        const content = { text: draft.text, images: images.map(({ dataUrl }) => ({ dataUrl })), files: draft.files, reportIds: draft.reportIds };
-        if (attempt.current) attempt.current.content = content;
-        else attempt.current = { settings: structuredClone(draft.settings), content, creationRequestId: createUuid(), messageId: createUuid() };
+      const onCreated = (session: PublicSession) => { if (generation.current === serial) props.current.onCreated(session, draft.settings); };
+      let result: LaunchResult;
+      if (workspaceLaunch) {
+        attempt.current ??= { settings: structuredClone(draft.settings), creationRequestId: createUuid() };
+        result = { session: await createLaunchSession(attempt.current, localMachineId, fetch, onCreated), started: false };
+      } else {
+        let delivery = attempt.current && 'content' in attempt.current ? attempt.current : undefined;
+        // Editing a rejected message clears messageAttempted. An unchanged retry reuses its encoded pixels.
+        if (!delivery || (!setup.frozen && !delivery.messageAttempted)) {
+          const images = await Promise.all(draft.images.map(prepareImageForSend)).catch((error: unknown) => {
+            throw new LaunchFailure(error instanceof Error ? error.message : 'Could not prepare the attached image.', true);
+          });
+          if (generation.current !== serial) return;
+          const content = { text: draft.text, images: images.map(({ dataUrl }) => ({ dataUrl })), files: draft.files, reportIds: draft.reportIds };
+          if (delivery) delivery.content = content;
+          else attempt.current = delivery = { settings: structuredClone(draft.settings), content, creationRequestId: createUuid(), messageId: createUuid() };
+        }
+        result = await launchSession(delivery, localMachineId, fetch, onCreated);
       }
-      const result = await launchSession(attempt.current, props.current.localMachineId, fetch, (session) => { if (generation.current === serial) props.current.onCreated(session, draft.settings); });
       if (generation.current !== serial) return;
-      const autoOpen = (current.current.inline || ((start?.openAfterStart || draft.launch === 'open') && !backgroundQueue))
+      const autoOpen = Boolean(workspaceLaunch || current.current.inline || (draft.launch === 'open' && !backgroundQueue))
         && current.current.open && props.current.origin === origin;
+      if (workspaceLaunch) props.current.onWorkspace(result.session, draft.settings, draft, workspaceLaunch.imageId, autoOpen);
+      else props.current.onResult(result, draft.settings, autoOpen);
       if (autoOpen) opener.current = null; // The opened conversation owns keyboard focus.
-      props.current.onResult(result, draft.settings, Boolean(autoOpen));
       attempt.current = undefined; generation.current++; captureGeneration.current++;
-      patch({ open: false, busy: false, preparing: false, voicePending: false, frozen: false, draft: undefined, targetNotice: undefined, outcome: { ...result, settings: draft.settings } });
+      patch({ open: false, busy: false, preparing: false, voicePending: false, frozen: false, draft: undefined, targetNotice: undefined, workspaceLaunch: undefined, outcome: { ...result, settings: draft.settings } });
     } catch (error) {
       if (generation.current !== serial) return;
       const failure = error instanceof LaunchFailure ? error : new LaunchFailure('Setup failed. Retry keeps this request.', false, true);
@@ -336,17 +352,21 @@ export function useSessionLauncher(options: LauncherOptions) {
     : draft?.settings.checkoutMode === 'worktree' && !checkoutChoice.available ? checkoutChoice.reason
     : draft ? nativeClaudeIsolationIssue({ provider: draft.settings.provider, execution: draft.settings.execution,
       level: machine?.securityLevel, mode: draft.settings.mode, choice: draft.settings.instructions }) : undefined;
-  const blocked = state.busy || state.preparing || state.voicePending || !draft || (!autocloseOnly && (!hasContent || machine?.machine.state !== 'online'))
-    || (!state.frozen && Boolean(blocker));
+  const unavailable = state.busy || state.preparing || state.voicePending || !draft;
+  const canOpenWorkspace = !unavailable && !state.frozen && machine?.machine.state === 'online';
+  const blocked = unavailable || (state.workspaceLaunch ? machine?.machine.state !== 'online'
+    : (!autocloseOnly && (!hasContent || machine?.machine.state !== 'online')) || (!state.frozen && Boolean(blocker)));
   return { ...state, opener, availabilityError, blocker, hasDraftChanges, isOpen: state.open, dockerOffered: Boolean(options.executions?.docker.enabled), availability, machines: options.machines, machine, providers, modes, health, reports, selectedProject, projectChoices, checkoutChoice, existingWorktree,
-    hasContent, autocloseOnly, canSubmit: !blocked, settingsLocked: state.frozen || state.busy || Boolean(attempt.current?.session),
+    hasContent, autocloseOnly, canSubmit: !blocked, canOpenWorkspace, settingsLocked: state.frozen || state.busy || Boolean(attempt.current?.session),
     turnSettingsLocked: state.frozen || state.busy,
     createdSession: attempt.current?.session, refreshAvailability, open, openForProject, openConfigured, openForObserver, openCodeAi, close: () => { captureGeneration.current++; if (current.current.preparing && !current.current.draft && !current.current.busy) { generation.current++; patch({ preparing: false }); } patch({ open: false }); }, clear,
-    setText: (text: string) => edit({ text }), setSettings, setVoicePending, addFiles, setImageMarks,
+    setText: (text: string) => edit({ text }), setSettings, setVoicePending, addFiles,
     removeFile: (index: number) => edit({ files: current.current.draft?.files.filter((_, i) => i !== index) ?? [] }),
     removeImage: (id: string) => edit({ images: current.current.draft?.images.filter((image) => image.id !== id) ?? [] }),
     attachReport, removeReport: (id: string) => edit({ reportIds: current.current.draft?.reportIds.filter((value) => value !== id) ?? [] }),
-    captureToken, attachCapture, invalidateCapture, submit, openCreated: () => { if (attempt.current?.session && current.current.draft) props.current.onOpen(attempt.current.session, current.current.draft.settings); },
+    captureToken, attachCapture, invalidateCapture, submit,
+    openWorkspace: (imageId?: string) => submit({ workspace: { imageId } }),
+    openCreated: () => { if (attempt.current?.session && current.current.draft) props.current.onOpen(attempt.current.session, current.current.draft.settings); },
     openOutcome: () => { if (current.current.outcome) props.current.onOpen(current.current.outcome.session, current.current.outcome.settings); },
   };
 }
