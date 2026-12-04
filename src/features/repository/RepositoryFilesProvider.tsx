@@ -16,10 +16,11 @@ import { ShellIcon } from '@/features/shell/ShellIcon';
 import type { CheckoutSummary, GitChangedFile } from '@/shared/types';
 import { openTab, closeTab, resolveTab, tabFileContext, type FileTabs } from './repositoryFileTabs';
 import type { ActiveFileContext } from '@/shared/activeFileContext';
-import { repositoryDownloadKind, type RepositoryFile } from '@/shared/repositoryFiles';
+import { repositoryDownloadKind, repositoryPreviewKind, type RepositoryFile } from '@/shared/repositoryFiles';
 import { localFileLink, type LocalFileLink } from './localFileLinks';
 import { MarkdownPreviewCodeBlock } from './MarkdownPreviewCodeBlock';
 import { RepositoryFileSource } from './RepositoryFileSource';
+import { RepositoryHtmlPreview } from './RepositoryHtmlPreview';
 import { useRepositoryAutoRefresh } from './useRepositoryAutoRefresh';
 import { RepositoryDownloadPanel, type RepositoryAsset } from './RepositoryDownloadPanel';
 
@@ -214,7 +215,7 @@ export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, 
   const [result, setResult] = useState<{ file: RepositoryFile; checkoutId: string }>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
-  const [source, setSource] = useState(Boolean(link.line) || !/\.(md|markdown)$/i.test(link.path));
+  const [source, setSource] = useState(Boolean(link.line) || !repositoryPreviewKind(link.path));
   const [wrap, setWrap] = useState(true);
   const content = useRef<HTMLDivElement>(null);
   const readFile = useRef<(foreground?: boolean) => void>(undefined);
@@ -304,7 +305,8 @@ export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, 
   const file = result?.file;
   const lines = useMemo(() => file?.text.split('\n') || [], [file]);
   const lineExists = Boolean(link.line && link.line <= lines.length);
-  const markdown = /\.(md|markdown)$/i.test(file?.path || link.path);
+  const previewKind = repositoryPreviewKind(file?.path || link.path);
+  const markdown = previewKind === 'markdown';
   useEffect(() => {
     if (!active || !file || error || loading || lastNavigation.current === navigation || link.line && !source || markdown && link.anchor && source) return;
     lastNavigation.current = navigation;
@@ -324,7 +326,7 @@ export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, 
         <IconButton aria-label="Refresh file" disabled={loading} onClick={retry}><ShellIcon name="refresh" /></IconButton>
       </header>
       <div className="diff-inspector-toolbar">
-        {markdown && <ToggleButtonGroup size="small" exclusive value={source ? 'source' : 'preview'} aria-label="File view"
+        {previewKind && <ToggleButtonGroup size="small" exclusive value={source ? 'source' : 'preview'} aria-label="File view"
           onChange={(_, value) => { if (value) setSource(value === 'source'); }}>
           <ToggleButton value="preview">Preview</ToggleButton><ToggleButton value="source">Source</ToggleButton>
         </ToggleButtonGroup>}
@@ -338,7 +340,7 @@ export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, 
         {file && (source ? <>
             {link.line && !lineExists && <p role="status">Line {link.line} is beyond this file ({lines.length} lines).</p>}
             <RepositoryFileSource file={file} wrap={wrap} lines={lines} line={lineExists ? link.line : undefined} endLine={link.endLine} />
-          </> : <article className="assistant-blocks diff-markdown-preview" aria-label="Markdown preview">
+          </> : previewKind === 'html' ? <RepositoryHtmlPreview html={file.text} /> : <article className="assistant-blocks diff-markdown-preview" aria-label="Markdown preview">
             <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={repositoryUrlTransform} components={{
               pre: MarkdownPreviewCodeBlock,
               table: MarkdownTable,

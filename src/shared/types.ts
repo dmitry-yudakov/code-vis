@@ -112,8 +112,8 @@ export interface GitFileDiff {
   path: string;
   staged?: string;
   unstaged?: string;
-  /** Complete current working-tree Markdown, never reconstructed from diff hunks. */
-  preview?: { markdown: string } | { error: string };
+  /** Complete current working-tree document, never reconstructed from diff hunks. */
+  preview?: { markdown: string } | { html: string } | { error: string };
 }
 
 export type AgentProvider = 'claude' | 'codex';

@@ -13,6 +13,7 @@ import { ShellIcon } from '@/features/shell/ShellIcon';
 import type { GitChangedFile } from '@/shared/types';
 import type { RepositoryDiffState } from './useRepositoryDiff';
 import { MarkdownPreviewCodeBlock } from './MarkdownPreviewCodeBlock';
+import { RepositoryHtmlPreview } from './RepositoryHtmlPreview';
 
 function patchLineClass(line: string): string {
   if (line.startsWith('@@')) return 'hunk';
@@ -69,7 +70,9 @@ export function RepositoryDiffInspector({ file, state, onClose, onOpenFile, onRe
       <div ref={restoreScroll} className="diff-inspector-scroll" onScroll={event => { scrollPositions.current[shownView] = event.currentTarget.scrollTop; }}>
         {loading && !diff ? <div className="repository-state"><span className="pulse-dot" /><p>Reading patch…</p></div> : error ? (
           <div className="repository-state error"><strong>Diff unavailable</strong><p>{error}</p><Button type="button" onClick={onRetry}>Try again</Button></div>
-        ) : showPreview ? 'markdown' in preview ? (
+        ) : showPreview ? 'html' in preview ? (
+          <RepositoryHtmlPreview html={preview.html} />
+        ) : 'markdown' in preview ? (
           <article className="assistant-blocks diff-markdown-preview" aria-label="Markdown preview">
             <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
               pre: MarkdownPreviewCodeBlock,

@@ -129,6 +129,27 @@ describe('Git repository status', () => {
     expect(diff.preview).toEqual({ markdown: current });
   });
 
+  it.each(['index.html', 'design.HTM'])('previews the current %s and keeps the patch after deletion', async (name) => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'codeai-html-'));
+    await execute('git', ['init', '-b', 'main'], { cwd: directory });
+    const staged = '<!doctype html>\n<h1>Staged design</h1>\n';
+    await writeFile(path.join(directory, name), staged);
+    await execute('git', ['add', name], { cwd: directory });
+    const working = '<!doctype html>\n<h1>Working design</h1>\n';
+    await writeFile(path.join(directory, name), working);
+    const read = async () => readFileDiff(directory, findChangedFile(await readWorkingTree(directory), name)!);
+    expect(await read()).toMatchObject({
+      staged: expect.stringContaining('+<h1>Staged design</h1>'),
+      unstaged: expect.stringContaining('+<h1>Working design</h1>'),
+      preview: { html: working },
+    });
+    await rm(path.join(directory, name));
+    expect(await read()).toMatchObject({
+      unstaged: expect.stringContaining('-<h1>Staged design</h1>'),
+      preview: { error: expect.stringContaining('no longer exists') },
+    });
+  });
+
   it('retains patches when Markdown cannot be previewed and recovers after refresh', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'codeai-markdown-errors-'));
     await execute('git', ['init', '-b', 'main'], { cwd: directory });

@@ -2,11 +2,12 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { namesOpenFiles, readBoundedTextFile } from '@/server/boundedTextFile';
 import { runRegistry } from '@/server/runs/runRegistry';
+import { repositoryPreviewKind } from '@/shared/repositoryFiles';
 import { isNotRepositoryOutput, runGitRead } from './gitRead';
 import type { GitChangedFile, GitFileDiff, GitFileStatus, GitWorkingTree } from '@/shared/types';
 
 const DIFF_BUFFER_BYTES = 2 * 1024 * 1024;
-const MARKDOWN_PREVIEW_BYTES = 512 * 1024;
+const DIFF_PREVIEW_BYTES = 512 * 1024;
 export const DETACHED_HEAD = 'Detached HEAD';
 
 interface GitFailure extends Error {
@@ -111,9 +112,10 @@ async function readDiff(repositoryPath: string, args: string[], allowedExitCodes
   }
 }
 
-async function readMarkdownPreview(repositoryPath: string, filePath: string): Promise<NonNullable<GitFileDiff['preview']>> {
+async function readDiffPreview(repositoryPath: string, filePath: string, kind: 'markdown' | 'html'): Promise<NonNullable<GitFileDiff['preview']>> {
+  const label = kind === 'markdown' ? 'Markdown' : 'HTML';
   // The checkout is agent-writable: never silently skip the handle's path proof on other systems.
-  if (!namesOpenFiles()) return { error: 'Markdown preview currently requires Linux to verify the file stays inside this repository.' };
+  if (!namesOpenFiles()) return { error: `${label} preview currently requires Linux to verify the file stays inside this repository.` };
   const release = runRegistry.acquireCheckoutRead(repositoryPath, undefined, true);
   if (!release) return { error: 'This repository is busy. Refresh to try again.' };
   try {
@@ -123,10 +125,10 @@ async function readMarkdownPreview(repositoryPath: string, filePath: string): Pr
     if (!target.startsWith(root + path.sep) || await realpath(target) !== target) {
       return { error: 'Preview is unavailable for symbolic links or files outside this repository.' };
     }
-    const result = await readBoundedTextFile(target, MARKDOWN_PREVIEW_BYTES, { exactly: true });
-    if ('text' in result) return { markdown: result.text };
-    if (result.issue === 'too-large') return { error: 'Markdown preview is limited to 512 KiB per file.' };
-    if (result.issue === 'not-text') return { error: 'Markdown preview requires a UTF-8 text file.' };
+    const result = await readBoundedTextFile(target, DIFF_PREVIEW_BYTES, { exactly: true });
+    if ('text' in result) return kind === 'markdown' ? { markdown: result.text } : { html: result.text };
+    if (result.issue === 'too-large') return { error: `${label} preview is limited to 512 KiB per file.` };
+    if (result.issue === 'not-text') return { error: `${label} preview requires a UTF-8 text file.` };
     return { error: 'The current file could not be read. Refresh to try again.' };
   } catch (error) {
     return { error: (error as NodeJS.ErrnoException).code === 'ENOENT'
@@ -154,6 +156,7 @@ export async function readFileDiff(repositoryPath: string, file: GitChangedFile)
   } else if (file.unstaged) {
     result.unstaged = await readDiff(repositoryPath, ['diff', ...common, '--', file.path]);
   }
-  if (/\.(md|markdown)$/i.test(file.path)) result.preview = await readMarkdownPreview(repositoryPath, file.path);
+  const previewKind = repositoryPreviewKind(file.path);
+  if (previewKind) result.preview = await readDiffPreview(repositoryPath, file.path, previewKind);
   return result;
 }
