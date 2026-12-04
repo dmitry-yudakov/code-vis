@@ -708,39 +708,44 @@ stored data. `next dev` and `next build` now use Turbopack, and `next dev` write
 
 ## Arena and Inbox
 
-**More → Observer** opens one text/voice conversation across active sessions on the home machine
-and its directly attached executors. Ask **“What needs me?”**, ask about a named session, or ask
-it to relay a follow-up. It shows the target, exact message and execution choices before **Send
-follow-up**; in voice mode say **“Send it”** or **“Cancel”**. Session excerpts go to the selected
-home provider using your existing login. Observer can also prepare permission, queued-message
-and run-cancellation previews for you to confirm.
+In Arena, select **Deputy** in the desktop dock or **More → Deputy** on a phone. The panel
+opens beside the session list on desktop and below it on phones. You can chat or start a voice
+call while browsing Arena. **Full screen** opens the call stage, and **Side panel** brings back
+Arena. Switching views keeps the conversation, draft and active call.
 
-Ask Observer to start or queue a new session by giving it a project and a first instruction.
+Use **Chat** and **Show stage** to switch within a narrow view. **Raised hands** shows pending
+approvals and failed sessions on the home machine and its directly attached executors. **Review**
+opens the exact approval request in Chat. Use **Approve request** or **Deny request** to decide.
+
+Use **Briefing** to ask **“What needs me?”**, ask about a named session, or ask Deputy to relay a
+follow-up. Review the target, message and execution choices before choosing **Send follow-up**.
+Session excerpts go to the selected home provider using your existing login. Deputy can also
+prepare queued-message and run-cancellation previews for you to confirm.
+
+Ask Deputy to start or queue a new session by giving it a project and a first instruction.
 Review the editable **New session** setup and confirm **Start in background** or **Queue session**.
 
-**Live voice** starts an interruptible GPT-Live call on any supported desktop, tablet or phone
+**Live** starts an interruptible GPT-Live call on any supported desktop, tablet or phone
 browser. The CodeAI machine serving the page needs a recent Codex CLI signed in with ChatGPT
 through `codex login`. Live voice shares microphone audio and requested session details with
 OpenAI. Open CodeAI over trusted HTTPS on a paired device or use localhost, then allow microphone
-access. Keep Observer in the foreground.
+access. Keep Deputy in the foreground.
 
 For short follow-ups, an on-device voice reads the exact preview and local Whisper checks your
 spoken confirmation. In both voice modes, follow-ups with Cyrillic text in the request or preview
 use **Send follow-up** on screen. Use the displayed confirmation controls to review other actions.
 Only one Live call runs on the serving machine at a time. If a call drops or reaches its 30-minute
-limit, open **Live voice** again to continue.
+limit, select **Live** again to continue.
 
-**Voice** starts foreground conversation: speak, pause, hear the answer, then speak again.
-Input uses the [local Whisper setup](#local-voice-input-in-vr); output uses an available device
-speech voice, whose name/service appears while active. Remote use requires trusted HTTPS and
-microphone permission. In either voice mode, **Mute microphone** pauses input while replies can
-still play. Select **Unmute microphone** to resume. If you mute during a Live voice confirmation,
-you can review and send the follow-up on screen. **Stop voice**, closing Observer, navigation or
-hiding the page releases audio. Background/locked-phone audio is outside this version; real-phone
-acceptance remains pending.
-The latest 100 Observer messages stay in this tab's memory. Its current draft and exact pending
-delivery survive reload. **Check delivery** and **Retry send** retain an uncertain message's UUID;
-briefings remain usable while its delivery is unresolved.
+**Local** uses the [local Whisper setup](#local-voice-input-in-vr) for transcription and an
+available device voice for replies. In either mode, **Mute microphone** pauses input and **Mute
+spoken replies** silences Deputy. **Captions** displays completed voice replies on the stage or in
+the side panel. If the call skips or interrupts a follow-up readback, use **Send follow-up** in Chat.
+**Leave call**, closing Deputy, navigating away or hiding the page releases audio.
+
+The latest 100 Deputy messages stay in this tab's memory. Its current draft and exact pending
+delivery survive reload. **Check delivery** and **Retry send** retain an uncertain message's UUID
+while briefings remain available.
 
 Conversation URLs use `/?session=<id>` on the machine serving the page. Only a conversation on an
 attached executor adds `&machine=<id>`; its project comes from the saved conversation. An empty

@@ -74,11 +74,11 @@ model requests using its own configuration and credentials.
   reach the same workspace. Attach another execution machine to view and manage its sessions from
   your Arena. See [device setup](docs/user-guide.md#personal-devices) and
   [execution machines](docs/user-guide.md#execution-machines).
-- **Optional integrations.** The built-in Observer can brief you across sessions and help you send
+- **Optional integrations.** The built-in Deputy can brief you across sessions and help you send
   confirmed follow-ups. Scoped MCP grants let an external agent host read the serving machine’s
   sessions and request selected actions. Docker execution is opt-in. Physical phone voice,
   external model-host and Docker release verification are still tracked in the corresponding
-  [Observer story](stories/STORY-20261117-global-observer.md),
+  [Deputy story](stories/STORY-20261117-global-observer.md),
   [MCP story](stories/STORY-20261120-mcp-external-observer.md) and
   [Docker guide](docs/docker-execution.md).
 - **Spatial and VR.** Explore diagrams in a desktop 3D view or a paired WebXR headset. A core

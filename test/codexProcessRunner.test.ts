@@ -149,7 +149,7 @@ describe.sequential('CodexProcessRunner', () => {
     expect(start.dynamicTools).toBeUndefined();
     expect(start).toMatchObject({ ephemeral: true, config: { project_doc_max_bytes: 0,
       features: { shell_tool: false, multi_agent: false, code_mode_host: false, memories: false } } });
-    expect(start.baseInstructions).toContain(backgroundTask === 'archive-check' ? 'ARCHIVE or KEEP_OPEN' : backgroundTask === 'observer' ? 'workspace Observer' : 'title');
+    expect(start.baseInstructions).toContain(backgroundTask === 'archive-check' ? 'ARCHIVE or KEEP_OPEN' : backgroundTask === 'observer' ? 'You are Deputy' : 'title');
     expect(start.developerInstructions).not.toContain('built-in repository');
     const turn = invocation.requests.find((request: RecordedRequest) => request.method === 'turn/start').params;
     expect(turn.input).toHaveLength(1);

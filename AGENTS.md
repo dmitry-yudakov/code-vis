@@ -106,11 +106,11 @@ Updated 2026-12-03. When a story ships, change the line that names it; each stor
   unit checks, 25 production-browser cases, TypeScript, isolated build, both-theme desktop/phone
   screenshot inspection and independent review pass; a transient provider-test failure is recorded
   in the story. The running application has not been rebuilt or restarted.
-- **In flight:** [Story 147](stories/STORY-20261117-global-observer.md) — More → Observer adds global
-  text/voice briefings and confirmed follow-ups, with independent drafts and exact-send recovery.
-  Production-browser journeys, both-theme desktop/phone screenshots, isolated build, TypeScript,
-  independent review and a real Codex inference pass. Physical phone/Whisper acceptance remains
-  pending; the running application has not been rebuilt or restarted.
+- **In flight:** [Story 147](stories/STORY-20261117-global-observer.md) — Deputy opens from the desktop
+  dock above Arena or from More on phones. Raised hands open exact approval previews. Local and Live
+  calls support separate input and output mute controls and captions. Focused units, production-browser journeys,
+  both-theme desktop/phone screenshot inspection, isolated build, TypeScript and independent review
+  pass. Physical phone and live audio acceptance remain pending.
 - **Shipped:** [Story 146](stories/STORY-20261117-chat-commands.md) — `/` opens keyboard-selectable
   chat commands for `/autoclose` (on by default), `/new`, `/archive` and `/close`.
   Archiving the project's final active conversation opens inline setup with focus, preserving

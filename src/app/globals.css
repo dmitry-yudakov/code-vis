@@ -168,17 +168,18 @@ body[data-wide-titlebar] .app-header :is(a, button, input, select, textarea, sum
 .canvas-hidden .drawer-composer { padding-inline: max(10px, calc((100% - 760px) / 2)); }
 .arena-breadcrumb { margin: 0; color: var(--ink-2); font: 600 12px/1 var(--mono); }
 
-/* Session views stay at the top; the divider anchors Arena, Inbox, and More at the bottom. */
+/* Session views stay at the top. The divider anchors Deputy, Arena, Inbox, and More at the bottom. */
 /* No z-index: More's menu has to rise above the panel overlays, so the bar opens no stacking context. */
 .activity-bar { grid-area: activity; min-height: 0; display: flex; flex-direction: column; align-items: center; padding: 8px 0; gap: 4px; border-right: 1px solid var(--line); background: var(--raised); }
 .activity-bar .activity-item, .activity-bar .more-menu > button { position: relative; width: 40px; height: 44px; flex: none; display: grid; place-items: center; padding: 0; color: var(--muted); }
 /* Keep the 48px column; inset its frame and controls without clipping markers or More. */
 .app-shell:not(.dock-capacity-0) .activity-bar { margin: var(--pane-gutter, 0px); }
 .app-shell:not(.dock-capacity-0) .activity-bar .activity-item, .app-shell:not(.dock-capacity-0) .activity-bar .more-menu > button { width: 32px; }
+.app-shell:not(.dock-capacity-0) .activity-bar .activity-item { flex-shrink: 1; min-height: 32px; }
 .activity-bar .activity-item:hover, .activity-bar .more-menu > button:hover { color: var(--ink); background: var(--control-wash); }
 /* The rounded surface is inset from the rail; a short marker also identifies the shown view. */
-.activity-bar .activity-item:is([aria-pressed="true"], [aria-current="page"]) { color: var(--plot); background: var(--plot-wash); }
-.activity-bar .activity-item:is([aria-pressed="true"], [aria-current="page"])::before { content: ''; position: absolute; left: -3px; top: 50%; width: 3px; height: 18px; border-radius: 2px; background: var(--plot); transform: translateY(-50%); }
+.activity-bar .activity-item:is([aria-pressed="true"], [aria-current="page"], [aria-expanded="true"]) { color: var(--plot); background: var(--plot-wash); }
+.activity-bar .activity-item:is([aria-pressed="true"], [aria-current="page"], [aria-expanded="true"])::before { content: ''; position: absolute; left: -3px; top: 50%; width: 3px; height: 18px; border-radius: 2px; background: var(--plot); transform: translateY(-50%); }
 .activity-divider { width: 24px; height: 1px; flex: none; margin: auto 0 6px; background: var(--line); }
 .shell-icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 /* A change count is a fact about the repository, not a run state: it stays achromatic and leaves
@@ -195,6 +196,11 @@ body[data-wide-titlebar] .app-header :is(a, button, input, select, textarea, sum
 .session-advanced-settings label { margin-top: 10px; }
 
 .arena { grid-column: rail / -1; grid-row: 2; min-width: 0; min-height: 0; overflow: auto; padding: 16px clamp(20px, 5vw, 72px) 72px; background: var(--shell); }
+.app-shell.arena-deputy-docked:not(.dock-capacity-0) {
+  grid-template-columns: [activity] 48px [rail] 0 [files] 0 [canvas] minmax(0, 1fr) [dock] clamp(340px, 34vw, 460px);
+}
+.arena-deputy-docked:not(.dock-capacity-0) > :is(.arena, .app-loading) { grid-column-end: dock-start; }
+.arena-deputy-panel { grid-area: dock; }
 .arena-navbar-actions { display: flex; align-items: center; gap: 7px; }
 .arena-navbar-actions .MuiButton-root { white-space: nowrap; }
 .arena-docker-setting, .arena-docker-setting > div { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -1031,6 +1037,11 @@ body[data-wide-titlebar] .app-header :is(a, button, input, select, textarea, sum
 
 /* The existing zero-dock band selects one full-width module above a bottom navigation bar. */
 .app-shell.dock-capacity-0 { --app-header-height: 44px; grid-template-columns: [activity rail files canvas dock] minmax(0, 1fr); grid-template-rows: calc(var(--app-header-height) + var(--titlebar-offset, 0px)) minmax(0, 1fr) auto; grid-template-areas: "header" "canvas" "activity"; }
+.app-shell.dock-capacity-0.arena-deputy-docked {
+  grid-template-rows: calc(var(--app-header-height) + var(--titlebar-offset, 0px)) minmax(0, 1fr) minmax(0, 62%) auto;
+  grid-template-areas: "header" "canvas" "deputy" "activity";
+}
+.dock-capacity-0 > .arena-deputy-panel { grid-area: deputy; }
 .dock-capacity-0 :is(.canvas-workspace, .repository-region, .file-view-region, .conversation-region) { grid-column: 1; grid-row: 2; position: relative; inset: auto; width: auto; margin: 0; min-width: 0; }
 .dock-capacity-0 :is(.repository-sidebar, .conversation-drawer) { border: 0; border-radius: 0; box-shadow: none; }
 .dock-capacity-0 .repository-sidebar { grid-template-columns: minmax(0, 1fr); }

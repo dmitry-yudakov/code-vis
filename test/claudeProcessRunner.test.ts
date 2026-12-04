@@ -109,7 +109,7 @@ describe.sequential('ClaudeProcessRunner', () => {
     expect(args[args.indexOf('--setting-sources') + 1]).toBe('');
     expect(args).toContain('--system-prompt');
     expect(args).not.toContain('--resume');
-    expect(args[args.indexOf('--system-prompt') + 1]).toContain(backgroundTask === 'archive-check' ? 'ARCHIVE or KEEP_OPEN' : backgroundTask === 'observer' ? 'workspace Observer' : 'title');
+    expect(args[args.indexOf('--system-prompt') + 1]).toContain(backgroundTask === 'archive-check' ? 'ARCHIVE or KEEP_OPEN' : backgroundTask === 'observer' ? 'You are Deputy' : 'title');
   });
 
   it('retains tool identities/results and root final identity without private provider fields', async () => {

@@ -15,7 +15,8 @@ const VIEW_LABELS: Record<SideTab, string> = { files: 'Files', changes: 'Reposit
 export const ARENA_SHORTCUT_HINT = { title: 'Arena · Ctrl/Cmd+J', 'aria-keyshortcuts': 'Control+J Meta+J' };
 
 /** The desktop rail and compact bottom navigation for workspace views and global destinations. */
-export function ActivityBar({ views, shownView, changeCount = 0, arenaSection, arenaLinkRef, arenaShortcutHint, unread, updateCount = 0, more, moreRef, onMoreToggle, onToggleView, compact = false, workspace, fileView }: {
+export function ActivityBar({ views, shownView, changeCount = 0, arenaSection, arenaLinkRef, arenaShortcutHint, unread, updateCount = 0,
+  deputyOpen, deputyTriggerRef, onOpenDeputy, more, moreRef, onMoreToggle, onToggleView, compact = false, workspace, fileView }: {
   compact?: boolean;
   /** The compact session's Chat and Canvas controls. */
   workspace?: ReactNode;
@@ -29,6 +30,9 @@ export function ActivityBar({ views, shownView, changeCount = 0, arenaSection, a
   arenaShortcutHint?: typeof ARENA_SHORTCUT_HINT;
   unread: number;
   updateCount?: number;
+  deputyOpen: boolean;
+  deputyTriggerRef?: RefObject<HTMLButtonElement | null>;
+  onOpenDeputy(): void;
   more: ReactNode;
   moreRef?: RefObject<DesktopPopoverHandle | null>;
   onMoreToggle?(open: boolean): void;
@@ -82,6 +86,12 @@ export function ActivityBar({ views, shownView, changeCount = 0, arenaSection, a
         );
       })}
       <span className="activity-divider" aria-hidden="true" />
+      {!compact && <IconButton ref={deputyTriggerRef} type="button" className="activity-item" aria-label="Deputy" aria-haspopup={arenaSection ? undefined : 'dialog'}
+        aria-expanded={deputyOpen} title="Deputy" onClick={event => {
+          moreRef?.current?.close();
+          event.currentTarget.focus({ preventScroll: true });
+          onOpenDeputy();
+        }}><ShellIcon name="radio" /></IconButton>}
       {compact && !inboxInMore && inboxLink}
       <IconButton component={Link}
         ref={arenaLinkRef}
@@ -108,6 +118,9 @@ export function ActivityBar({ views, shownView, changeCount = 0, arenaSection, a
           {inboxInMore && <Button component={Link} href={ARENA_SECTION_PATHS.inbox} scroll={false}
             className="activity-more-item" color="inherit" startIcon={<ShellIcon name="inbox" />} onClick={close}>{inboxLabel}</Button>}
           {(moreViews.length > 0 || inboxInMore) && <Divider />}
+          {compact && <Button className="activity-more-item" color="inherit" startIcon={<ShellIcon name="radio" />}
+            aria-haspopup={arenaSection ? undefined : 'dialog'} aria-expanded={deputyOpen}
+            onClick={() => { close(); onOpenDeputy(); }}>Deputy</Button>}
           {more}
         </div>}
       </DesktopPopover>

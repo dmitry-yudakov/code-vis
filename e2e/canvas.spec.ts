@@ -2102,7 +2102,8 @@ test('picks side-panel views from the activity bar, leaves focus, and reaches th
   await expect(header.getByRole('button', { name: /^(Repository|Arena|Inbox)/ })).toHaveCount(0);
   await expect(header.locator('details:not(.new-session-menu, .device-menu, .session-advanced-settings)')).toHaveCount(0);
   const bar = activityBar(page);
-  await expect(bar.locator(':scope > :is(button, a), .more-menu > button')).toHaveCount(6);
+  await expect(bar.locator(':scope > :is(button, a), .more-menu > button')).toHaveCount(7);
+  await expect(bar.getByRole('button', { name: 'Deputy', exact: true })).toBeVisible();
   await expect(activityView(page, 'Repository')).toHaveAccessibleName('Repository, 2 files');
   await expect(activityView(page, 'Repository').locator('.activity-badge')).toHaveText('2');
   await showCanvas(page);

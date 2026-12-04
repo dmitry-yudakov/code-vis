@@ -177,15 +177,24 @@ for (const appearance of ['light', 'dark']) {
       await expect(history).toHaveCSS('background-color', selection.background);
       await page.screenshot({ path: testInfo.outputPath('workspace.png'), animations: 'disabled' });
 
+      const deputy = bar.getByRole('button', { name: 'Deputy', exact: true });
       const arena = bar.getByRole('link', { name: 'Arena', exact: true });
       const inbox = bar.getByRole('link', { name: /^Inbox/ });
       const more = bar.getByRole('button', { name: 'More', exact: true });
-      const positions = async () => Promise.all([arena.boundingBox(), inbox.boundingBox(), more.boundingBox()]);
+      const positions = async () => Promise.all([deputy.boundingBox(), arena.boundingBox(), inbox.boundingBox(), more.boundingBox()]);
       const anchored = await positions();
-      expect(anchored[0]!.y).toBeGreaterThan(700);
-      expect(anchored[1]!.y - anchored[0]!.y - anchored[0]!.height).toBeLessThanOrEqual(8);
-      expect(anchored[2]!.y - anchored[1]!.y - anchored[1]!.height).toBeLessThanOrEqual(8);
-      expect(900 - anchored[2]!.y - anchored[2]!.height).toBeLessThanOrEqual(12);
+      for (let index = 1; index < anchored.length; index += 1) {
+        const previous = anchored[index - 1]!;
+        const gap = anchored[index]!.y - previous.y - previous.height;
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThanOrEqual(8);
+      }
+      expect(900 - anchored[3]!.y - anchored[3]!.height).toBeLessThanOrEqual(12);
+
+      await page.setViewportSize({ width, height: 390 });
+      const shortMore = (await more.boundingBox())!;
+      expect(shortMore.y + shortMore.height).toBeLessThanOrEqual(390);
+      await page.setViewportSize({ width, height: 900 });
 
       await arena.click();
       await expect(page.getByRole('main', { name: 'Arena', exact: true })).toBeVisible();
@@ -211,9 +220,17 @@ for (const appearance of ['light', 'dark']) {
 
       await more.focus();
       await page.keyboard.press('Enter');
-      await expect(page.locator('.desktop-picker-paper:visible').getByRole('group', { name: 'Theme', exact: true })).toBeVisible();
+      const menu = page.locator('.desktop-picker-paper:visible');
+      await expect(menu.getByRole('group', { name: 'Theme', exact: true })).toBeVisible();
+      await expect(menu.getByRole('button', { name: 'Deputy', exact: true })).toHaveCount(0);
+      await deputy.focus();
+      await page.keyboard.press('Enter');
+      const deputyDialog = page.getByRole('dialog', { name: 'Deputy', exact: true });
+      await expect(deputyDialog).toBeVisible();
+      await expect(menu).toHaveCount(0);
       await page.keyboard.press('Escape');
-      await expect(more).toBeFocused();
+      await expect(deputyDialog).toBeHidden();
+      await expect(deputy).toBeFocused();
 
       await page.getByRole('tablist', { name: 'Open session views', exact: true }).getByRole('tab', { selected: true }).press('Delete');
       await expect(page.getByRole('heading', { name: 'No open sessions', exact: true })).toBeVisible();

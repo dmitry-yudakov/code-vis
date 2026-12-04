@@ -3,11 +3,14 @@ import type { ArenaMachineSnapshot, PublicSession, RunDiscovery, RunPermissionSu
 import { machineApiPath } from '@/features/machines/routes';
 
 type SessionAction = Extract<ObserverAction, { sessionId: string }>;
+export type ObserverPermissionTarget = Omit<Extract<SessionAction, { kind: 'permission' }>, 'kind' | 'decision'>;
 export interface ObserverActionPreview {
   action: SessionAction;
   title: string;
   permission?: RunPermissionSummary;
   original?: { id: string; text: string };
+  manualPermission?: true;
+  readbackPending?: true;
 }
 
 async function read<T>(path: string, parent?: AbortSignal): Promise<T> {
@@ -84,7 +87,7 @@ export function observerActionSpeech(preview: ObserverActionPreview): string {
 }
 
 export function observerActionVoiceAllowed(preview: ObserverActionPreview): boolean {
-  return actionReadback(preview).length <= 1200;
+  return !preview.manualPermission && !preview.readbackPending && actionReadback(preview).length <= 1200;
 }
 
 /** Retry only the pinned identity. A resolved permission or replaced run never selects another. */

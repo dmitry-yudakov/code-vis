@@ -6,7 +6,10 @@ import { readBackLiveDelivery, REVIEW_MESSAGE_ON_SCREEN, type ObserverVoiceMute 
 export async function runObserverLiveVoice(input: {
   signal: AbortSignal;
   mute: ObserverVoiceMute;
+  output: ObserverVoiceMute;
   status(text: string): void;
+  speaking(active: boolean): void;
+  speech(text: string, speaking: boolean): void;
   message(role: 'user' | 'assistant', text: string): void;
   preview(value: ObserverLivePreview, signal: AbortSignal): Promise<ObserverDelivery | undefined>;
   confirm(delivery: ObserverDelivery, text: string, signal: AbortSignal): Promise<string> | string;
@@ -22,6 +25,11 @@ export async function runObserverLiveVoice(input: {
   let stream: MediaStream | undefined;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let setupDeadline: ReturnType<typeof setTimeout> | undefined;
+  let audioMeter: ReturnType<typeof setInterval> | undefined;
+  let readingBack = false;
+  const updateOutput = () => { audio.muted = readingBack || input.output.muted; };
+  input.output.addEventListener('change', updateOutput, { signal });
+  updateOutput();
   const fail = (message: string) => lifetime.abort(new Error(message));
   const armWatchdog = () => {
     clearTimeout(watchdog);
@@ -30,6 +38,7 @@ export async function runObserverLiveVoice(input: {
   const close = () => {
     clearTimeout(watchdog);
     clearTimeout(setupDeadline);
+    clearInterval(audioMeter);
     peer.close();
     audio.pause();
     audio.srcObject = null;
@@ -40,9 +49,15 @@ export async function runObserverLiveVoice(input: {
     if (peer.connectionState === 'failed' || peer.connectionState === 'disconnected')
       fail('Live voice lost its audio connection. Retry Live voice.');
   };
-  peer.ontrack = ({ streams, track }) => {
+  peer.ontrack = ({ streams, track, receiver }) => {
     if (signal.aborted) return;
     audio.srcObject = streams[0] ?? new MediaStream([track]);
+    clearInterval(audioMeter);
+    audioMeter = setInterval(() => {
+      const speaking = !audio.muted && receiver.getSynchronizationSources?.().some(source =>
+        performance.now() - source.timestamp < 300 && (source.audioLevel ?? 0) > 0.015);
+      input.speaking(Boolean(speaking));
+    }, 120);
     void audio.play().catch(() => {
       if (!signal.aborted) fail('This device blocked voice playback. Check its audio settings and retry.');
     });
@@ -85,7 +100,8 @@ export async function runObserverLiveVoice(input: {
     let waitingPreview: ObserverLivePreview | undefined;
     const microphone = stream;
     const prepare = async (preview: ObserverLivePreview, previewSignal: AbortSignal) => {
-      const readBackSignal = AbortSignal.any([previewSignal, input.mute.captureSignal]);
+      const readBackSignal = AbortSignal.any([previewSignal, input.mute.captureSignal, input.output.captureSignal]);
+      let paused = false;
       try {
         const delivery = await input.preview(preview, previewSignal);
         if (previewSignal.aborted) return;
@@ -94,16 +110,17 @@ export async function runObserverLiveVoice(input: {
           input.status(REVIEW_MESSAGE_ON_SCREEN);
           return;
         }
-        audio.muted = true;
+        paused = readingBack = true;
+        updateOutput();
         await sender.replaceTrack(null);
         readBackSignal.throwIfAborted();
-        await readBackLiveDelivery({ stream: microphone, delivery, signal: readBackSignal, status: input.status,
+        await readBackLiveDelivery({ stream: microphone, delivery, signal: readBackSignal, status: input.status, speech: input.speech,
           confirm: text => input.confirm(delivery, text, readBackSignal) });
       } catch {
         if (!previewSignal.aborted) input.status(REVIEW_MESSAGE_ON_SCREEN);
       } finally {
-        if (!signal.aborted && audio.muted) {
-          try { await sender.replaceTrack(track); audio.muted = false; }
+        if (!signal.aborted && paused) {
+          try { await sender.replaceTrack(track); readingBack = false; updateOutput(); }
           catch { fail('Could not resume the microphone. Retry Live voice.'); }
         }
       }

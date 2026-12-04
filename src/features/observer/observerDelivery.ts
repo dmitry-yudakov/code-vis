@@ -13,6 +13,7 @@ export const observerDeliverySchema = observerProposalSchema.extend({
   title: z.string().max(500), mode: z.enum(AGENT_MODES),
   modelSelection: z.object({ model: z.string().max(200).optional(), effort: z.string().max(40).optional() }).strict(),
   attempted: z.boolean(), screenOnly: z.literal(true).optional(),
+  readbackPending: z.literal(true).optional(),
 });
 export type ObserverDelivery = z.infer<typeof observerDeliverySchema>;
 export type ReplyOptions = (machine: ArenaMachineSnapshot, summary: ArenaMachineSnapshot['sessions'][number]) => ArenaReplyOptions;

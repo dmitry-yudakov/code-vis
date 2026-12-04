@@ -111,7 +111,7 @@ if (mode === 'worktree-tool') {
 }
 
 if (args.includes('--no-session-persistence')) {
-  if (valueAfter('--system-prompt')?.includes("CodeAI's workspace Observer")) {
+  if (valueAfter('--system-prompt')?.includes("You are Deputy, CodeAI's assistant")) {
     const data = JSON.parse(prompt.slice(prompt.indexOf('\n') + 1));
     const row = data.context.rows.find(row => data.currentQuestion.includes(row.sessionId)) ?? data.context.rows[0];
     const target = row && { machineId: row.machineId, sessionId: row.sessionId };

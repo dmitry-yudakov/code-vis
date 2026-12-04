@@ -260,3 +260,36 @@ Real phone microphone/Whisper quality, device speech playback and foreground tur
 require the intended paired phone; mocked APIs do not close that acceptance gate. Live attached
 executor transport and a real Claude Observer inference were not rerun. Status remains In progress
 for the physical-phone gate. The running application has not been rebuilt or restarted.
+
+## December 4 follow-up — Deputy call stage
+
+**Deputy** above **Arena** in the desktop dock opens the full-screen Call design with the stage
+beside chat. On phones, **More → Deputy** opens the view with a control to switch between the stage
+and chat. The stage shows the speaking indicator, captions, raised approval requests,
+failed sessions and the remaining session roster. Local and Live controls mute the microphone and
+spoken replies independently. A muted or interrupted readback leaves the exact preview available
+for on-screen confirmation. Raised-hand approvals use the canonical request and recheck it before
+either decision. Chat retains independent drafts, exact delivery recovery and the current session
+setup and restart confirmation flows.
+
+Verified with 213 focused unit checks, 38 production-browser cases, desktop and phone screenshots
+in both themes, TypeScript, an isolated production build and independent review. Four Codex runner
+process-cleanup failures reproduced on an unchanged checkout. Media paths used browser fixtures.
+Real Live audio and physical phone/Whisper acceptance remain pending. The running application
+still needs a rebuild to show Deputy.
+
+The dock follow-up keeps Deputy above Arena across desktop views and preserves the compact More
+entry. The 39 Deputy browser cases and three activity-bar cases passed, including focus return,
+short windows and both desktop themes. Twenty-eight focused unit checks, TypeScript and the
+isolated build passed. The CSS color-literal assertion also failed on unchanged `HEAD`.
+
+## December 4 follow-up — Deputy alongside Arena
+
+Deputy opens with chat and call controls in a panel beside active sessions on desktop and below
+them on phones. **Full screen** opens the call stage and **Side panel** returns to Arena. The draft,
+conversation and active call survive either switch. Calls continue across Arena tabs and release
+the microphone when the user leaves Arena.
+
+Verification covered 63 focused unit tests, 46 Chromium cases, dark and light screenshots,
+TypeScript, an isolated production build and independent review. The previous full-screen build
+failed the new panel regression as expected. Voice cases used browser fixtures.

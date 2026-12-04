@@ -9,6 +9,8 @@ import { PaneMaximizeButton } from '@/features/shell/PaneMaximizeButton';
 function activityBar(props: Partial<ComponentProps<typeof ActivityBar>> = {}) {
   return renderToStaticMarkup(createElement(ActivityBar, {
     views: ['changes', 'history'],
+    deputyOpen: false,
+    onOpenDeputy: vi.fn(),
     unread: 0,
     onToggleView: vi.fn(),
     more: createElement('button', { type: 'button' }, 'Export session'),
@@ -24,27 +26,28 @@ function controlNames(markup: string): string[] {
 describe('activity bar', () => {
   it('offers Files independently beside Repository and marks only the selected view', () => {
     const markup = activityBar({ views: ['files', 'changes', 'history'], shownView: 'files', changeCount: 3 });
-    expect(controlNames(markup)).toEqual(['Files', 'Repository, 3 files', 'History', 'Arena', 'Inbox', 'More']);
+    expect(controlNames(markup)).toEqual(['Files', 'Repository, 3 files', 'History', 'Deputy', 'Arena', 'Inbox', 'More']);
     expect(markup).toMatch(/aria-label="Files" aria-pressed="true"/);
     expect(markup).toMatch(/aria-label="Repository, 3 files" aria-pressed="false"/);
   });
-  it('lists the session views, then the Arena and the Inbox, then More', () => {
+  it('lists the session views, then Deputy, Arena, Inbox and More', () => {
     const markup = activityBar();
     expect(markup).toMatch(/^<nav class="activity-bar" aria-label="Views">/);
-    expect(controlNames(markup)).toEqual(['Repository', 'History', 'Arena', 'Inbox', 'More']);
+    expect(controlNames(markup)).toEqual(['Repository', 'History', 'Deputy', 'Arena', 'Inbox', 'More']);
+    expect(activityBar({ deputyOpen: true })).toMatch(/aria-label="Deputy" aria-haspopup="dialog" aria-expanded="true"/);
     expect(markup).toContain('href="/arena"');
     expect(markup).toContain('href="/arena/inbox"');
     // Each control names itself for the pointer as well as for assistive technology.
-    expect(markup.match(/<(?:button|a|summary)\b[^>]*title="/g)).toHaveLength(5);
+    expect(markup.match(/<(?:button|a|summary)\b[^>]*title="/g)).toHaveLength(6);
   });
 
   it('offers Reports only where it is given, which is CodeAI\'s own project', () => {
     expect(controlNames(activityBar({ views: ['changes', 'history', 'reports'] })))
-      .toEqual(['Repository', 'History', 'Reports', 'Arena', 'Inbox', 'More']);
+      .toEqual(['Repository', 'History', 'Reports', 'Deputy', 'Arena', 'Inbox', 'More']);
   });
 
   it('has no session views on the Arena page or the welcome screen', () => {
-    expect(controlNames(activityBar({ views: [] }))).toEqual(['Arena', 'Inbox', 'More']);
+    expect(controlNames(activityBar({ views: [] }))).toEqual(['Deputy', 'Arena', 'Inbox', 'More']);
   });
 
   it('presses only the view the side panel shows', () => {
@@ -58,7 +61,7 @@ describe('activity bar', () => {
 
   it('counts the changed files on Changes and the unread items on the Inbox', () => {
     const markup = activityBar({ changeCount: 7, unread: 2 });
-    expect(controlNames(markup)).toEqual(['Repository, 7 files', 'History', 'Arena', 'Inbox, 2 unread', 'More']);
+    expect(controlNames(markup)).toEqual(['Repository, 7 files', 'History', 'Deputy', 'Arena', 'Inbox, 2 unread', 'More']);
     expect(markup).toMatch(/<span class="activity-badge"[^>]*>7<\/span>/);
     expect(markup).toMatch(/<span class="activity-badge attention"[^>]*>2<\/span>/);
     expect(controlNames(activityBar({ changeCount: 1 }))[0]).toBe('Repository, 1 file');
@@ -67,7 +70,7 @@ describe('activity bar', () => {
 
   it('keeps large badges compact while naming their exact counts', () => {
     const markup = activityBar({ changeCount: 10000, unread: 999, updateCount: 123 });
-    expect(controlNames(markup)).toEqual(['Repository, 10000 files', 'History', 'Arena', 'Inbox, 999 unread', 'More']);
+    expect(controlNames(markup)).toEqual(['Repository, 10000 files', 'History', 'Deputy', 'Arena', 'Inbox, 999 unread', 'More']);
     expect(markup).toMatch(/<span class="activity-badge"[^>]*>99\+<\/span>/);
     expect(markup).toMatch(/<span class="activity-badge attention"[^>]*>99\+<\/span>/);
     expect(markup).toContain('aria-description="123 Docker agent updates available"');

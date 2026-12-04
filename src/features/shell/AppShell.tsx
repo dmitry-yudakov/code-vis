@@ -202,9 +202,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [startupRetry, setStartupRetry] = useState(0);
   const shellRef = useRef<HTMLDivElement>(null);
   const arenaLink = useRef<HTMLAnchorElement>(null);
+  const deputyTrigger = useRef<HTMLButtonElement>(null);
   const moreMenuRef = useRef<DesktopPopoverHandle>(null);
   const [machineSettingsOpen, setMachineSettingsOpen] = useState(false);
-  const [observerOpen, setObserverOpen] = useState(false);
+  const [observerView, setObserverView] = useState<'docked' | 'full'>();
+  useEffect(() => {
+    if (!arenaOpen) setObserverView(view => view === 'docked' ? undefined : view);
+  }, [arenaOpen]);
   const [activityLogOpen, setActivityLogOpen] = useState(false);
   const [providerUpdateCount, setProviderUpdateCount] = useState(0);
   const [sessions, setSessions] = useState<SessionSnapshot[]>([]);
@@ -3060,6 +3064,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   // above the explanation for hidden sessions.
   const blockingRun = focusedRunOutcome?.blockingRun;
   const compact = panelLayout.dockCapacity === 0;
+  const observerOpen = Boolean(observerView && !immersiveActive && (arenaOpen || observerView === 'full'));
+  const observerDocked = observerOpen && observerView === 'docked';
   const showHeaderDevices = !compact && deviceAccess.hasOtherPairedDevices;
   const maximized = !arenaOpen && (session || projectWorkspace) ? panelLayout.maximized : null;
   const paneControl = (pane: Pane, label: string) => maximized === pane || panelLayout.canMaximize ? <PaneMaximizeButton
@@ -3146,7 +3152,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       arenaLink={canJumpToArena ? arenaLink : undefined} />}
     <div
       ref={shellRef}
-      className={`app-shell dock-capacity-${panelLayout.dockCapacity} ${projectWorkspace && !arenaOpen ? 'project-workspace' : ''} ${maximized ? `pane-maximized maximized-${maximized}` : ''} ${arenaOpen ? 'arena-mode' : ''} ${canvasHidden ? 'canvas-hidden' : ''}`}
+      className={`app-shell dock-capacity-${panelLayout.dockCapacity} ${projectWorkspace && !arenaOpen ? 'project-workspace' : ''} ${maximized ? `pane-maximized maximized-${maximized}` : ''} ${arenaOpen ? 'arena-mode' : ''} ${observerDocked ? 'arena-deputy-docked' : ''} ${canvasHidden ? 'canvas-hidden' : ''}`}
       style={panelLayout.shellStyle}
     >
       <header className="app-header">
@@ -3403,22 +3409,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           if (arenaSection !== 'sessions') router.push('/arena', { scroll: false });
         }} onClose={() => setCreatingArenaProject(false)} />}
       {!loading && !immersiveActive && <CodeAiLifecycleDialog lifecycle={lifecycle} />}
-      <ObserverDialog open={observerOpen && !immersiveActive} compact={compact} location={`${pathname}?${searchParams}`}
-        machines={arena.machines} localMachineId={localMachineId} options={replyOptionsFor}
-        provider={observerProvider} providers={observerProviders}
-        selection={offeredModelSelection(preferences.models?.[observerProvider], observerProviders?.[observerProvider])}
-        onProvider={provider => updatePreferences(current => ({ ...current, provider }))}
-        blockedReason={restartBlockReason}
-        canBuildRestart={lifecycle.canRequest}
-        onNewSession={action => {
-          launcher.openForObserver(action);
-          setObserverOpen(false);
-        }}
-        onBuildRestart={() => {
-          if (!lifecycle.canRequest) throw new Error(lifecycle.status || 'Build & restart requires CodeAI to be running with npm run start:managed on the home machine.');
-          setObserverOpen(false); lifecycle.ask();
-        }}
-        onClose={() => setObserverOpen(false)} />
       {activityLogOpen && !immersiveActive && <ActivityLogDialog compact={compact}
         machine={arena.machines.find(entry => entry.machine.kind === 'local')} onClose={() => setActivityLogOpen(false)} />}
       {!loading && <MachineSettingsDialog
@@ -3453,6 +3443,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           arenaShortcutHint={arenaShortcutHint}
           unread={arenaUnread.length}
           updateCount={availableProviderUpdateCount}
+          deputyOpen={observerOpen}
+          deputyTriggerRef={deputyTrigger}
+          onOpenDeputy={() => {
+            if (!compact) void lifecycle.refresh();
+            setObserverView(view => view === 'docked' ? undefined : arenaOpen ? 'docked' : 'full');
+          }}
           moreRef={moreMenuRef}
           onMoreToggle={(open) => { if (open) { void lifecycle.refresh(); void launcher.refreshAvailability(); } }}
           onToggleView={(view) => {
@@ -3477,7 +3473,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Button type="button" variant="text" color="inherit" onClick={() => void exportCompleteSession()}>Export session</Button>
               <Divider />
             </>}
-            <Button onClick={() => { moreMenuRef.current?.close(); setObserverOpen(true); }}>Observer</Button>
             {!showHeaderDevices && <DeviceMenu />}
             {compact && providerHealth && (!providerHealth.available || providerHealth.message) && <p>{providerHealth.message || 'Provider setup needed'}</p>}
             <Button type="button" variant="text" color="inherit" onClick={openMachineSettings} aria-description={availableProviderUpdateCount > 0 ? 'Docker agent updates available' : undefined}>
@@ -3884,6 +3879,27 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </>
       )}
+      <ObserverDialog open={observerOpen} docked={observerDocked} compact={compact}
+        location={arenaOpen ? ARENA_SECTION_PATHS.sessions : `${pathname}?${searchParams}`}
+        onToggleDocked={arenaOpen ? () => setObserverView(observerDocked ? 'full' : 'docked') : undefined}
+        machines={arena.machines} localMachineId={localMachineId} options={replyOptionsFor}
+        provider={observerProvider} providers={observerProviders}
+        selection={offeredModelSelection(preferences.models?.[observerProvider], observerProviders?.[observerProvider])}
+        onProvider={provider => updatePreferences(current => ({ ...current, provider }))}
+        blockedReason={restartBlockReason}
+        canBuildRestart={lifecycle.canRequest}
+        onNewSession={action => {
+          launcher.openForObserver(action);
+          setObserverView(undefined);
+        }}
+        onBuildRestart={() => {
+          if (!lifecycle.canRequest) throw new Error(lifecycle.status || 'Build & restart requires CodeAI to be running with npm run start:managed on the home machine.');
+          setObserverView(undefined); lifecycle.ask();
+        }}
+        onClose={() => {
+          setObserverView(undefined);
+          if (arenaOpen) requestAnimationFrame(() => (deputyTrigger.current ?? moreMenuRef.current?.trigger)?.focus({ preventScroll: true }));
+        }} />
       {children}
     </div>
     </RepositoryFilesProvider>

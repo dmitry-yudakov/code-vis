@@ -29,6 +29,14 @@ const SHELL_ICON_PATHS = {
   refresh: 'M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M5 15a8 8 0 0 0 13 3',
   maximize: 'M8 3H3v5M16 3h5v5M21 16v5h-5M3 16v5h5',
   restore: 'M9 3v6H3M15 3v6h6M21 15h-6v6M9 21v-6H3',
+  close: 'm6 6 12 12M18 6 6 18',
+  radio: 'M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
+  microphone: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1m-7 8v3m-3 0h6',
+  headphones: 'M3 15v-3a9 9 0 0 1 18 0v3M3 15a2 2 0 0 1 2-2h1v7H5a2 2 0 0 1-2-2zm18 0a2 2 0 0 0-2-2h-1v7h1a2 2 0 0 0 2-2z',
+  captions: 'M3 5h18v14H3zM10 10H7v4h3m7-4h-3v4h3',
+  phoneOff: 'M3 16v-3c0-4 18-4 18 0v3h-5v-3H8v3zM4 3l16 18',
+  hand: 'M8 12V6a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v7a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-3l-4-5a1.5 1.5 0 0 1 2-2z',
+  info: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM12 11v6m0-10h.01',
 };
 
 export type ShellIconName = keyof typeof SHELL_ICON_PATHS;

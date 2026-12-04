@@ -6,14 +6,16 @@ import type { ObserverAnswer, ObserverLivePreview, ObserverNewSessionAction, Obs
 import { containsCyrillic, observerAnswerSchema } from '@/shared/observer';
 import { createUuid } from '@/shared/uuid';
 import { executeObserverAction, observerActionSpeech, observerActionVoiceAllowed, previewObserverAction,
-  type ObserverActionPreview } from './observerActions';
+  type ObserverActionPreview, type ObserverPermissionTarget } from './observerActions';
 import { observerCommand } from './observerModel';
 import { LaunchFailure } from '@/features/session-launch/sessionLaunch';
 import { checkObserverDelivery, observerDeliveryNeedsScreen, observerDeliverySchema, previewObserverDelivery, sendObserverDelivery,
   type ObserverDelivery, type ReplyOptions } from './observerDelivery';
 
 const STORAGE_KEY = 'code-ai:device:v1:observer';
-export interface ObserverMessage { role: 'user' | 'assistant'; text: string; result?: ObserverResult }
+export interface ObserverMessage {
+  role: 'user' | 'assistant'; text: string; result?: ObserverResult; source?: 'text' | 'voice' | 'live'; at: number;
+}
 
 export function useObserver(input: { open: boolean; machines: ArenaMachineSnapshot[]; localMachineId?: string; options: ReplyOptions;
   blockedReason?: string; onBuildRestart(): void; onNewSession(action: ObserverNewSessionAction): void }) {
@@ -49,8 +51,8 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
     if (!value || value.attempted || sending.current) return;
     saveDelivery({ ...value, text, messageId: createUuid() });
   };
-  const append = (message: ObserverMessage) => {
-    const next = [...current.current.messages, message].slice(-100);
+  const append = (message: Omit<ObserverMessage, 'at'>) => {
+    const next = [...current.current.messages, { ...message, at: Date.now() }].slice(-100);
     current.current.messages = next; setMessages(next);
   };
   useEffect(() => {
@@ -77,10 +79,15 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
     if (sending.current || current.current.delivery?.attempted) return feedback('Check delivery before discarding this message.');
     saveDelivery(); saveAction(); setError(undefined); return 'Preview discarded.';
   };
-  const confirmAction = async (command?: string) => {
+  const confirmAction = async ({ command, expectedPreview, decision }: {
+    command?: string; expectedPreview?: ObserverActionPreview; decision?: 'allow' | 'deny';
+  } = {}) => {
     const preview = current.current.actionPreview;
     const latest = current.current.input;
     if (!preview || !latest.localMachineId || sending.current) return feedback('There is no matching action ready to confirm.');
+    if ((expectedPreview && preview !== expectedPreview) || (decision && (!preview.manualPermission || preview.action.kind !== 'permission'))) {
+      return feedback('The preview changed. Review it before confirming.');
+    }
     const expected = preview.action.kind === 'permission' ? (preview.action.decision === 'allow' ? 'approve' : 'deny')
       : preview.action.kind === 'edit-queued' ? 'correct' : 'cancel-turn';
     if (command && command !== expected) return feedback('That confirmation does not match the current preview.');
@@ -88,12 +95,34 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
     if (latest.blockedReason) { setError(latest.blockedReason); return latest.blockedReason; }
     sending.current = true; setBusy(true); setError(undefined);
     try {
-      const text = await executeObserverAction(preview, latest.machines, latest.localMachineId);
+      const selected = decision && preview.action.kind === 'permission'
+        ? { ...preview, action: { ...preview.action, decision } } : preview;
+      const text = await executeObserverAction(selected, latest.machines, latest.localMachineId);
       saveAction(); append({ role: 'assistant', text }); return text;
     } catch (error) {
       const text = error instanceof Error ? error.message : 'Action outcome is unknown. Open the session to check its state.';
       setError(text); return text;
     } finally { sending.current = false; setBusy(false); }
+  };
+  const reviewPermission = async (target: ObserverPermissionTarget) => {
+    const latest = current.current.input;
+    if (operation.current || sending.current) return;
+    if (current.current.delivery || current.current.actionPreview) {
+      feedback('Finish or discard the current preview before reviewing another request.');
+      return;
+    }
+    if (!latest.localMachineId) { feedback('The home machine is unavailable.'); return; }
+    const controller = operation.current = new AbortController();
+    setBusy(true); setError(undefined);
+    try {
+      const preview = await previewObserverAction({ ...target, kind: 'permission', decision: 'allow' }, latest.machines,
+        latest.localMachineId, controller.signal);
+      if (!controller.signal.aborted) saveAction({ ...preview, manualPermission: true });
+    } catch (error) {
+      if (!controller.signal.aborted) feedback(error instanceof Error ? error.message : 'Could not load the approval request.');
+    } finally {
+      if (operation.current === controller) { operation.current = undefined; setBusy(false); }
+    }
   };
   const check = async () => {
     const value = current.current.delivery;
@@ -107,10 +136,11 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
       setError(text); return text;
     } finally { sending.current = false; setBusy(false); }
   };
-  const confirm = async () => {
+  const confirm = async (expectedDelivery?: ObserverDelivery) => {
     const value = current.current.delivery;
     const latest = current.current.input;
     if (!value || !latest.localMachineId || sending.current) return feedback('There is no message ready to send.');
+    if (expectedDelivery && value !== expectedDelivery) return feedback('The preview changed. Review it before sending.');
     if (!value.text.trim()) return feedback('Enter a message before sending.');
     if (latest.blockedReason) { setError(latest.blockedReason); return latest.blockedReason; }
     sending.current = true; setBusy(true); setError(undefined);
@@ -123,7 +153,8 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
       setError(message); return message;
     } finally { sending.current = false; setBusy(false); }
   };
-  const stage = async ({ proposal, action }: Pick<ObserverAnswer, 'proposal' | 'action'>, signal: AbortSignal, screenOnly?: boolean) => {
+  const stage = async ({ proposal, action }: Pick<ObserverAnswer, 'proposal' | 'action'>, signal: AbortSignal,
+    screenOnly?: boolean, needsReadback?: boolean) => {
     const latest = current.current.input;
     if (action?.kind === 'new-session') {
       signal.throwIfAborted();
@@ -141,13 +172,14 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
     if (proposal) {
       const preview = await previewObserverDelivery(proposal, latest.machines, latest.localMachineId, latest.options, signal);
       signal.throwIfAborted();
-      const delivery: ObserverDelivery = screenOnly ? { ...preview, screenOnly: true } : preview;
+      const delivery: ObserverDelivery = { ...preview, ...(screenOnly && { screenOnly: true }), ...(needsReadback && { readbackPending: true }) };
       saveDelivery(delivery); saveAction();
       return { delivery };
     }
     if (action) {
-      const preview = await previewObserverAction(action, latest.machines, latest.localMachineId, signal);
+      const fresh = await previewObserverAction(action, latest.machines, latest.localMachineId, signal);
       signal.throwIfAborted();
+      const preview: ObserverActionPreview = needsReadback ? { ...fresh, readbackPending: true } : fresh;
       saveDelivery(); saveAction(preview);
       return { action: preview };
     }
@@ -157,7 +189,7 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
     const controller = operation.current = new AbortController();
     const active = AbortSignal.any([signal, controller.signal]);
     setBusy(true); setError(undefined);
-    try { return (await stage(preview, active, 'proposal' in preview && preview.screenOnly))?.delivery; }
+    try { return (await stage(preview, active, 'proposal' in preview && preview.screenOnly, true))?.delivery; }
     catch (error) {
       if (!active.aborted) feedback(error instanceof Error ? error.message : 'Could not prepare that preview.');
     } finally {
@@ -167,20 +199,21 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
   const confirmLive = (delivery: ObserverDelivery, text: string, signal: AbortSignal) => {
     if (signal.aborted || current.current.delivery !== delivery) return 'Review the current preview on screen.';
     const command = observerCommand(text);
-    if (command === 'send' && !observerDeliveryNeedsScreen(delivery)) return confirm();
+    if (command === 'send' && !observerDeliveryNeedsScreen(delivery)) return confirm(delivery);
     if (command === 'cancel') return cancel();
     return 'Use Send follow-up or Cancel message on screen.';
   };
-  const ask = async (text: string, provider: AgentProvider, selection: ModelSelection = {}, source: 'text' | 'voice' = 'text'): Promise<string | null> => {
+  const ask = async (text: string, provider: AgentProvider, selection: ModelSelection = {},
+    afterReadback?: (enableConfirmation: () => void) => void): Promise<string | null> => {
     text = text.trim();
     if (!text || text.length > 8000 || operation.current || sending.current) return '';
     const command = observerCommand(text);
     if (command === 'stop') return 'Stopped listening.';
     if (command === 'send') {
       const delivery = current.current.delivery;
-      return source === 'voice' && delivery && observerDeliveryNeedsScreen(delivery) ? null : confirm();
+      return afterReadback && delivery && (delivery.readbackPending || observerDeliveryNeedsScreen(delivery)) ? null : confirm();
     }
-    if (command === 'approve' || command === 'deny' || command === 'correct' || command === 'cancel-turn') return confirmAction(command);
+    if (command === 'approve' || command === 'deny' || command === 'correct' || command === 'cancel-turn') return confirmAction({ command });
     if (command === 'cancel') return cancel();
     if (command === 'check') return check();
     const offset = command === 'more' ? current.current.nextOffset ?? 0 : 0;
@@ -195,31 +228,42 @@ export function useObserver(input: { open: boolean; machines: ArenaMachineSnapsh
       const response = await fetch('/api/observer', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, provider, ...selection, offset, focus: pageFocus.current, history, pending: pending?.text.trim() ? pending : undefined }), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(70_000)]) });
       const result = await response.json() as ObserverResult & { error?: string };
-      if (!response.ok) throw new Error(result.error || 'Observer could not answer. Retry your question.');
-      if (!observerAnswerSchema.safeParse({ answer: result.answer, mentions: result.mentions, proposal: result.proposal, action: result.action }).success) throw new Error('Observer returned an invalid answer.');
+      if (!response.ok) throw new Error(result.error || 'Deputy could not answer. Retry your question.');
+      if (!observerAnswerSchema.safeParse({ answer: result.answer, mentions: result.mentions, proposal: result.proposal, action: result.action }).success) throw new Error('Deputy returned an invalid answer.');
       if (controller.signal.aborted || owner !== generation.current) return '';
       let speech: string | null = result.answer;
       if (result.proposal || result.action) {
-        const preview = await stage(result, controller.signal, containsCyrillic(text, result.answer));
+        const preview = await stage(result, controller.signal, containsCyrillic(text, result.answer), Boolean(afterReadback));
         if (controller.signal.aborted || owner !== generation.current) return '';
         if (preview?.delivery) {
-          const { title, mode, text: message } = preview.delivery;
-          speech = observerDeliveryNeedsScreen(preview.delivery) ? null
+          const { delivery } = preview;
+          const { title, mode, text: message } = delivery;
+          speech = observerDeliveryNeedsScreen(delivery) ? null
             : `${result.answer} ${title}. ${mode} mode. ${message} Say Send it to confirm, or Cancel.`;
-        } else if (preview?.action) speech += ` ${observerActionSpeech(preview.action)}`;
+          if (speech !== null) afterReadback?.(() => {
+            if (current.current.delivery === delivery) saveDelivery({ ...delivery, readbackPending: undefined });
+          });
+        } else if (preview?.action) {
+          const { action } = preview;
+          speech += ` ${observerActionSpeech(action)}`;
+          afterReadback?.(() => {
+            if (current.current.actionPreview === action) saveAction({ ...action, readbackPending: undefined });
+          });
+        }
         if (result.action?.kind === 'build-and-restart' || result.action?.kind === 'new-session') speech = '';
       }
-      append({ role: 'user', text }); append({ role: 'assistant', text: result.answer, result });
+      const source = afterReadback ? 'voice' : 'text';
+      append({ role: 'user', text, source }); append({ role: 'assistant', text: result.answer, result, source });
       setNextOffset(result.nextOffset); current.current.nextOffset = result.nextOffset; edit('');
       return speech;
     } catch (error) {
       if (controller.signal.aborted || owner !== generation.current) return '';
-      const message = error instanceof Error ? error.message : 'Observer could not answer. Retry your question.';
+      const message = error instanceof Error ? error.message : 'Deputy could not answer. Retry your question.';
       setError(message); return message;
     } finally {
       if (operation.current === controller) { operation.current = undefined; setBusy(false); }
     }
   };
   return { draft, edit, messages, delivery, editDelivery, actionPreview, confirmAction, busy, error, nextOffset,
-    ask, confirm, cancel, check, stageLive, confirmLive, append };
+    ask, confirm, cancel, check, stageLive, confirmLive, append, reviewPermission };
 }

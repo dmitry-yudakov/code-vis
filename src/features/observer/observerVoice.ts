@@ -101,6 +101,7 @@ async function transcribe(wav: ArrayBuffer, signal: AbortSignal): Promise<string
 export async function readBackLiveDelivery(input: {
   signal: AbortSignal; stream: MediaStream; delivery: ObserverDelivery;
   confirm(text: string): string | Promise<string>; status(text: string): void;
+  speech?(text: string, speaking: boolean): void;
 }) {
   const { signal, delivery } = input;
   const speech = `${delivery.title}. ${delivery.mode} mode. ${delivery.text} Say Send it to confirm, or Cancel.`;
@@ -116,6 +117,11 @@ export async function readBackLiveDelivery(input: {
   const capture = new AbortController();
   const active = AbortSignal.any([signal, capture.signal]);
   const stream = input.stream.clone();
+  const play = async (text: string) => {
+    input.speech?.(text, true);
+    try { await speak(text, voice, active); }
+    finally { input.speech?.(text, false); }
+  };
   let setupDeadline: ReturnType<typeof setTimeout> | undefined;
   try {
     const deadline = new Promise<never>((_, reject) => {
@@ -127,12 +133,12 @@ export async function readBackLiveDelivery(input: {
     const microphone = await Promise.race([openVoiceInput(active, stream), deadline]);
     clearTimeout(setupDeadline);
     input.status('Reading the follow-up…');
-    await speak(speech, voice, active);
+    await play(speech);
     input.status('Say Send it or Cancel.');
     const transcript = await transcribe(await listen(microphone, active), active);
     active.throwIfAborted();
     const result = await input.confirm(transcript);
-    if (result && !active.aborted) await speak(result, voice, active);
+    if (result && !active.aborted) await play(result);
     if (!active.aborted) input.status('Live · Listening…');
   } finally {
     clearTimeout(setupDeadline);
@@ -145,10 +151,12 @@ export async function readBackLiveDelivery(input: {
 export async function runObserverVoice(input: {
   signal: AbortSignal;
   mute: ObserverVoiceMute;
+  output?: ObserverVoiceMute;
   /** Null leaves a prepared follow-up for screen review and ends capture. */
-  onText(text: string): Promise<string | null>;
+  onText(text: string, afterReadback: (enableConfirmation: () => void) => void): Promise<string | null>;
   status(text: string): void;
   voice(name: string): void;
+  speech?(text: string, speaking: boolean): void;
 }): Promise<string | void> {
   const { signal } = input;
   if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) throw new Error('Spoken replies are unavailable in this browser. Use text.');
@@ -190,15 +198,25 @@ export async function runObserverVoice(input: {
       if (!text) continue;
       if (observerCommand(text) === 'stop') break;
       input.status('Thinking…');
+      let enableConfirmation: (() => void) | undefined;
       const answer = await new Promise<string | null>((resolve, reject) => {
         const abort = () => reject(active.reason);
         active.addEventListener('abort', abort, { once: true });
         if (active.aborted) { abort(); return; }
-        void input.onText(text).then(resolve, reject).finally(() => active.removeEventListener('abort', abort));
+        void input.onText(text, callback => { enableConfirmation = callback; }).then(resolve, reject)
+          .finally(() => active.removeEventListener('abort', abort));
       });
       active.throwIfAborted();
       if (answer === null) return REVIEW_MESSAGE_ON_SCREEN;
-      if (answer) { input.status('Speaking…'); await speak(answer, voice, active); }
+      if (answer) {
+        const playback = input.output ? AbortSignal.any([active, input.output.captureSignal]) : active;
+        if (playback.aborted) { input.speech?.(answer, false); continue; }
+        input.status('Speaking…');
+        input.speech?.(answer, true);
+        try { await speak(answer, voice, playback); playback.throwIfAborted(); enableConfirmation?.(); }
+        catch (error) { if (active.aborted || !playback.aborted) throw error; }
+        finally { input.speech?.(answer, false); }
+      }
     }
   } finally { release(); lifetime.abort(); speechSynthesis.cancel(); }
 }

@@ -88,13 +88,13 @@ async function connect(sdp: string, stopping: AbortController, emit: (event: Obs
           proposal: result.proposal, ...(containsCyrillic(text) ? { screenOnly: true } : {}),
         } });
         if (result.action && result.action.kind !== 'build-and-restart') emit({ type: 'preview', preview: { action: result.action } });
-        speech = result.action?.kind === 'build-and-restart' ? 'Open Build and restart CodeAI in Observer to review this request.'
+        speech = result.action?.kind === 'build-and-restart' ? 'Open Build and restart CodeAI in Deputy to review this request.'
           : result.proposal || result.action ? 'Review the preview in CodeAI.' : result.answer;
         history.push({ role: 'assistant', text: result.answer });
         if (history.length > 6) history.shift();
       } catch (error) {
         if (questionSignal.aborted || error instanceof LiveObserverError) throw error;
-        speech = 'Observer could not answer that request. Ask again in a moment.';
+        speech = 'Deputy could not answer that request. Ask again in a moment.';
       }
       await speak(speech);
     }
@@ -207,7 +207,7 @@ async function connect(sdp: string, stopping: AbortController, emit: (event: Obs
     await request('thread/realtime/start', {
       threadId, version: 'v3', outputModality: 'audio', voiceSessionId: randomUUID(),
       includeStartupContext: false, clientManagedHandoffs: true, realtimeStartInstructions: INSTRUCTIONS,
-      prompt: 'You are CodeAI Observer. Be concise. Delegate all requests about session facts and controls. Wait for CodeAI’s answer before giving workspace details. Only CodeAI confirms actions.',
+      prompt: 'You are Deputy, CodeAI’s workspace assistant. Be concise. Delegate all requests about session facts and controls. Wait for CodeAI’s answer before giving workspace details. Only CodeAI confirms actions.',
       transport: { type: 'webrtc', sdp },
     });
     await ended;

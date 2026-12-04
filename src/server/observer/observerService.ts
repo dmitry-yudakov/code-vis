@@ -73,11 +73,11 @@ async function sessionText(target: ObserverTarget, arena: ArenaSnapshot, signal:
 /** A fresh, tool-free inference. A proposal never invokes a mutation or a target-session turn. */
 export async function askObserver(input: ObserverRequest, requestSignal: AbortSignal, config = getConfig(),
   chatGptOnly = false): Promise<ObserverResult> {
-  if (state.__codeaiObserverBusy) throw new ObserverError('Observer is busy. Retry in a moment.', 429);
+  if (state.__codeaiObserverBusy) throw new ObserverError('Deputy is busy. Retry in a moment.', 429);
   state.__codeaiObserverBusy = true;
   const deadline = new AbortController();
   const signal = AbortSignal.any([requestSignal, deadline.signal]);
-  const timer = setTimeout(() => deadline.abort(new Error('Observer timed out. Retry your question.')), 60_000);
+  const timer = setTimeout(() => deadline.abort(new Error('Deputy timed out. Retry your question.')), 60_000);
   let directory: string | undefined;
   try {
     const [arena, providers] = await Promise.all([observerSnapshot(signal), cachedLocalProviderHealth(config)]);
@@ -118,19 +118,19 @@ export async function askObserver(input: ObserverRequest, requestSignal: AbortSi
         })}`,
         emit(event) {
           if (event.type === 'activity' || event.type === 'permission-request'
-            || event.type === 'history' && event.activity?.kind === 'tool') deadline.abort(new Error('Observer attempted an unsupported tool.'));
+            || event.type === 'history' && event.activity?.kind === 'tool') deadline.abort(new Error('Deputy attempted an unsupported tool.'));
         },
       });
       signal.throwIfAborted();
       const parsed = parseObserverAnswer(result.finalText, context);
-      if (!parsed) throw new ObserverError('Observer returned an invalid answer. Retry your question.');
+      if (!parsed) throw new ObserverError('Deputy returned an invalid answer. Retry your question.');
       return parsed;
     };
     let answer = await infer();
     if (answer.inspect) {
       const target = answer.inspect;
       answer = await infer({ target, text: await sessionText(target, arena, signal, config) });
-      if (answer.inspect) throw new ObserverError('Observer could not finish reading that session. Retry your question.');
+      if (answer.inspect) throw new ObserverError('Deputy could not finish reading that session. Retry your question.');
     }
     return { answer: answer.answer, mentions: answer.mentions, ...(answer.proposal ? { proposal: answer.proposal } : {}),
       ...(answer.action ? { action: answer.action } : {}),
