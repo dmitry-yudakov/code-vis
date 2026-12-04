@@ -21,6 +21,7 @@ import { TurnCheckpoints } from '@/server/repository/turnCheckpoints';
 import { RepositoryModelStore } from '@/server/model/repositoryModelStore';
 import { createSessionRequestSchema } from '@/shared/protocol';
 import { durableSessionSchema, publicSessionSchema } from '@/shared/sessionSchema';
+import type { DurableSession } from '@/shared/types';
 import { POST } from '@/app/api/sessions/route';
 import { PATCH as RENAME_WORKTREE } from '@/app/api/projects/[projectId]/worktrees/[worktreeId]/route';
 import { machineOperationAllowed } from '@/server/machines/machineRoutePolicy';
@@ -908,6 +909,85 @@ describe('managed session worktrees with real Git', () => {
     await writeFile(path.join(record.destination, '.git'), `gitdir: ${path.join(source, '.git')}\n`);
     await expect(resolveManagedWorktree(record, getConfig())).rejects.toThrow(/linkage/);
     await expect(runGitRead(record.destination, ['status', '--porcelain'])).rejects.toThrow(/linkage/);
+  });
+
+  it('resolves saved sessions when the same worktrees root is mounted through different ancestors', async () => {
+    const namespace = path.join(root, 'server');
+    const worktreesName = 'worktrees';
+    await mkdir(namespace);
+    vi.stubEnv('CODEAI_WORKTREES_ROOT', path.join(namespace, worktreesName));
+    const config = getConfig();
+    // Model a bind mount by keeping the same directory inode at the same path under new ancestors.
+    const switchNamespace = async (previous: string, next: string) => {
+      const previousNamespace = path.join(root, previous);
+      const nextNamespace = path.join(root, next);
+      await rename(namespace, previousNamespace);
+      await rename(path.join(previousNamespace, worktreesName), path.join(nextNamespace, worktreesName));
+      await rename(nextNamespace, namespace);
+    };
+    const expectUsable = async (session: DurableSession, destination: string) => {
+      const saved = await store.getSession(session.id);
+      expect(saved.repositories).toEqual(session.repositories);
+      const registry = new CheckoutRegistry(source, config.repositoryDiscoveryDepth, config);
+      const checkoutId = saved.repositories[0].checkoutId;
+      expect((await registry.list()).find(checkout => checkout.id === checkoutId)).toMatchObject({ branch: session.worktree!.branch });
+      await expect(registry.resolve(checkoutId)).resolves.toMatchObject({ realPath: destination, worktree: session.worktree });
+      await expect(runGitRead(destination, ['branch', '--show-current'])).resolves.toBe(`${session.worktree!.branch}\n`);
+    };
+
+    const nativeSession = await createManagedWorktree(request(), config);
+    const [nativeRecord] = await readWorktreeRecords(config.dataDir);
+    await mkdir(path.join(root, 'first-container'));
+    await switchNamespace('native', 'first-container');
+    await expectUsable(nativeSession, nativeRecord.destination);
+
+    const adoptedPath = path.join(config.worktreesRoot, 'linked', 'calendar');
+    await git(source, 'worktree', 'add', '-b', 'calendar', adoptedPath);
+    const adopted = await prepareSessionWorktree(nativeSession, { kind: 'directory', path: adoptedPath }, randomUUID(), config);
+    const adoptedSession = await store.createSession({ checkoutId: adopted.id, provider: 'claude' });
+    const records = await readWorktreeRecords(config.dataDir);
+    await switchNamespace('first-container', 'native');
+    await expectUsable(adoptedSession, adoptedPath);
+
+    await mkdir(path.join(root, 'recreated-container'));
+    await switchNamespace('native', 'recreated-container');
+    await expectUsable(nativeSession, nativeRecord.destination);
+    await expectUsable(adoptedSession, adoptedPath);
+    expect(await readWorktreeRecords(config.dataDir)).toEqual(records);
+
+    const relocatedNamespace = path.join(root, 'relocated-container');
+    await rename(namespace, relocatedNamespace);
+    await symlink(relocatedNamespace, namespace);
+    const adoptedRecord = records.find(record => record.checkoutId === adopted.id)!;
+    await expect(resolveManagedWorktree(adoptedRecord, config)).rejects.toThrow(/parent changed/);
+  });
+
+  it.each(['missing', 'replaced', 'symlinked', 'reparented'] as const)('rejects a %s checkout after mounting the saved worktrees root', async (kind) => {
+    const namespace = path.join(root, 'server');
+    await mkdir(namespace);
+    vi.stubEnv('CODEAI_WORKTREES_ROOT', path.join(namespace, 'worktrees'));
+    const config = getConfig();
+    await createManagedWorktree(request(), config);
+    const [record] = await readWorktreeRecords(config.dataDir);
+    const originalNamespace = path.join(root, 'original-server');
+    await rename(namespace, originalNamespace);
+    await mkdir(namespace);
+    await rename(path.join(originalNamespace, 'worktrees'), config.worktreesRoot);
+    await expect(resolveManagedWorktree(record, config)).resolves.toMatchObject({ realPath: record.destination });
+
+    if (kind === 'reparented') {
+      const originalRoot = path.join(namespace, 'original-worktrees');
+      await rename(config.worktreesRoot, originalRoot);
+      await mkdir(config.worktreesRoot);
+      await rename(path.join(originalRoot, path.basename(record.destination)), record.destination);
+      await expect(resolveManagedWorktree(record, config)).rejects.toThrow(/parent changed/);
+    } else {
+      const moved = `${record.destination}-moved`;
+      await rename(record.destination, moved);
+      if (kind === 'replaced') await cp(moved, record.destination, { recursive: true });
+      if (kind === 'symlinked') await symlink(moved, record.destination);
+      await expect(resolveManagedWorktree(record, config)).rejects.toThrow(kind === 'replaced' ? /directory was replaced/ : /missing or moved|is missing, moved/);
+    }
   });
 
   it('retains Local creation and resolution after Docker provisioning even with Docker disabled', async () => {

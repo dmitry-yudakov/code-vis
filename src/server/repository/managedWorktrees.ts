@@ -337,7 +337,8 @@ async function validatePlacement(record: WorktreeRecord, config: AppConfig) {
   const validLocation = adopted
     ? record.root === await adoptionRoot(record.destination, config)
     : config.worktreesRoot === record.root && record.destination === path.join(record.root, record.session.worktree!.id);
-  if (!validLocation || adopted && !within(await realpath(config.repositoriesRoot), record.originPath)
+  if (!validLocation || path.resolve(record.destination) !== record.destination
+    || adopted && !within(await realpath(config.repositoriesRoot), record.originPath)
     || record.checkoutId !== (adopted ? adoptedCheckoutId(record.destination, record.session.worktree!.id) : managedCheckoutId(record.destination))
     || record.session.worktree!.originCheckoutId !== managedCheckoutId(record.originPath)
     || record.originGit.path !== path.join(record.originPath, '.git')) conflict('The recorded worktree root or destination changed. Restore its original location.');
@@ -345,9 +346,13 @@ async function validatePlacement(record: WorktreeRecord, config: AppConfig) {
     const capability = await worktreeCapability(config);
     if (!capability.available) conflict(capability.message!);
   }
-  for (const parent of record.parents) {
-    const current = await lstat(parent.path);
-    if (!current.isDirectory() || current.isSymbolicLink() || identity(current) !== parent.identity || await realpath(parent.path) !== parent.path) conflict('A recorded worktree parent changed. Restore its original location.');
+  // A bind mount preserves the configured root's identity while its ancestors may differ.
+  // realpath still verifies that the full path is canonical.
+  const savedParents = new Map(record.parents.map(parent => [parent.path, parent.identity]));
+  for (let parent = path.dirname(record.destination); ; parent = path.dirname(parent)) {
+    const current = await lstat(parent);
+    if (!current.isDirectory() || identity(current) !== savedParents.get(parent) || await realpath(parent) !== parent) conflict('A recorded worktree parent changed. Restore its original location.');
+    if (parent === record.root) break;
   }
   if (await realpath(record.originPath) !== record.originPath || identity(await lstat(record.originGit.path)) !== record.originGit.identity) conflict('The source repository or its Git metadata moved or changed.');
 }

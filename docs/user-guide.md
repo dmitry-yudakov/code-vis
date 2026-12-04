@@ -1450,7 +1450,10 @@ directory descriptor, the helper refuses the read; idle-source reads keep their 
 
 `CODEAI_WORKTREES_ROOT` defaults to `~/.code-ai/worktrees` (the former
 `CODEAI_WEB2_WORKTREES_ROOT` spelling is accepted). It must be separate from the installation,
-data directory, provider folders, and ordinary checkouts; symlinked or changed parents are refused.
+data directory, provider folders, and ordinary checkouts. Worktree paths must be symlink-free.
+CodeAI checks saved directory identities from the configured root down to the checkout. A server
+running in Docker can reuse registrations when the configured root and source repositories are
+bind-mounted at their original paths.
 Only the executing machine’s durable allowlist under `CODEAI_DATA_DIR/worktrees/` resolves managed
 checkouts outside ordinary discovery. An adopted directory has its own registered checkout identity,
 including when it lies inside the repositories root. A missing registration makes that binding
