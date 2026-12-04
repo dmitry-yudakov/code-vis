@@ -57,6 +57,8 @@ export interface GitChangedFile {
   status: GitFileStatus;
   staged: boolean;
   unstaged: boolean;
+  /** Present when these working-tree edits can be restored from the index. */
+  discardState?: string;
 }
 
 export interface GitWorkingTree {
@@ -74,6 +76,11 @@ export interface GitWorkingTree {
   ahead?: number;
   behind?: number;
   files: GitChangedFile[];
+}
+
+export interface GitDiscardSelection {
+  indexState: string;
+  files: { path: string; state: string }[];
 }
 
 export interface GitHistory {

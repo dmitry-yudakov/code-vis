@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { GitConfiguration } from './gitLocalConfiguration';
 import { GIT_READ_OPTIONS, gitReadEnvironment, runGitRead } from './gitRead';
 import { parseGitStatus } from './gitRepository';
-import { readGitIndexState } from './gitIndex';
+import { readGitIndexState, readGitIndexStatus } from './gitIndex';
 import { withGitMutation } from './gitMutation';
 
 function hostGit(cwd: string, args: string[], input = '', identity?: { name: string; email: string }): Promise<string> {
@@ -45,6 +45,21 @@ export async function changeGitIndex(cwd: string, action: 'stage' | 'unstage', p
     const head = (await runGitRead(cwd, ['rev-parse', '--verify', '-q', 'HEAD'], { allowedExitCodes: [1], checkoutWriteLease: lease })).trim();
     await hostGit(cwd, action === 'stage' ? ['add', '-A', '--', ...targets]
       : head ? ['restore', '--staged', '--source=HEAD', '--', ...targets] : ['rm', '--quiet', '--cached', '-f', '--ignore-unmatch', '--', ...targets]);
+  });
+}
+
+export async function discardGitChanges(cwd: string, files: { path: string; state: string }[], expectedIndex: string, checkSession?: () => Promise<void>): Promise<void> {
+  if (!files.length || files.length > 1000) throw new Error('Choose between 1 and 1,000 changed files.');
+  return withGitMutation(cwd, 'index', async lease => {
+    await checkSession?.();
+    const paths = new Set(files.map(file => file.path));
+    const tree = await readGitIndexStatus(cwd, lease, paths);
+    const states = new Map(tree.files.map(file => [file.path, file.discardState]));
+    if (tree.indexState !== expectedIndex || files.some(file => !states.get(file.path) || states.get(file.path) !== file.state)) {
+      throw new Error('The branch, index or selected files changed. Refresh Changes and confirm again.');
+    }
+    await hostGit(cwd, ['restore', '--worktree', '--overlay', '--no-recurse-submodules', '--pathspec-from-file=-', '--pathspec-file-nul'],
+      [...paths].join('\0') + '\0');
   });
 }
 

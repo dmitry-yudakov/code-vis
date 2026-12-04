@@ -43,6 +43,7 @@ export const activityLabels = {
   'git.branch': 'Branch switch accepted',
   'git.stage': 'Files staged',
   'git.unstage': 'Files unstaged',
+  'git.discard': 'Unstaged changes discarded',
   'git.commit': 'Git commit created',
   'git.push': 'Git push completed',
   'machine.restart': 'Build & restart requested',

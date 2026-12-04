@@ -82,9 +82,10 @@ export function RepositoryPanel({ checkoutId, sessionScope, repositoryName, mana
           {view === 'history' && changes.error && <Alert severity="warning" sx={{ mx: 1.5, my: 1 }}>Git status unavailable: {changes.error}</Alert>}
           <div className="repository-tab-panel" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${view}`} tabIndex={0}>
             {view === 'history' ? <RepositoryHistoryView key={`${apiBase}:${checkoutId}`} {...gitHistory} checkoutId={checkoutId} apiBase={apiBase} onRetry={changes.refresh} /> : (
-              <RepositoryChangesView key={`${apiBase}:${checkoutId}`}
+              <RepositoryChangesView key={`${apiBase}:${checkoutId}:${sessionScope?.sessionId}:${sessionScope?.primaryCheckoutId}`}
+                active={visible && repositoryShown}
                 busy={switching || changes.mutating || changes.pushing}
-                onStage={changes.stage} onUnstage={changes.unstage} onCommit={changes.commit}
+                onStage={changes.stage} onUnstage={changes.unstage} onCommit={changes.commit} onDiscard={changes.discard}
                 message={changes.commitMessage} onMessageChange={changes.setCommitMessage}
                 tree={changes.tree}
                 loading={changes.loading}

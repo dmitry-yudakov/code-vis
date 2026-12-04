@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
-import { access, chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { changeGitIndex, commitGitIndex } from '@/server/repository/gitChanges';
-import { readGitIndexState } from '@/server/repository/gitIndex';
+import { changeGitIndex, commitGitIndex, discardGitChanges } from '@/server/repository/gitChanges';
+import { readGitIndexState, readGitIndexStatus } from '@/server/repository/gitIndex';
 import { runRegistry } from '@/server/runs/runRegistry';
 
 const execute = promisify(execFile);
@@ -28,6 +28,87 @@ beforeEach(async () => {
   await write('tracked.txt', 'original\n'); await git('add', '.'); await git('commit', '-qm', 'initial');
 });
 afterEach(async () => { vi.unstubAllEnvs(); await rm(scratch, { recursive: true, force: true }); });
+const discardSnapshot = async () => {
+  const tree = await readGitIndexStatus(cwd, undefined, true);
+  return {
+    indexState: tree.indexState!,
+    files: tree.files.flatMap(file => file.discardState ? [{ path: file.path, state: file.discardState }] : []),
+  };
+};
+
+it('restores selected tracked edits and deletions from the index, preserving staged and untracked work', async () => {
+  const deleted = 'nested/[old]\nfile.txt';
+  await mkdir(path.join(cwd, 'nested'));
+  await write(deleted, 'restore me\n');
+  await change('stage', [deleted]);
+  await commit();
+  await write('tracked.txt', 'staged\n');
+  await change('stage', ['tracked.txt']);
+  await write('tracked.txt', 'working\n');
+  await rm(path.join(cwd, 'nested'), { recursive: true });
+  await write('untracked.txt', 'keep me\n');
+  const { files, indexState } = await discardSnapshot();
+  expect(files.map(file => file.path)).toEqual([deleted, 'tracked.txt']);
+  await discardGitChanges(cwd, files, indexState);
+  expect(await readFile(path.join(cwd, 'tracked.txt'), 'utf8')).toBe('staged\n');
+  expect(await readFile(path.join(cwd, deleted), 'utf8')).toBe('restore me\n');
+  expect(await readFile(path.join(cwd, 'untracked.txt'), 'utf8')).toBe('keep me\n');
+  expect(await git('status', '--porcelain')).toBe('M  tracked.txt\n?? untracked.txt');
+});
+
+it('refuses stale working edits and index updates before restoring any selected file', async () => {
+  await write('tracked.txt', 'early edit\n');
+  await write('other.txt', 'staged new file\n');
+  await change('stage', ['other.txt']);
+  await write('other.txt', 'working new file\n');
+  const { files, indexState } = await discardSnapshot();
+  expect(files).toHaveLength(2);
+  await write('tracked.txt', 'later edit\n');
+  await expect(discardGitChanges(cwd, files, indexState)).rejects.toThrow(/changed.*refresh/i);
+  expect(await readFile(path.join(cwd, 'tracked.txt'), 'utf8')).toBe('later edit\n');
+  expect(await readFile(path.join(cwd, 'other.txt'), 'utf8')).toBe('working new file\n');
+  const updated = await discardSnapshot();
+  await change('stage', ['tracked.txt']);
+  await expect(discardGitChanges(cwd, updated.files, updated.indexState)).rejects.toThrow(/changed.*refresh/i);
+  expect(await readFile(path.join(cwd, 'other.txt'), 'utf8')).toBe('working new file\n');
+});
+
+it('protects an untracked directory occupying a deleted tracked path', async () => {
+  await rm(path.join(cwd, 'tracked.txt'));
+  const { files, indexState } = await discardSnapshot();
+  expect(files).toHaveLength(1);
+  await mkdir(path.join(cwd, 'tracked.txt'));
+  await write('tracked.txt/keep.txt', 'untracked\n');
+  expect((await discardSnapshot()).files).toEqual([]);
+  await expect(discardGitChanges(cwd, files, indexState)).rejects.toThrow(/changed.*refresh/i);
+  expect(await readFile(path.join(cwd, 'tracked.txt/keep.txt'), 'utf8')).toBe('untracked\n');
+});
+
+it('does not restore through a replaced parent directory', async () => {
+  await mkdir(path.join(cwd, 'docs'));
+  await write('docs/file.txt', 'original\n');
+  await change('stage', ['docs/file.txt']);
+  await commit();
+  await write('docs/file.txt', 'working edit\n');
+  const { files, indexState } = await discardSnapshot();
+  const moved = path.join(scratch, 'moved');
+  await rename(path.join(cwd, 'docs'), moved);
+  await symlink(moved, path.join(cwd, 'docs'), 'dir');
+  expect((await discardSnapshot()).files).toEqual([]);
+  await expect(discardGitChanges(cwd, files, indexState)).rejects.toThrow(/changed.*refresh/i);
+  expect(await readFile(path.join(moved, 'file.txt'), 'utf8')).toBe('working edit\n');
+});
+
+it('waits for existing checkout writers before allowing discard', async () => {
+  await write('tracked.txt', 'working edit\n');
+  const { files, indexState } = await discardSnapshot();
+  const release = runRegistry.acquireCheckoutWrite(cwd)!;
+  try { await expect(discardGitChanges(cwd, files, indexState)).rejects.toThrow(/using this checkout/); }
+  finally { release(); }
+  expect(await readFile(path.join(cwd, 'tracked.txt'), 'utf8')).toBe('working edit\n');
+  await discardGitChanges(cwd, files, indexState);
+  expect(await readFile(path.join(cwd, 'tracked.txt'), 'utf8')).toBe('original\n');
+});
 it('stages chosen literal files, commits only the index and leaves later working edits intact', async () => {
   await write('tracked.txt', 'staged\n'); await write('new [file].txt', 'new\n'); await write('leave.txt', 'leave\n');
   await change('stage', ['tracked.txt', 'new [file].txt']);

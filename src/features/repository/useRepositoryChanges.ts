@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SessionGitScope } from '@/shared/worktreeHandoff';
-import type { GitWorkingTree } from '@/shared/types';
+import type { GitDiscardSelection, GitWorkingTree } from '@/shared/types';
 
 /** Git-specific state remains outside the reusable repository shell and presentation views. */
 export function useRepositoryChanges(checkoutId: string, apiBase = '/api', sessionScope?: SessionGitScope) {
@@ -41,7 +41,9 @@ export function useRepositoryChanges(checkoutId: string, apiBase = '/api', sessi
         pending = false;
         setError(undefined);
         try {
-          const response = await fetch(`${apiBase}/repository/status?checkoutId=${encodeURIComponent(checkoutId)}`, {
+          const query = new URLSearchParams({ checkoutId });
+          if (apiBase === '/api') query.set('discard', '1');
+          const response = await fetch(`${apiBase}/repository/status?${query}`, {
             cache: 'no-store', signal: controller.signal,
           });
           const data = await response.json() as { tree?: GitWorkingTree; error?: string };
@@ -87,17 +89,17 @@ export function useRepositoryChanges(checkoutId: string, apiBase = '/api', sessi
       refresh();
     }
   }, [apiBase, checkoutId, identity, refresh, target, sessionScope]);
-  const mutate = useCallback(async (action: 'stage' | 'unstage' | 'commit', value: string[] | string): Promise<string | undefined> => {
+  const mutate = useCallback(async (route: 'index' | 'commit' | 'discard', input: { action: 'stage' | 'unstage'; paths: string[] } | { message: string } | GitDiscardSelection): Promise<string | undefined> => {
     if (operation.current) throw new Error('Wait for the current Git operation to finish.');
     const indexState = current && !error ? tree?.indexState : undefined;
     if (!indexState) throw new Error('Refresh Changes before continuing.');
     operation.current = identity;
     setMutatingIdentity(identity);
     try {
-      const committing = action === 'commit';
-      const response = await fetch(`${apiBase}/repository/${committing ? 'commit' : 'index'}`, {
+      const committing = route === 'commit';
+      const response = await fetch(`${apiBase}/repository/${route}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ checkoutId, indexState, sessionScope, ...(committing ? { message: value } : { action, paths: value }) }),
+        body: JSON.stringify({ checkoutId, indexState, sessionScope, ...input }),
       });
       const data = await response.json().catch(() => ({})) as { ok?: boolean; hash?: string; error?: string };
       if (!response.ok || (committing ? !data.hash : !data.ok)) throw new Error(data.error || 'Git operation could not be confirmed. Refresh Changes before retrying.');
@@ -122,9 +124,10 @@ export function useRepositoryChanges(checkoutId: string, apiBase = '/api', sessi
     commitMessage: commitDraft?.identity === identity ? commitDraft.text : '',
     setCommitMessage: (text: string) => setCommitDraft({ identity, text }),
     mutating: mutatingIdentity === identity,
-    stage: apiBase === '/api' ? (paths: string[]) => mutate('stage', paths) : undefined,
-    unstage: apiBase === '/api' ? (paths: string[]) => mutate('unstage', paths) : undefined,
-    commit: apiBase === '/api' ? (message: string) => mutate('commit', message) : undefined,
+    stage: apiBase === '/api' ? (paths: string[]) => mutate('index', { action: 'stage', paths }) : undefined,
+    unstage: apiBase === '/api' ? (paths: string[]) => mutate('index', { action: 'unstage', paths }) : undefined,
+    commit: apiBase === '/api' ? (message: string) => mutate('commit', { message }) : undefined,
+    discard: apiBase === '/api' ? (selection: GitDiscardSelection) => mutate('discard', selection) : undefined,
     pushing: pushingIdentity === identity,
     /** An attached machine's credentials are not this machine's to spend, so it offers no push. */
     push: apiBase === '/api' ? push : undefined,

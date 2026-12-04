@@ -93,6 +93,50 @@ test('stages and commits with a stale worktree registration', async ({ page, req
   }
 });
 
+for (const [theme, width] of [['light', 1440], ['dark', 390]] as const) test(`${theme} ${width}: confirms discard, protects newer file edits and restores from the index`, async ({ page, request }, testInfo) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.addInitScript(value => localStorage.setItem('code-ai:theme', value), theme);
+  const { cwd, git } = await fixture(page, request);
+  try {
+    const panel = repositoryPanel(page);
+    const tracked = path.join(cwd, 'tracked.txt');
+    const discard = panel.getByRole('button', { name: 'Discard changes in tracked.txt' });
+    const dialog = page.getByRole('dialog', { name: 'Discard unstaged changes?' });
+    await discard.click();
+    await expect(dialog.getByText('tracked.txt', { exact: true })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath('confirm-discard.png'), animations: 'disabled' });
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    expect(await readFile(tracked, 'utf8')).toBe('changed\n');
+
+    await panel.getByRole('button', { name: 'Stage tracked.txt' }).click();
+    await expect(panel.getByRole('button', { name: 'Unstage tracked.txt' })).toBeEnabled();
+    await expect(discard).toBeHidden();
+    await writeFile(tracked, 'working copy\n');
+    await panel.getByRole('button', { name: 'Refresh Git status' }).click();
+    await discard.click();
+    await writeFile(tracked, 'another edit\n');
+    await dialog.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(panel.getByRole('alert')).toContainText('selected files changed');
+    expect(await readFile(tracked, 'utf8')).toBe('another edit\n');
+
+    await git('add', 'new.txt');
+    await writeFile(path.join(cwd, 'new.txt'), 'working new file\n');
+    await writeFile(path.join(cwd, 'untracked.txt'), 'keep me\n');
+    await panel.getByRole('button', { name: 'Refresh Git status' }).click();
+    await panel.getByRole('button', { name: 'Discard unstaged…' }).click();
+    await expect(dialog.getByRole('listitem')).toHaveText(['new.txt', 'tracked.txt']);
+    await dialog.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(discard).toBeHidden();
+    await expect(panel.getByRole('button', { name: 'Commit staged (2)' })).toBeDisabled();
+    expect(await readFile(tracked, 'utf8')).toBe('changed\n');
+    expect(await readFile(path.join(cwd, 'new.txt'), 'utf8')).toBe('new file\n');
+    expect(await git('status', '--porcelain')).toBe('A  new.txt\nM  tracked.txt\n?? untracked.txt');
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test('staging/commit failures preserve drafts, allow retry and prevent duplicate submissions', async ({ page, request }) => {
   const { cwd, git } = await fixture(page, request);
   try {

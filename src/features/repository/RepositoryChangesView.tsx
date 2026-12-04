@@ -1,14 +1,20 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import TextField from '@mui/material/TextField';
 import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
+import DialogTitle from '@mui/material/DialogTitle';
+import IconButton from '@mui/material/IconButton';
 import LinearProgress from '@mui/material/LinearProgress';
 import ListItemButton from '@mui/material/ListItemButton';
 
-import type { GitChangedFile, GitFileStatus, GitWorkingTree } from '@/shared/types';
+import type { GitChangedFile, GitDiscardSelection, GitFileStatus, GitWorkingTree } from '@/shared/types';
 
 const STATUS_MARK: Record<GitFileStatus, string> = {
   modified: 'M',
@@ -62,13 +68,15 @@ export function pushOffer({ pushTarget, publishes, ahead, upstream }: GitWorking
   return { label: 'Push', description: ahead && upstream === pushTarget ? `Push ${ahead} ${ahead === 1 ? 'commit' : 'commits'} to ${pushTarget}` : `Push to ${pushTarget}` };
 }
 
-export function RepositoryChangesView({ tree, loading, error, selectedPath, onSelect, onRetry, busy, onStage, onUnstage, onCommit, message = '', onMessageChange }: {
+export function RepositoryChangesView({ tree, active, loading, error, selectedPath, onSelect, onRetry, busy, onStage, onUnstage, onCommit, onDiscard, message = '', onMessageChange }: {
+  active: boolean;
   message?: string;
   onMessageChange?(message: string): void;
   busy?: boolean;
   onStage?(paths: string[]): Promise<unknown>;
   onUnstage?(paths: string[]): Promise<unknown>;
   onCommit?(message: string): Promise<string | undefined>;
+  onDiscard?(selection: GitDiscardSelection): Promise<unknown>;
   tree?: GitWorkingTree;
   loading: boolean;
   error?: string;
@@ -77,7 +85,14 @@ export function RepositoryChangesView({ tree, loading, error, selectedPath, onSe
   onRetry(): void;
 }) {
   const [feedback, setFeedback] = useState<{ error?: string; success?: string }>();
+  const [discard, setDiscard] = useState<GitDiscardSelection>();
+  const discardId = useId();
+  useEffect(() => { if (!active) setDiscard(undefined); }, [active]);
   const disabled = busy || loading || !tree?.indexState;
+  const discardable = onDiscard && tree?.files.flatMap(file => file.discardState ? [{ path: file.path, state: file.discardState }] : []);
+  const confirmDiscard = (files: GitDiscardSelection['files']) => {
+    if (tree?.indexState) setDiscard({ indexState: tree.indexState, files });
+  };
   const perform = async (action: () => Promise<unknown>, committing = false) => {
     setFeedback(undefined);
     try {
@@ -121,13 +136,16 @@ export function RepositoryChangesView({ tree, loading, error, selectedPath, onSe
               {(onStage || onUnstage) && <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, px: 1, pb: 1 }}>
                 {onStage && <Button size="small" disabled={disabled || !tree.files.some(file => file.unstaged || file.status === 'untracked')} onClick={() => void perform(() => onStage(tree.files.filter(file => file.unstaged || file.status === 'untracked').map(file => file.path)))}>Stage all</Button>}
                 {onUnstage && <Button size="small" disabled={disabled || !staged} onClick={() => void perform(() => onUnstage(tree.files.filter(file => file.staged).map(file => file.path)))}>Unstage all</Button>}
+                {discardable && discardable.length > 0 && discardable.length <= 1000 && <Button size="small" disabled={disabled} onClick={() => confirmDiscard(discardable)}>Discard unstaged…</Button>}
               </Box>}
               <div className="repository-file-list">
                 {tree.files.map(file => <Box key={file.path} sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
                   <FileRow file={file} selected={file.path === selectedPath} onSelect={() => onSelect(file.path)} />
-                  {(onStage || onUnstage) && <Box sx={{ display: 'flex', flexShrink: 0, gap: 0.5 }}>
+                  {(onStage || onUnstage || onDiscard) && <Box sx={{ display: 'flex', flexShrink: 0, gap: 0.5 }}>
                     {onStage && (file.unstaged || file.status === 'untracked') && <Button size="small" disabled={disabled} aria-label={`Stage ${file.path}`} onClick={() => void perform(() => onStage([file.path]))}>Stage</Button>}
                     {onUnstage && file.staged && <Button size="small" disabled={disabled} aria-label={`Unstage ${file.path}`} onClick={() => void perform(() => onUnstage([file.path]))}>Unstage</Button>}
+                    {onDiscard && file.discardState && <IconButton size="small" disabled={disabled} title="Discard unstaged changes"
+                      aria-label={`Discard changes in ${file.path}`} onClick={() => confirmDiscard([{ path: file.path, state: file.discardState! }])}>↶</IconButton>}
                   </Box>}
                 </Box>)}
               </div>
@@ -137,6 +155,26 @@ export function RepositoryChangesView({ tree, loading, error, selectedPath, onSe
           )}
         </>
       ) : null}
+      <Dialog open={active && Boolean(discard)} onClose={() => setDiscard(undefined)} fullWidth maxWidth="xs"
+        aria-labelledby={discardId} aria-describedby={`${discardId}-description`}>
+        <DialogTitle id={discardId}>Discard unstaged changes?</DialogTitle>
+        <DialogContent>
+          <DialogContentText id={`${discardId}-description`}>
+            This permanently discards unstaged edits in the files below. Staged changes and untracked files are kept.
+          </DialogContentText>
+          <Box component="ul" sx={{ pl: 3, mb: 0, maxHeight: '12rem', overflow: 'auto', overflowWrap: 'anywhere' }}>
+            {discard?.files.map(file => <li key={file.path}>{file.path}</li>)}
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button autoFocus onClick={() => setDiscard(undefined)}>Cancel</Button>
+          <Button color="error" variant="contained" disabled={disabled} onClick={() => {
+            if (!discard || !onDiscard) return;
+            setDiscard(undefined);
+            void perform(() => onDiscard(discard));
+          }}>Discard changes</Button>
+        </DialogActions>
+      </Dialog>
     </div>
   );
 }
