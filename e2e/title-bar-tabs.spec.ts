@@ -151,7 +151,7 @@ test('mobile session selector shows active and archived sessions and retains dra
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(header.getByRole('tablist')).toBeVisible();
   await expect(header.getByRole('button', { name: 'Session', exact: true })).toHaveCount(0);
-  await header.getByRole('button', { name: 'Archived sessions', exact: true }).click();
+  await header.getByRole('button', { name: 'Bench & archive', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Project sessions', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(selector).toBeVisible();
@@ -170,7 +170,7 @@ test('empty projects keep one accessible archive chevron in both themes and size
     await page.locator('.more-menu > button').click();
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      await expect(archive).toHaveAttribute('aria-label', width < 740 ? 'Session' : 'Archived sessions');
+      await expect(archive).toHaveAttribute('aria-label', width < 740 ? 'Session' : 'Bench & archive');
       await archive.focus();
       await archive.press('Enter');
       await expect(page.getByRole('region', { name: 'Project sessions', exact: true })).toContainText('No archived sessions');
@@ -181,21 +181,27 @@ test('empty projects keep one accessible archive chevron in both themes and size
   }
 });
 
-test('title-bar tabs use matching large chevrons without slash separators or idle dots', async ({ page, request }) => {
+test('desktop workspace header shows the project identity and compact session controls', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openProject(page, request, 1);
+  const { project } = await openProject(page, request, 1);
   await page.getByRole('button', { name: 'Canvas', exact: true }).click();
   const header = page.locator('.app-header');
+  await expect(header.getByRole('button', { name: 'Canvas', exact: true, pressed: true })).toHaveCSS('box-shadow', 'none');
+  await expect(header.getByRole('link', { name: 'CodeAI Arena' })).toHaveCount(0);
+  await expect(header.getByRole('button', { name: `Project logo for ${project.name}` })).toBeVisible();
+  await expect(header.getByRole('button', { name: `Project: ${project.name}` })).toBeVisible();
+  await expect(header.getByRole('button', { name: 'Devices', exact: true })).toHaveCount(0);
+  await expect(header.locator('.workspace-tab-archive .shell-icon')).toBeVisible();
   await expect(header.getByRole('tablist', { name: 'Open session views' })).toBeVisible();
   await expect(header.locator('.breadcrumb-separator, .workspace-tab-state')).toHaveCount(0);
   await expect(header.getByRole('combobox')).toHaveCount(0);
-  const archive = header.getByRole('button', { name: 'Archived sessions', exact: true });
-  await expect(archive).toHaveAttribute('title', 'Archived sessions');
-  await expect(archive).toHaveText('');
+  const archive = header.getByRole('button', { name: 'Bench & archive', exact: true });
+  await expect(archive).toHaveAttribute('title', 'Bench & archive');
+  await expect(archive).toHaveText('Bench & archive');
   for (const icon of await header.locator('.project-search-trigger .shell-icon, .session-archive-menu .shell-icon').all()) {
     expect((await icon.boundingBox())!.width).toBeGreaterThanOrEqual(22);
   }
-  await expect(header.getByRole('button', { name: 'New session', exact: true })).toHaveText(/New/);
+  await expect(header.getByRole('button', { name: 'New session', exact: true })).toHaveText(/New session/);
   const canvas = (await page.locator('.canvas-workspace').boundingBox())!;
   expect(canvas.y).toBe(52);
   expect(canvas.height).toBe(844);
@@ -239,7 +245,7 @@ test('all active sessions remain tabs through overflow, view closing, reload and
   for (const width of [900, 850]) {
     await page.setViewportSize({ width, height: 900 });
     await expectSelectedInView(page);
-    for (const control of [page.getByRole('button', { name: 'Archived sessions', exact: true }), page.locator('.project-search-trigger')]) {
+    for (const control of [page.getByRole('button', { name: 'Bench & archive', exact: true }), page.locator('.project-search-trigger')]) {
       const box = (await control.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
@@ -336,7 +342,7 @@ test('project archive reopens a restored session with retry and retained draft',
   const composer = page.getByRole('complementary', { name: 'Conversation', exact: true }).locator('textarea');
   await composer.fill('Draft survives project archive');
   await page.getByRole('button', { name: `Archive this session: ${sessions[1].title}`, exact: true }).click();
-  const archive = page.getByRole('button', { name: 'Archived sessions', exact: true });
+  const archive = page.getByRole('button', { name: 'Bench & archive', exact: true });
   await archive.press('ArrowDown');
   const panel = page.getByRole('region', { name: 'Project sessions', exact: true });
   await expect(panel).toContainText(sessions[1].title);
@@ -431,7 +437,7 @@ for (const theme of ['Light', 'Dark']) for (const width of [1440, 390]) {
 for (const navigate of [false, true]) test(`pending project restore survives resize and ${navigate ? 'respects newer navigation' : 'closes the current menu'}`, async ({ page, request }) => {
   const { sessions } = await openProject(page, request, 3);
   await page.getByRole('button', { name: `Archive this session: ${sessions[2].title}`, exact: true }).click();
-  await page.getByRole('button', { name: 'Archived sessions', exact: true }).click();
+  await page.getByRole('button', { name: 'Bench & archive', exact: true }).click();
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   let requests = 0;
@@ -446,7 +452,7 @@ for (const navigate of [false, true]) test(`pending project restore survives res
   await expect(restore).toHaveText('Restoring…');
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    const selector = page.getByRole('button', { name: width < 740 ? 'Session' : 'Archived sessions', exact: true });
+    const selector = page.getByRole('button', { name: width < 740 ? 'Session' : 'Bench & archive', exact: true });
     await expect(selector).toBeVisible();
     await selector.click();
     await expect(restore).toBeDisabled();
@@ -470,7 +476,7 @@ for (const navigate of [false, true]) test(`pending project restore survives res
   } else {
     await expect(page).toHaveURL(url => url.searchParams.get('session') === sessions[2].id);
     await expect(page.getByRole('region', { name: 'Project sessions', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Archived sessions', exact: true })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Bench & archive', exact: true })).toBeFocused();
   }
   expect(requests).toBe(1);
 });

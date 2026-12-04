@@ -50,8 +50,8 @@ export function DeviceMenu() {
       });
       const data = await response.json().catch(() => ({})) as { error?: string; signedOut?: boolean };
       if (!response.ok) throw new Error(data.error || 'Could not revoke that device.');
-      if (data.signedOut) await refreshAccess();
-      else setDevices((current) => current.filter((item) => item.id !== device.id));
+      if (!data.signedOut) setDevices((current) => current.filter((item) => item.id !== device.id));
+      await refreshAccess();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not revoke that device.');
     } finally {

@@ -15,7 +15,7 @@ const VIEW_LABELS: Record<SideTab, string> = { files: 'Files', changes: 'Reposit
 export const ARENA_SHORTCUT_HINT = { title: 'Arena · Ctrl/Cmd+J', 'aria-keyshortcuts': 'Control+J Meta+J' };
 
 /** The desktop rail and compact bottom navigation for workspace views and global destinations. */
-export function ActivityBar({ views, shownView, changeCount = 0, arenaSection, arenaShortcutHint, unread, updateCount = 0, more, moreRef, onMoreToggle, onToggleView, compact = false, workspace, fileView }: {
+export function ActivityBar({ views, shownView, changeCount = 0, arenaSection, arenaLinkRef, arenaShortcutHint, unread, updateCount = 0, more, moreRef, onMoreToggle, onToggleView, compact = false, workspace, fileView }: {
   compact?: boolean;
   /** The compact session's Chat and Canvas controls. */
   workspace?: ReactNode;
@@ -25,6 +25,7 @@ export function ActivityBar({ views, shownView, changeCount = 0, arenaSection, a
   shownView?: SideTab;
   changeCount?: number;
   arenaSection?: ArenaSection;
+  arenaLinkRef?: RefObject<HTMLAnchorElement | null>;
   arenaShortcutHint?: typeof ARENA_SHORTCUT_HINT;
   unread: number;
   updateCount?: number;
@@ -83,6 +84,7 @@ export function ActivityBar({ views, shownView, changeCount = 0, arenaSection, a
       <span className="activity-divider" aria-hidden="true" />
       {compact && !inboxInMore && inboxLink}
       <IconButton component={Link}
+        ref={arenaLinkRef}
         href={ARENA_SECTION_PATHS.sessions}
         scroll={false}
         className="activity-item activity-arena"

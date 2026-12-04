@@ -3039,6 +3039,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   // above the explanation for hidden sessions.
   const blockingRun = focusedRunOutcome?.blockingRun;
   const compact = panelLayout.dockCapacity === 0;
+  const showHeaderDevices = !compact && deviceAccess.hasOtherPairedDevices;
   const maximized = !arenaOpen && (session || projectWorkspace) ? panelLayout.maximized : null;
   const paneControl = (pane: Pane, label: string) => maximized === pane || panelLayout.canMaximize ? <PaneMaximizeButton
     label={label} maximized={maximized === pane}
@@ -3128,10 +3129,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       style={panelLayout.shellStyle}
     >
       <header className="app-header">
-        <Link ref={arenaLink} className="brand" href={ARENA_SECTION_PATHS.sessions} scroll={false} {...arenaShortcutHint}
+        {arenaOpen && <Link className="brand" href={ARENA_SECTION_PATHS.sessions} scroll={false}
           aria-label="CodeAI Arena" aria-current={arenaSection === 'sessions' ? 'page' : undefined}>
           <span className="brand-mark" aria-hidden="true" /><strong>CodeAI</strong>
-        </Link>
+        </Link>}
         <nav className="header-breadcrumbs" aria-label="Current project and session">
           {!loading && <>
             {arenaOpen ? <>
@@ -3357,7 +3358,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             {(!providerHealth?.available || providerHealth.message) && (
               <Chip className="health-pill" variant="outlined" color="warning" title={providerHealth?.message || health?.message || 'Local readiness'} label={providerHealth?.available ? `${PROVIDER_LABELS[activeProvider]} ready` : 'Setup needed'} />
             )}
-            {!compact && <DeviceMenu />}
+            {showHeaderDevices && <DeviceMenu />}
             {!compact && !arenaOpen && session && (
               <LayoutToggles
                 filesShown={panelLayout.filesShown} onToggleFiles={panelLayout.toggleFiles}
@@ -3427,6 +3428,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           shownView={panelLayout.sideShown ? sideView : undefined}
           changeCount={repositoryChanges.tree?.files.length}
           arenaSection={arenaSection}
+          arenaLinkRef={arenaLink}
           arenaShortcutHint={arenaShortcutHint}
           unread={arenaUnread.length}
           updateCount={availableProviderUpdateCount}
@@ -3455,10 +3457,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Divider />
             </>}
             <Button onClick={() => { moreMenuRef.current?.close(); setObserverOpen(true); }}>Observer</Button>
-            {compact && <>
-              <DeviceMenu />
-              {providerHealth && (!providerHealth.available || providerHealth.message) && <p>{providerHealth.message || 'Provider setup needed'}</p>}
-            </>}
+            {!showHeaderDevices && <DeviceMenu />}
+            {compact && providerHealth && (!providerHealth.available || providerHealth.message) && <p>{providerHealth.message || 'Provider setup needed'}</p>}
             <Button type="button" variant="text" color="inherit" onClick={openMachineSettings} aria-description={availableProviderUpdateCount > 0 ? 'Docker agent updates available' : undefined}>
               Machine settings
               {availableProviderUpdateCount > 0 && <span className="settings-update-dot" aria-hidden="true" />}

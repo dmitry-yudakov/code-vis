@@ -82,7 +82,7 @@ for (const device of [
       await expectEntryFocus();
       await expect(field).toHaveValue('Keep this mobile draft');
 
-      await page.locator('.app-header').getByRole('link', { name: 'CodeAI Arena', exact: true }).click();
+      await page.getByRole('link', { name: 'Arena', exact: true }).click();
       await page.locator(`main a[href="${href(session)}"]`).click();
       await expectEntryFocus();
       await expect(field).toHaveValue('Keep this mobile draft');
@@ -93,7 +93,7 @@ for (const device of [
       await expect(field).toBeFocused();
       await expect(field).toHaveValue('Help me plan a change to this project. Start by asking what I want to achieve.');
 
-      await page.locator('.app-header').getByRole('link', { name: 'CodeAI Arena', exact: true }).click();
+      await page.getByRole('link', { name: 'Arena', exact: true }).click();
       await page.locator('.app-header').getByRole('button', { name: 'New session', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'New session', exact: true });
       await dialog.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -112,7 +112,7 @@ for (const device of [
 }
 
 for (const width of [1440, 360]) {
-  test(`CodeAI navbar link opens Arena at ${width}px`, async ({ page, request }) => {
+  test(`activity bar opens Arena and restores the session draft at ${width}px`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 900 });
     const { session } = await fixture(request);
     await page.goto(href(session));
@@ -121,12 +121,14 @@ for (const width of [1440, 360]) {
 
     const navbar = page.locator('.app-header');
     const brand = navbar.getByRole('link', { name: 'CodeAI Arena', exact: true });
-    await expect(brand).toHaveAttribute('href', '/arena');
+    await expect(brand).toHaveCount(0);
+    const arena = page.getByRole('link', { name: 'Arena', exact: true });
+    await expect(arena).toHaveAttribute('href', '/arena');
     expect(await navbar.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     if (width === 1440) {
-      await brand.press('Enter');
+      await arena.press('Enter');
     } else {
-      await brand.click();
+      await arena.click();
     }
     await expect(page).toHaveURL('/arena');
     await expect(page.getByRole('main', { name: 'Arena', exact: true })).toBeVisible();
@@ -391,7 +393,7 @@ test('Retry loads an active conversation while its disconnected turn is waiting 
   try {
     await page.evaluate(url => history.pushState(null, '', url), href(otherProject.session));
     await expectSession(page, otherProject.session);
-    await page.getByRole('link', { name: 'CodeAI Arena', exact: true }).click();
+    await page.getByRole('link', { name: 'Arena', exact: true }).click();
     await page.route(`**/api/sessions/${session.id}?view=recent`, route => route.fulfill({ status: 404, json: { error: 'Unknown session' } }), { times: 1 });
     await page.getByRole('link', { name: 'Open Run that stays active during retry', exact: true }).click();
 

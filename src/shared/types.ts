@@ -353,6 +353,7 @@ export interface DeviceAuthStatus {
   transportSecure: boolean;
   hostLabel: string;
   device?: { id: string; label: string };
+  hasOtherPairedDevices?: boolean;
 }
 
 export interface PairedDeviceSummary {

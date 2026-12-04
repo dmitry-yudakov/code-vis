@@ -115,7 +115,7 @@ describe.sequential('paired device route boundary', () => {
     const status = await GET_STATUS(request('/api/auth/status', {}, paired.credential));
     expect(await status.json()).toMatchObject({
       mode: 'paired', authenticated: true, transportSecure: true,
-      device: { label: 'Test tablet' },
+      device: { label: 'Test tablet' }, hasOtherPairedDevices: false,
     });
     expect((await GET_RUNS(request('/api/agent/runs', {}, paired.credential))).status).toBe(200);
 
@@ -166,6 +166,8 @@ describe.sequential('paired device route boundary', () => {
   it('revokes another device and self-signs out with immediate server-side effect', async () => {
     const first = await pair('Laptop');
     const second = await pair('Headset');
+    const statusRequest = () => request('/api/auth/status', {}, first.credential);
+    expect(await (await GET_STATUS(statusRequest())).json()).toMatchObject({ hasOtherPairedDevices: true });
     const list = await (await GET_DEVICES(request('/api/auth/devices', {}, first.credential))).json();
     const headset = list.devices.find((device: { label: string }) => device.label === 'Headset');
 
@@ -176,7 +178,9 @@ describe.sequential('paired device route boundary', () => {
     expect(await revoked.json()).toEqual({ ok: true, signedOut: false });
     expect((await GET_RUNS(request('/api/agent/runs', {}, second.credential))).status).toBe(401);
 
-    const selfId = (await (await GET_STATUS(request('/api/auth/status', {}, first.credential))).json()).device.id;
+    const status = await (await GET_STATUS(statusRequest())).json();
+    expect(status).toMatchObject({ hasOtherPairedDevices: false });
+    const selfId = status.device.id;
     const signedOut = await DELETE_DEVICE(request('/api/auth/devices', {
       method: 'DELETE', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ deviceId: selfId }),

@@ -70,14 +70,17 @@ export async function deviceAuthStatus(request: Request): Promise<DeviceAuthStat
   if (!transportSecure || !requestHasExpectedMutationOrigin(request, config)) {
     return { mode: 'paired', authenticated: false, transportSecure, hostLabel: config.hostLabel };
   }
-  const device = await getDeviceAuthStore(config.dataDir)
-    .authenticate(cookieValue(request, DEVICE_COOKIE_NAME));
+  const store = getDeviceAuthStore(config.dataDir);
+  const device = await store.authenticate(cookieValue(request, DEVICE_COOKIE_NAME));
   return {
     mode: 'paired',
     authenticated: Boolean(device),
     transportSecure,
     hostLabel: config.hostLabel,
-    ...(device ? { device: { id: device.id, label: device.label } } : {}),
+    ...(device ? {
+      device: { id: device.id, label: device.label },
+      hasOtherPairedDevices: (await store.list(device.id)).length > 1,
+    } : {}),
   };
 }
 

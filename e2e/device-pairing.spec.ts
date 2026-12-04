@@ -5,7 +5,9 @@ for (const [theme, width] of [['light', 1280], ['dark', 1280], ['light', 390], [
     await page.setViewportSize({ width, height: 900 });
     await page.addInitScript(value => localStorage.setItem('code-ai:theme', value), theme);
     const deviceId = '11111111-1111-4111-8111-111111111111';
+    const secondDeviceId = '22222222-2222-4222-8222-222222222222';
     let authenticated = false;
+    let secondDevicePaired = false;
     let privateRequestsBeforePairing = 0;
     let pairAttempts = 0;
 
@@ -18,7 +20,10 @@ for (const [theme, width] of [['light', 1280], ['dark', 1280], ['light', 390], [
           authenticated,
           transportSecure: true,
           hostLabel: 'Home desktop',
-          ...(authenticated ? { device: { id: deviceId, label: 'Kitchen tablet' } } : {}),
+          ...(authenticated ? {
+            device: { id: deviceId, label: 'Kitchen tablet' },
+            hasOtherPairedDevices: secondDevicePaired,
+          } : {}),
         }),
       });
     });
@@ -37,10 +42,10 @@ for (const [theme, width] of [['light', 1280], ['dark', 1280], ['light', 390], [
     });
     await page.route('**/api/auth/devices', async (route) => {
       if (route.request().method() === 'DELETE') {
-        authenticated = false;
-        await route.fulfill({
-          status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, signedOut: true }),
-        });
+        const signedOut = route.request().postDataJSON().deviceId === deviceId;
+        if (signedOut) authenticated = false;
+        else secondDevicePaired = false;
+        await route.fulfill({ json: { ok: true, signedOut } });
         return;
       }
       await route.fulfill({
@@ -53,7 +58,13 @@ for (const [theme, width] of [['light', 1280], ['dark', 1280], ['light', 390], [
             pairedAt: '2026-09-04T10:00:00.000Z',
             expiresAt: '2027-09-04T10:00:00.000Z',
             current: true,
-          }],
+          }, ...(secondDevicePaired ? [{
+            id: secondDeviceId,
+            label: 'Office laptop',
+            pairedAt: '2026-09-04T10:00:00.000Z',
+            expiresAt: '2027-09-04T10:00:00.000Z',
+            current: false,
+          }] : [])],
         }),
       });
     });
@@ -82,8 +93,20 @@ for (const [theme, width] of [['light', 1280], ['dark', 1280], ['light', 390], [
     await expect(page.getByRole('heading', { name: 'Arena', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'CodeAI Arena' }).locator('.brand-mark'))
       .toHaveCSS('background-image', /\/icons\/codeai-192\.png/);
-    if (width === 390) await page.getByRole('button', { name: 'More', exact: true }).click();
-    await page.locator('.device-menu > button').click();
+    const headerDevices = page.locator('.app-header').getByRole('button', { name: 'Devices', exact: true });
+    await expect(headerDevices).toHaveCount(0);
+    if (width === 1280) {
+      secondDevicePaired = true;
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await headerDevices.click();
+      const laptop = page.locator('.device-menu-item').filter({ hasText: 'Office laptop' });
+      await expect(laptop).toBeVisible();
+      page.once('dialog', dialog => dialog.accept());
+      await laptop.getByRole('button', { name: 'Revoke' }).click();
+      await expect(headerDevices).toHaveCount(0);
+    }
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('button', { name: 'Devices', exact: true }).click();
     await expect(page.getByText('Kitchen tablet · This device')).toBeVisible();
     await page.getByRole('button', { name: 'Sign out' }).click();
     await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();

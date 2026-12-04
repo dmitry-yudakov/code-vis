@@ -33,7 +33,7 @@ describe('workspace tabs', () => {
     expect(markup).not.toContain('aria-label="Archive session"');
     expect(markup).not.toContain('aria-label="Session actions"');
     expect(markup).not.toMatch(/<button[^>]*role="tab"/);
-    expect(markup.match(/class="[^"]*workspace-tab-close/g)).toHaveLength(2);
+    expect(markup.match(/class="[^"]*workspace-tab-archive/g)).toHaveLength(2);
   });
 
   it.each(['running', 'queued', 'needs-you'] as const)('protects only the %s tab while retaining its status', (state) => {

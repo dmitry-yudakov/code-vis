@@ -10,6 +10,7 @@ import { ProviderChips } from '@/features/agents/ProviderChips';
 import { Disclosure } from '@/features/shell/Disclosure';
 
 import { DesktopPopover } from '@/features/shell/DesktopPopover';
+import { ShellIcon } from '@/features/shell/ShellIcon';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   AgentExecution, AgentProvider, AgentRole, CheckoutSummary, DurableProject, ExecutionHealth, GlobalInstructionsChoice, ProviderHealth,
@@ -158,7 +159,7 @@ export function SessionPicker({ value, shortcut, onQueueSetup, archiveControl, .
       {archiveControl}
       <DesktopPopover keepMounted className="new-session-menu" label="New session"
         shortcutKey={shortcut && !creation.creating ? 'Enter' : undefined} shortcutShift focusOnKeyboardOpen
-        summary={<><span aria-hidden="true">＋</span><span className="new-session-label">New</span></>} placement="bottom-end">
+        summary={<><ShellIcon name="plus" /><span className="new-session-label">New session</span></>} placement="bottom-end">
         {(close) => <div>
           {onQueueSetup && <Button variant="outlined" fullWidth sx={{ mb: 1.5 }} disabled={creation.creating}
             onClick={() => { close(); onQueueSetup(); }}>Queue session…</Button>}

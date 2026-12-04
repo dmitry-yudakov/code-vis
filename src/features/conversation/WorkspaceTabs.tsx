@@ -7,6 +7,7 @@ import IconButton from '@mui/material/IconButton';
 import TabScrollButton, { type TabScrollButtonProps } from '@mui/material/TabScrollButton';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { RunState, SessionSnapshot } from '@/shared/types';
+import { ShellIcon } from '@/features/shell/ShellIcon';
 
 export interface WorkspaceRunState {
   state: Exclude<RunState, 'finished'>;
@@ -45,7 +46,8 @@ export function WorkspaceTabs({
 }) {
   const tabRefs = useRef(new Map<string, HTMLDivElement>());
   const tablistRef = useRef<HTMLDivElement>(null);
-  const archiveTriggers = useRef(new Set<HTMLElement>());
+  const archiveTriggers = useRef(new Set<HTMLButtonElement>());
+  const archiveRetryFocus = useRef<HTMLButtonElement>(null);
   const keepSelectionVisible = useRef(true);
 
   function revealSelected() {
@@ -67,6 +69,21 @@ export function WorkspaceTabs({
       || ![...archiveTriggers.current].some(trigger => !trigger.isConnected)) return;
     tabRefs.current.get(focusedSessionId)?.focus();
   }, [focusedSessionId, sessions]);
+
+  function restoreArchiveFocus() {
+    const trigger = archiveRetryFocus.current;
+    if (!trigger) return;
+    const focused = document.activeElement;
+    if (!trigger.isConnected || (focused !== document.body && focused !== trigger)) {
+      archiveRetryFocus.current = null;
+    } else if (!trigger.disabled) {
+      archiveRetryFocus.current = null;
+      trigger.focus({ preventScroll: true });
+    }
+  }
+
+  // The pending archive can still disable the button when the request promise resolves.
+  useLayoutEffect(restoreArchiveFocus);
 
   // Reveal selection when the viewport changes without changing the tab's own geometry.
   useEffect(() => {
@@ -93,20 +110,21 @@ export function WorkspaceTabs({
     });
   }
 
-  async function archiveSession(id: string) {
+  async function archiveSession(id: string, trigger: HTMLButtonElement) {
     if (runsBySession[id] || closeDisabledReasons[id] || archiveDisabledReasons[id]) return;
-    const trigger = document.activeElement as HTMLElement | null;
-    if (trigger && tablistRef.current?.contains(trigger)) archiveTriggers.current.add(trigger);
+    archiveTriggers.current.add(trigger);
     const archived = await onArchive(id);
+    if (!archived) {
+      archiveTriggers.current.delete(trigger);
+      archiveRetryFocus.current = trigger;
+      restoreArchiveFocus();
+      return;
+    }
     requestAnimationFrame(() => {
-      if (trigger) archiveTriggers.current.delete(trigger);
+      archiveTriggers.current.delete(trigger);
       const focused = document.activeElement;
       // A delayed response must not take focus from a composer or another control.
       if (focused !== document.body && !tablistRef.current?.contains(focused)) return;
-      if (!archived) {
-        if (focused === document.body || focused === trigger) trigger?.focus();
-        return;
-      }
       // The user may have selected another session while the archive was pending.
       const selected = [...tabRefs.current.values()].find(tab => tab.getAttribute('aria-selected') === 'true');
       if (selected) selected.focus();
@@ -125,6 +143,7 @@ export function WorkspaceTabs({
         onTouchStart={() => { keepSelectionVisible.current = false; }}
         onClickCapture={event => { keepSelectionVisible.current = Boolean((event.target as Element).closest('[role="tab"]')); }}
         variant="scrollable" scrollButtons="auto" slots={{ scrollButtons: SessionTabScrollButton }} slotProps={{
+          indicator: { sx: { display: 'none' } },
           scroller: { ref: tablistRef, style: { containerType: 'inline-size' },
             // An earlier MUI scroll animation can finish after a newer selection. Keep the
             // selected tab visible until the user deliberately scrolls with arrows/wheel/touch.
@@ -186,14 +205,14 @@ export function WorkspaceTabs({
               {queued && <span className="queue-badge">Q{run.queuePosition || 1}</span>}
               {needsYou && run.pendingApprovals > 0 && <span className="approval-badge">{run.pendingApprovals}</span>}
               {unread > 0 && <span className="unread-badge">{unread}</span>}
-              <IconButton className="workspace-tab-close" size="small" color="inherit"
+              <IconButton className="workspace-tab-archive" size="small" color="inherit"
                 aria-label={`Archive this session: ${session.title}`} title={archiveReason || 'Archive this session'}
                 disabled={Boolean(archiveReason)} tabIndex={selected ? 0 : -1}
                 sx={{ flex: 'none', width: 24, height: 24, ml: 'auto', p: 0 }}
-                onClick={event => { event.stopPropagation(); void archiveSession(session.id); }}
+                onClick={event => { event.stopPropagation(); void archiveSession(session.id, event.currentTarget); }}
                 onKeyDown={event => event.stopPropagation()}
                 onKeyUp={event => event.stopPropagation()}
-              >×</IconButton>
+              ><ShellIcon name="archive" /></IconButton>
               </>}
             />
           );
