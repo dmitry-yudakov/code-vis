@@ -6,6 +6,7 @@ import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ShellIcon } from '@/features/shell/ShellIcon';
+import type { ToastInput } from '@/features/shell/toasts';
 import { RepositoryFileViewer, useRepositoryFiles } from './RepositoryFilesProvider';
 import { RepositoryDiffInspector } from './RepositoryDiffInspector';
 import { useRepositoryDiff } from './useRepositoryDiff';
@@ -15,14 +16,14 @@ function DiffTab({ tab, apiBase, revision }: { tab: Extract<FileTab, { kind: 'di
   const [retry, setRetry] = useState(0);
   const files = useRepositoryFiles()!;
   const state = useRepositoryDiff(tab.checkoutId, tab.file.path, revision + retry + tab.navigation, apiBase);
-  return <RepositoryDiffInspector file={tab.file} state={state} onClose={() => files.close(tab.id)}
+  return <RepositoryDiffInspector file={tab.file} state={state} patchNavigation={tab.patchNavigation} onClose={() => files.close(tab.id)}
     onOpenFile={() => files.openFile({ path: tab.file.path }, tab.checkoutId)}
     onRetry={() => setRetry(value => value + 1)} />;
 }
 
 /** One tabbed surface for repository source, Markdown and working-tree diffs. */
-export function RepositoryFilePane({ paneControl, onHide, revision, visible }: {
-  paneControl: ReactNode; onHide(): void; revision: number; visible: boolean;
+export function RepositoryFilePane({ paneControl, onHide, revision, visible, notify }: {
+  paneControl: ReactNode; onHide(): void; revision: number; visible: boolean; notify(input: ToastInput): void;
 }) {
   const files = useRepositoryFiles()!;
   const id = useId();
@@ -66,7 +67,8 @@ export function RepositoryFilePane({ paneControl, onHide, revision, visible }: {
       {files.tabs.map(tab => <div key={tab.id} id={`${id}-panel-${tab.id}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab.id}`}
         hidden={files.activeId !== tab.id} className="file-view-content">
         {tab.kind === 'file' ? <RepositoryFileViewer link={tab.link} checkoutId={tab.checkoutId} repositories={files.repositories}
-          apiBase={files.apiBase} active={visible && files.activeId === tab.id} navigation={tab.navigation}
+          apiBase={files.apiBase} active={visible && files.activeId === tab.id} navigation={tab.navigation} revision={revision}
+          onOpenDiff={(checkoutId, file) => files.openDiff(checkoutId, file, true)} notify={notify}
           onResolved={(checkoutId, path) => files.resolved(tab.id, checkoutId, path)} />
           : <DiffTab tab={tab} apiBase={files.apiBase} revision={revision} />}
       </div>)}

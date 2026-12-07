@@ -71,6 +71,11 @@ function createWindow() {
     },
   });
   const contents = win.webContents;
+  contents.on('context-menu', (_event, { pageURL, selectionText, editFlags, frame, x, y, menuSourceType }) => {
+    if (isServerPage(pageURL, activeOrigin) && selectionText && editFlags.canCopy) {
+      Menu.buildFromTemplate([{ role: 'copy' }]).popup({ window: win, frame, x, y, sourceType: menuSourceType });
+    }
+  });
   window = win;
   win.on('closed', () => {
     clearConnectionTimer();

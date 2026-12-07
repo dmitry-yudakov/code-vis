@@ -1,6 +1,8 @@
 import { constants } from 'node:fs';
+import { execFile } from 'node:child_process';
 import { open, opendir, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { namesOpenFiles, readBoundedTextFile } from '@/server/boundedTextFile';
 import { runRegistry } from '@/server/runs/runRegistry';
 import { repositoryDownloadKind, type RepositoryDirectory, type RepositoryFile, type RepositoryFileList } from '@/shared/repositoryFiles';
@@ -45,6 +47,25 @@ export async function readRepositoryFile(root: string, requested: string): Promi
       unreadable: 'The file could not be read. Try again.',
     };
     throw new RepositoryFileError(errors[result.issue], result.issue === 'missing' ? 404 : 400);
+  });
+}
+
+export async function revealRepositoryFile(root: string, requested: string): Promise<void> {
+  return withRepositoryPath(root, requested, async target => {
+    const handle = await open(target, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+    try {
+      if (!(await handle.stat()).isFile()) throw new RepositoryFileError('Choose a regular file to show in the file manager.');
+      if (await readlink(`/proc/self/fd/${handle.fd}`) !== target) throw new RepositoryFileError('The file location changed. Try again.');
+      const uri = pathToFileURL(target).href;
+      await new Promise<void>((resolve, reject) => {
+        execFile('gdbus', ['call', '--session', '--dest', 'org.freedesktop.FileManager1',
+          '--object-path', '/org/freedesktop/FileManager1', '--method', 'org.freedesktop.FileManager1.ShowItems',
+          JSON.stringify([uri]), '""'], { timeout: 5000, maxBuffer: 64 * 1024 }, error => {
+          if (error) reject(new RepositoryFileError('Could not show this file. Check that the local file manager is available.', 503));
+          else resolve();
+        });
+      });
+    } finally { await handle.close(); }
   });
 }
 

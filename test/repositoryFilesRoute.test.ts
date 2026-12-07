@@ -1,14 +1,19 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ denied: undefined as Response | undefined, resolve: vi.fn(), file: vi.fn(), download: vi.fn(), directory: vi.fn(), search: vi.fn() }));
+const state = vi.hoisted(() => ({ denied: undefined as Response | undefined, resolve: vi.fn(), file: vi.fn(), download: vi.fn(), directory: vi.fn(), search: vi.fn(), reveal: vi.fn() }));
 vi.mock('@/server/config', () => ({ getConfig: () => ({ repositoriesRoot: '/repositories', repositoryDiscoveryDepth: 1 }) }));
-vi.mock('@/server/devices/deviceAuthorization', () => ({ authorizeDeviceRequest: async () => state.denied }));
+vi.mock('@/server/devices/deviceAuthorization', async importOriginal => ({
+  ...await importOriginal<typeof import('@/server/devices/deviceAuthorization')>(),
+  authorizeDeviceRequest: async () => state.denied,
+  authorizePersonalDeviceRequest: async () => state.denied,
+}));
 vi.mock('@/server/repository/checkoutRegistry', () => ({ getCheckoutRegistry: () => ({ resolve: state.resolve, resolveForFileRecheck: state.resolve }) }));
 vi.mock('@/server/repository/repositoryFiles', async importOriginal => ({
   ...await importOriginal<typeof import('@/server/repository/repositoryFiles')>(),
   readRepositoryFile: state.file, readRepositoryDownload: state.download, listRepositoryDirectory: state.directory, listRepositoryFiles: state.search,
+  revealRepositoryFile: state.reveal,
 }));
-import { GET as file } from '@/app/api/repository/file/route';
+import { GET as file, POST as reveal } from '@/app/api/repository/file/route';
 import { GET as files } from '@/app/api/repository/files/route';
 import { GET as search } from '@/app/api/repository/file-search/route';
 import { RepositoryFileError } from '@/server/repository/repositoryFiles';
@@ -21,6 +26,29 @@ beforeEach(() => {
   state.download.mockReset();
   state.directory.mockReset().mockResolvedValue({ path: '', entries: [] });
   state.search.mockReset().mockResolvedValue({ paths: ['README.md'] });
+  state.reveal.mockReset();
+});
+
+it('offers file-manager reveal on the Linux desktop and restricts it to the authorized local origin', async () => {
+  vi.stubEnv('DBUS_SESSION_BUS_ADDRESS', 'test-bus');
+  try {
+    const url = 'http://localhost:3023/api/repository/file?checkoutId=alpha&path=README.md';
+    const remote = url.replace('localhost', '192.0.2.1');
+    const post = (target: string, origin: string) => reveal(new Request(target, { method: 'POST', headers: { origin } }));
+    expect((await file(new Request(url))).headers.get('X-CodeAI-File-Reveal')).toBe('available');
+    expect((await file(new Request(remote))).headers.get('X-CodeAI-File-Reveal')).toBeNull();
+    state.resolve.mockClear();
+    state.denied = new Response(null, { status: 401 });
+    expect((await post(url, 'http://localhost:3023')).status).toBe(401);
+    state.denied = undefined;
+    expect((await post(url, 'http://localhost:3024')).status).toBe(403);
+    expect((await post(remote, 'http://192.0.2.1:3023')).status).toBe(403);
+    expect((await post(url.replace('README.md', '%2Ftmp%2Fsecret'), 'http://localhost:3023')).status).toBe(400);
+    expect(state.resolve).not.toHaveBeenCalled();
+    expect(state.reveal).not.toHaveBeenCalled();
+    expect((await post(url, 'http://localhost:3023')).status).toBe(204);
+    expect(state.reveal).toHaveBeenCalledWith('/repositories/alpha', 'README.md');
+  } finally { vi.unstubAllEnvs(); }
 });
 
 for (const [operation, get, read] of [['file', file, state.file], ['files', files, state.directory]] as const) {

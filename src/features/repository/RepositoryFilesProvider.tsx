@@ -13,6 +13,7 @@ import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MarkdownTable } from '@/features/markdown/MarkdownTable';
 import { ShellIcon } from '@/features/shell/ShellIcon';
+import type { ToastInput } from '@/features/shell/toasts';
 import type { CheckoutSummary, GitChangedFile } from '@/shared/types';
 import { openTab, closeTab, resolveTab, tabFileContext, type FileTabs } from './repositoryFileTabs';
 import type { ActiveFileContext } from '@/shared/activeFileContext';
@@ -32,7 +33,7 @@ interface FilesContextValue extends FileTabs {
   repositories: FileRepository[];
   apiBase: string;
   openFile: OpenFile;
-  openDiff(checkoutId: string, file: GitChangedFile): void;
+  openDiff(checkoutId: string, file: GitChangedFile, showPatch?: boolean): void;
   select(id: number): void;
   close(id: number): void;
   resolved(id: number, checkoutId: string, path: string): void;
@@ -130,9 +131,9 @@ export function useRepositoryFileWorkspace({ scope, parentScope, repositories, a
         return { ...next, tabs: next.tabs.map(tab => tab.id === next.activeId ? { ...tab, contextExcluded: false } : tab) };
       });
     },
-    openDiff: (checkoutId, file) => {
+    openDiff: (checkoutId, file, showPatch) => {
       const navigation = ++sequence.current;
-      updateTabs(value => openTab(value, { kind: 'diff', checkoutId, file }, navigation));
+      updateTabs(value => openTab(value, { kind: 'diff', checkoutId, file, ...(showPatch ? { patchNavigation: navigation } : {}) }, navigation));
       onOpen(current.tabs.length === 0);
     },
     select: activeId => updateTabs(value => ({ ...value, activeId })),
@@ -159,6 +160,11 @@ export function RepositoryImageLink({ src, alt }: { src?: string | Blob; alt?: s
   return <RepositoryLink href={src}>{label}</RepositoryLink>;
 }
 
+function hasSelectedText(element: HTMLElement): boolean {
+  const selection = window.getSelection();
+  return Boolean(selection && !selection.isCollapsed && selection.containsNode(element, true));
+}
+
 export function RepositoryLink({ href, children, documentPath, checkoutId }: {
   href?: string; children?: ReactNode; documentPath?: string; checkoutId?: string;
 }) {
@@ -172,17 +178,18 @@ export function RepositoryLink({ href, children, documentPath, checkoutId }: {
       title={`${repositoryDownloadKind(local.path, local.line) === 'archive' ? 'Download' : 'Open'} ${local.path}${local.line ? ` at line ${local.line}` : ''} · Right-click to copy link target`}
       aria-keyshortcuts="Shift+F10"
       onClick={event => {
-        const selection = window.getSelection();
-        if (event.detail && selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return;
+        if (event.detail && hasSelectedText(event.currentTarget)) return;
         openFile(local, checkoutId);
       }}
       onContextMenu={event => {
+        if (documentPath && hasSelectedText(event.currentTarget)) return;
         event.preventDefault();
         event.currentTarget.focus({ preventScroll: true });
         setCopyMenu({ anchor: event.currentTarget });
       }}
       onKeyDown={event => {
         if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+        if (documentPath && hasSelectedText(event.currentTarget)) return;
         event.preventDefault();
         setCopyMenu({ anchor: event.currentTarget });
       }}>{label}</Link>
@@ -208,15 +215,19 @@ export function RepositoryLink({ href, children, documentPath, checkoutId }: {
 const FILE_REFRESH_INTERVAL_MS = 3_000;
 const WORKTREE_FILE_REFRESH_INTERVAL_MS = 15_000;
 
-export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, active, navigation, onResolved }: {
+export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, active, navigation, revision, onResolved, onOpenDiff, notify }: {
   link: LocalFileLink; checkoutId?: string; repositories: FileRepository[]; apiBase: string;
-  active: boolean; navigation: number; onResolved(checkoutId: string, path: string): void;
+  active: boolean; navigation: number; revision: number; onResolved(checkoutId: string, path: string): void;
+  onOpenDiff(checkoutId: string, file: GitChangedFile): void; notify(input: ToastInput): void;
 }) {
-  const [result, setResult] = useState<{ file: RepositoryFile; checkoutId: string }>();
+  const [result, setResult] = useState<{ file: RepositoryFile; checkoutId: string; canReveal: boolean }>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState(Boolean(link.line) || !repositoryPreviewKind(link.path));
   const [wrap, setWrap] = useState(true);
+  const [revealing, setRevealing] = useState(false);
+  const [changeRefresh, setChangeRefresh] = useState(0);
+  const [change, setChange] = useState<{ checkoutId: string; file: GitChangedFile }>();
   const content = useRef<HTMLDivElement>(null);
   const readFile = useRef<(foreground?: boolean) => void>(undefined);
   const resolvedCallback = useRef(onResolved);
@@ -249,7 +260,12 @@ export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, 
           const headers = !foreground && etag ? { 'If-None-Match': etag } : undefined;
           const response = await fetch(`${apiBase}/repository/file?${query}`, { cache: 'no-store', signal: controller.signal, headers });
           if (controller.signal.aborted) return;
+          const canReveal = apiBase === '/api' && response.headers.get('X-CodeAI-File-Reveal') === 'available';
           if (response.status === 304 && etag) {
+            if (lastRead && lastRead.canReveal !== canReveal) {
+              lastRead = { ...lastRead, canReveal };
+              setResult(lastRead);
+            }
             setError(undefined);
             return;
           }
@@ -258,8 +274,8 @@ export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, 
           if (response.status === 404 && available.length > 1) continue;
           if (!response.ok || !data.file) throw new Error(data.error || 'Could not open this file.');
           const sameFile = lastRead?.checkoutId === candidate && lastRead.file.path === data.file.path;
-          if (!sameFile || lastRead?.file.text !== data.file.text) {
-            lastRead = { file: data.file, checkoutId: candidate };
+          if (!sameFile || lastRead?.file.text !== data.file.text || lastRead.canReveal !== canReveal) {
+            lastRead = { file: data.file, checkoutId: candidate, canReveal };
             setResult(lastRead);
           }
           if (!sameFile) resolvedCallback.current(candidate, data.file.path);
@@ -289,8 +305,15 @@ export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, 
     };
   }, [apiBase, candidateIds, link.path]);
   const refresh = useCallback(() => readFile.current?.(), []);
-  const retry = () => readFile.current?.(true);
-  useRepositoryAutoRefresh(active, refresh, { refreshOnOpen: false });
+  const refreshChange = useCallback(() => {
+    refresh();
+    setChangeRefresh(value => value + 1);
+  }, [refresh]);
+  const retry = () => {
+    readFile.current?.(true);
+    setChangeRefresh(value => value + 1);
+  };
+  useRepositoryAutoRefresh(active, refreshChange, { refreshOnOpen: false });
   const resolvedCheckoutId = result?.checkoutId || checkoutId;
   // Managed worktree access verifies the source's Git metadata on each read.
   const interval = repositories.some(repo => repo.worktree && (!resolvedCheckoutId || repo.id === resolvedCheckoutId))
@@ -303,6 +326,44 @@ export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, 
     return () => window.clearInterval(timer);
   }, [active, interval, refresh]);
   const file = result?.file;
+  const fileCheckoutId = result?.checkoutId;
+  useEffect(() => {
+    if (!active || !file || !fileCheckoutId) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ checkoutId: fileCheckoutId, path: file.path, summary: '1' });
+    void fetch(`${apiBase}/repository/diff?${query}`, { cache: 'no-store', signal: controller.signal })
+      .then(async response => {
+        const data = response.ok ? await response.json() as { change?: GitChangedFile | null } : undefined;
+        if (!controller.signal.aborted) {
+          setChange(data?.change?.path === file.path ? { checkoutId: fileCheckoutId, file: data.change } : undefined);
+        }
+      }).catch(() => { if (!controller.signal.aborted) setChange(undefined); });
+    return () => controller.abort();
+  }, [active, apiBase, file, fileCheckoutId, revision, changeRefresh]);
+  const changedFile = change && change.checkoutId === fileCheckoutId && change.file.path === file?.path ? change.file : undefined;
+  const copyFile = async () => {
+    if (!file) return;
+    try {
+      await navigator.clipboard.writeText(file.text);
+      notify({ tone: 'success', message: 'File contents copied.' });
+    } catch {
+      notify({ tone: 'error', message: 'Could not copy file contents. Try again.' });
+    }
+  };
+  const revealFile = async () => {
+    if (!result?.canReveal || revealing) return;
+    setRevealing(true);
+    try {
+      const query = new URLSearchParams({ checkoutId: result.checkoutId, path: result.file.path });
+      const response = await fetch(`${apiBase}/repository/file?${query}`, { method: 'POST' });
+      if (!response.ok) {
+        const data = await response.json() as { error?: string };
+        notify({ tone: 'error', message: data.error || 'Could not show this file. Try again.' });
+      }
+    } catch {
+      notify({ tone: 'error', message: 'Could not show this file. Try again.' });
+    } finally { setRevealing(false); }
+  };
   const lines = useMemo(() => file?.text.split('\n') || [], [file]);
   const lineExists = Boolean(link.line && link.line <= lines.length);
   const previewKind = repositoryPreviewKind(file?.path || link.path);
@@ -323,7 +384,12 @@ export function RepositoryFileViewer({ link, checkoutId, repositories, apiBase, 
   return <section className="repository-inspector diff-inspector repository-file-viewer">
       <header className="diff-inspector-header">
         <div><span className="eyebrow">{repositories.find(item => item.id === result?.checkoutId)?.name || 'Repository'} · read only</span><strong title={file?.path || link.path}>Repository file: {file?.path || link.path}</strong></div>
-        <IconButton aria-label="Refresh file" disabled={loading} onClick={retry}><ShellIcon name="refresh" /></IconButton>
+        {changedFile && fileCheckoutId && <IconButton size="small" aria-label="Open file diff" title="Open file diff"
+          onClick={() => onOpenDiff(fileCheckoutId, changedFile)}><ShellIcon name="changes" /></IconButton>}
+        <IconButton size="small" aria-label="Copy file contents" title="Copy file contents" disabled={!file} onClick={copyFile}><ShellIcon name="copy" /></IconButton>
+        {result?.canReveal && <IconButton size="small" aria-label="Show in file manager" title="Show in file manager"
+          disabled={revealing} onClick={revealFile}><ShellIcon name="folder" /></IconButton>}
+        <IconButton size="small" aria-label="Refresh file" title="Refresh file" disabled={loading} onClick={retry}><ShellIcon name="refresh" /></IconButton>
       </header>
       <div className="diff-inspector-toolbar">
         {previewKind && <ToggleButtonGroup size="small" exclusive value={source ? 'source' : 'preview'} aria-label="File view"

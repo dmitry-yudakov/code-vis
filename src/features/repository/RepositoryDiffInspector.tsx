@@ -34,16 +34,18 @@ export function Patch({ source }: { source?: string }) {
   );
 }
 
-export function RepositoryDiffInspector({ file, state, onClose, onOpenFile, onRetry }: {
+export function RepositoryDiffInspector({ file, state, patchNavigation = 0, onClose, onOpenFile, onRetry }: {
   file: GitChangedFile;
   state: RepositoryDiffState;
+  patchNavigation?: number;
   onClose(): void;
   onOpenFile(): void;
   onRetry(): void;
 }) {
   const { diff, loading, error } = state;
   const [wrap, setWrap] = useState(true);
-  const [view, setView] = useState<'diff' | 'preview'>('diff');
+  const [previewNavigation, setPreviewNavigation] = useState<number>();
+  const view = previewNavigation === patchNavigation ? 'preview' : 'diff';
   const preview = diff?.preview;
   const showPreview = view === 'preview' && preview;
   const scrollPositions = useRef({ diff: 0, preview: 0 });
@@ -61,7 +63,8 @@ export function RepositoryDiffInspector({ file, state, onClose, onOpenFile, onRe
         <IconButton aria-label="Refresh file changes" disabled={loading} onClick={onRetry}><ShellIcon name="refresh" /></IconButton>
       </header>
       <div className="diff-inspector-toolbar">
-        {preview && <ToggleButtonGroup size="small" exclusive value={view} aria-label="File review view" onChange={(_, value) => { if (value) setView(value); }}>
+        {preview && <ToggleButtonGroup size="small" exclusive value={view} aria-label="File review view"
+          onChange={(_, value) => { if (value) setPreviewNavigation(value === 'preview' ? patchNavigation : undefined); }}>
           <ToggleButton value="diff">Diff</ToggleButton>
           <ToggleButton value="preview">Preview</ToggleButton>
         </ToggleButtonGroup>}

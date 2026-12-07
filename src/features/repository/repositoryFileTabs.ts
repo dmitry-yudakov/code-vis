@@ -3,7 +3,7 @@ import type { LocalFileLink } from './localFileLinks';
 import { activeFileContextSchema, type ActiveFileContext } from '@/shared/activeFileContext';
 
 export type FileTarget = { kind: 'file'; link: LocalFileLink; checkoutId?: string }
-  | { kind: 'diff'; checkoutId: string; file: GitChangedFile };
+  | { kind: 'diff'; checkoutId: string; file: GitChangedFile; patchNavigation?: number };
 export type FileTab = FileTarget & { id: number; navigation: number; resolved?: { checkoutId: string; path: string }; contextExcluded?: boolean };
 export interface FileTabs { tabs: FileTab[]; activeId?: number }
 

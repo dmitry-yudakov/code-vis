@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { afterEach, expect, it, vi } from 'vitest';
-import { listRepositoryDirectory, readRepositoryFile, readRepositoryDownload } from '@/server/repository/repositoryFiles';
+import { listRepositoryDirectory, readRepositoryFile, readRepositoryDownload, revealRepositoryFile } from '@/server/repository/repositoryFiles';
 import * as boundedText from '@/server/boundedTextFile';
 import { runRegistry } from '@/server/runs/runRegistry';
 
@@ -56,6 +56,30 @@ it('reads whole bounded UTF-8 files and explains missing, binary, oversized and 
   await expect(readRepositoryFile(directory, '.')).rejects.toThrow(/regular file/);
   await writeFile(path.join(directory, 'large'), 'recovered');
   expect((await readRepositoryFile(directory, 'large')).text).toBe('recovered');
+});
+
+it('sends one verified file URI to the local file manager and reports launch failure', async () => {
+  const directory = await root();
+  const tools = await root();
+  const filename = 'a "file" #1.txt';
+  const log = path.join(tools, 'arguments');
+  const command = path.join(tools, 'gdbus');
+  await writeFile(path.join(directory, filename), 'source');
+  await symlink(path.join(directory, filename), path.join(directory, 'linked'));
+  await writeFile(command, '#!/bin/sh\nprintf "%s\\n" "$@" > "$CODEAI_TEST_FILE_MANAGER_LOG"\n', { mode: 0o700 });
+  vi.stubEnv('PATH', tools);
+  vi.stubEnv('CODEAI_TEST_FILE_MANAGER_LOG', log);
+  try {
+    for (const invalid of ['linked', '..', '.', 'missing']) await expect(revealRepositoryFile(directory, invalid)).rejects.toThrow();
+    await expect(readFile(log)).rejects.toMatchObject({ code: 'ENOENT' });
+    await revealRepositoryFile(directory, filename);
+    const args = (await readFile(log, 'utf8')).trimEnd().split('\n');
+    expect(args.slice(-3)).toEqual([
+      'org.freedesktop.FileManager1.ShowItems', `["file://${directory}/a%20%22file%22%20%231.txt"]`, '""',
+    ]);
+    await writeFile(command, '#!/bin/sh\nexit 1\n');
+    await expect(revealRepositoryFile(directory, filename)).rejects.toMatchObject({ status: 503 });
+  } finally { vi.unstubAllEnvs(); }
 });
 
 it('reads a bounded repository archive with the same path and checkout protections as a file', async () => {

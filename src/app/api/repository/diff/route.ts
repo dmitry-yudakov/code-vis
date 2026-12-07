@@ -22,6 +22,7 @@ export async function GET(request: Request): Promise<Response> {
     const checkout = await getCheckoutRegistry(config.repositoriesRoot, config.repositoryDiscoveryDepth).resolve(checkoutId);
     const tree = await readWorkingTree(checkout.realPath);
     const file = findChangedFile(tree, requestedPath);
+    if (query.get('summary') === '1') return safeJsonResponse({ change: file ?? null });
     if (!file) return safeJsonResponse({ error: 'That file is not in the current change set.' }, { status: 404 });
     return safeJsonResponse({ diff: await readFileDiff(checkout.realPath, file) });
   } catch (error) {

@@ -19,7 +19,11 @@ async function openReview(page: Page, request: APIRequestContext, file = 'review
     ],
   } } }));
   await page.route('**/api/repository/diff?*', route => {
-    const path = new URL(route.request().url()).searchParams.get('path');
+    const query = new URL(route.request().url()).searchParams;
+    const path = query.get('path');
+    if (query.has('summary')) return route.fulfill({ json: { change: {
+      path, status: 'modified', staged: path?.endsWith('.md'), unstaged: true,
+    } } });
     return route.fulfill({ json: { diff: { path,
       ...(path?.endsWith('.md') ? { staged: '@@ -1 +1 @@\n-old title\n+staged title', preview: { markdown } } : {}),
       unstaged: '@@ -1 +1 @@\n-old line\n' + longLine + '\n' + 'x'.repeat(800) + '\n'
@@ -64,6 +68,65 @@ for (const width of [1440, 390]) {
     await expect(fileTabs(page).getByRole('tab')).toHaveCount(2);
   });
 }
+
+test('file actions copy complete source and return from the file to its existing patch', async ({ context, page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.route('**/api/repository/file?*', route => route.fulfill({ json: { file: { path: 'docs/review.md', text: markdown } } }));
+  await openReview(page, request);
+  const review = activeReview(page);
+  await review.getByRole('button', { name: 'Preview', exact: true }).click();
+  await review.getByRole('button', { name: 'Open whole file' }).click();
+  await expect(review.getByRole('heading', { name: 'Complete document' })).toBeVisible();
+  const link = review.getByRole('button', { name: 'Repository link', exact: true });
+  await link.evaluate(element => {
+    window.getSelection()!.selectAllChildren(element);
+    window.addEventListener('contextmenu', event => {
+      document.body.dataset.nativeContextMenu = String(!event.defaultPrevented);
+    }, { once: true });
+  });
+  await link.click({ button: 'right' });
+  await expect(page.locator('body')).toHaveAttribute('data-native-context-menu', 'true');
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('Repository link');
+  await review.getByRole('button', { name: 'Copy file contents' }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(markdown);
+  await review.getByRole('button', { name: 'Open file diff' }).click();
+  await expect(review.getByLabel('Unified diff').last()).toContainText('Changed line 120');
+  await expect(fileTabs(page).getByRole('tab')).toHaveCount(2);
+  await page.route('**/api/repository/diff?*', route => {
+    if (!new URL(route.request().url()).searchParams.has('summary')) return route.fallback();
+    return route.fulfill({ json: { change: null } });
+  });
+  const cleanRead = page.waitForResponse(response => response.url().includes('summary=1'));
+  await review.getByRole('button', { name: 'Open whole file' }).click();
+  await cleanRead;
+  await expect(review.getByRole('button', { name: 'Open file diff' })).toHaveCount(0);
+});
+
+test('show in file manager uses the resolved file and can retry a desktop error', async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  let resolvedCheckout: string | null = null;
+  const reveals: Array<[string | null, string | null]> = [];
+  await page.route('**/api/repository/file?*', route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (route.request().method() === 'POST') {
+      reveals.push([query.get('checkoutId'), query.get('path')]);
+      return route.fulfill(reveals.length === 1
+        ? { status: 503, json: { error: 'The file manager is unavailable.' } }
+        : { status: 204 });
+    }
+    resolvedCheckout = query.get('checkoutId');
+    return route.fulfill({ json: { file: { path: 'package.json', text: '{}' } }, headers: { 'X-CodeAI-File-Reveal': 'available' } });
+  });
+  await openReview(page, request, 'package.json');
+  await activeReview(page).getByRole('button', { name: 'Open whole file' }).click();
+  const reveal = activeReview(page).getByRole('button', { name: 'Show in file manager' });
+  await expect(reveal).toBeInViewport();
+  await reveal.click();
+  await expect(page.getByText('The file manager is unavailable.', { exact: true })).toBeVisible();
+  await reveal.click();
+  await expect.poll(() => reveals).toEqual([[resolvedCheckout, 'package.json'], [resolvedCheckout, 'package.json']]);
+});
 
 for (const theme of ['light', 'dark']) for (const width of [1440, 390]) {
   test(`${theme} ${width}: diff wrapping, Markdown and pane maximize retain tabs and layout`, async ({ page, request }, testInfo) => {
