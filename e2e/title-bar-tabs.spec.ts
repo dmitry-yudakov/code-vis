@@ -6,6 +6,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ArenaSnapshot, CheckoutsResponse, DurableSession, PublicSession } from '../src/shared/types';
 
+test.use({ timezoneId: 'America/Los_Angeles', locale: 'en-US' });
+
 async function openProject(page: Page, request: APIRequestContext, count = 3, visitAll = true) {
   const { checkouts } = await (await request.get('/api/checkouts')).json() as CheckoutsResponse;
   const { project } = await (await request.post('/api/projects', { data: {
@@ -380,11 +382,13 @@ for (const theme of ['Light', 'Dark']) for (const width of [1440, 390]) {
     const snapshot = await (await request.get('/api/arena')).json() as ArenaSnapshot;
     const owner = snapshot.machines.find(machine => machine.sessions.some(item => item.id === sessions[0].id))!;
     const base = owner.sessions.find(item => item.id === sessions[0].id)!;
-    const archive = (title: string, projectId: string | undefined, archivedAt: string) => ({ ...base,
-      id: crypto.randomUUID(), title, projectId, archivedAt, updatedAt: '2026-11-16T12:00:00Z' });
-    owner.archivedSessions = [archive('Older project work', project.id, '2026-11-14T12:00:00Z'),
+    const archive = (title: string, projectId: string | undefined, archivedAt?: string) => ({ ...base,
+      id: crypto.randomUUID(), title, projectId, archivedAt, updatedAt: '2026-11-15T08:05:00Z' });
+    // All three project archives land on the same UTC date but span two local days.
+    owner.archivedSessions = [archive('Older project work', project.id, '2026-11-15T07:55:00Z'),
       archive('Loose work', undefined, '2026-11-16T12:00:00Z'),
-      archive('Newer project work', project.id, '2026-11-15T12:00:00Z')];
+      archive('Legacy project work', project.id),
+      archive('Newer project work', project.id, '2026-11-15T08:15:00Z')];
     const bench = { ...base, id: crypto.randomUUID(), title: 'Set aside for later', benchedAt: '2026-11-15T12:00:00Z' };
     owner.benchedSessions = [bench];
     snapshot.machines.push({ ...owner, machine: { ...owner.machine, id: crypto.randomUUID(), kind: 'remote', label: 'Other machine' },
@@ -400,7 +404,14 @@ for (const theme of ['Light', 'Dark']) for (const width of [1440, 390]) {
     const trigger = page.locator('.session-archive-menu > button');
     await trigger.press('ArrowDown');
     const panel = page.getByRole('region', { name: 'Project sessions', exact: true });
-    await expect(panel.locator('li .MuiListItemText-primary')).toHaveText([bench.title, 'Newer project work', 'Older project work']);
+    await expect(panel.getByRole('heading', { level: 3 })).toHaveText(['Sun, Nov 15, 2026', 'Sat, Nov 14, 2026']);
+    const sunday = panel.getByRole('list', { name: 'Sun, Nov 15, 2026' });
+    const saturday = panel.getByRole('list', { name: 'Sat, Nov 14, 2026' });
+    await expect(sunday.locator('li .MuiListItemText-primary')).toHaveText(['Newer project work', 'Legacy project work']);
+    await expect(sunday.locator('time')).toHaveText(['12:15 AM', '12:05 AM']);
+    await expect(saturday.getByRole('listitem')).toContainText('Older project work');
+    await expect(saturday.locator('time')).toHaveText('11:55 PM');
+    await expect(panel.locator('li .MuiListItemText-primary')).toHaveText([bench.title, 'Newer project work', 'Legacy project work', 'Older project work']);
     if (width < 740) {
       await expect(panel.getByRole('option')).toBeFocused();
       await panel.getByRole('option').press('ArrowDown');
@@ -408,7 +419,13 @@ for (const theme of ['Light', 'Dark']) for (const width of [1440, 390]) {
     const resume = panel.getByRole('button', { name: `Resume ${bench.title}`, exact: true });
     await expect(resume).toBeFocused();
     await resume.press('ArrowDown');
-    await expect(panel.getByRole('button', { name: 'Restore Newer project work', exact: true })).toBeFocused();
+    const newest = sunday.getByRole('button', { name: 'Restore Newer project work', exact: true });
+    const legacy = sunday.getByRole('button', { name: 'Restore Legacy project work', exact: true });
+    await expect(newest).toBeFocused();
+    await newest.press('ArrowDown');
+    await expect(legacy).toBeFocused();
+    await legacy.press('ArrowDown');
+    await expect(saturday.getByRole('button', { name: 'Restore Older project work', exact: true })).toBeFocused();
     expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     const triggerBox = (await trigger.boundingBox())!;
     expect(triggerBox.x + triggerBox.width).toBeLessThanOrEqual(width);
@@ -424,7 +441,7 @@ for (const theme of ['Light', 'Dark']) for (const width of [1440, 390]) {
     await trigger.click();
     await trigger.click();
     await expect(panel.getByRole('alert')).toBeVisible();
-    await expect(panel.locator('li')).toHaveCount(3);
+    await expect(panel.getByRole('listitem')).toHaveCount(4);
     unavailable = false;
     owner.machine.state = 'online';
     await panel.getByRole('button', { name: 'Retry', exact: true }).click();

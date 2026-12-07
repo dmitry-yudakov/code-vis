@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -8,13 +8,29 @@ import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
+import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import type { ArenaSessionSummary } from '@/shared/types';
 import { DesktopPopover, type DesktopPopoverHandle } from '@/features/shell/DesktopPopover';
 import { ShellIcon } from '@/features/shell/ShellIcon';
 import type { WorkspaceRunState } from './WorkspaceTabs';
 
-const closedAt = (session: ArenaSessionSummary) => session.benchedAt || session.archivedAt || session.updatedAt;
+const benchedAt = (session: ArenaSessionSummary) => session.benchedAt || session.updatedAt;
+const archivedAt = (session: ArenaSessionSummary) => session.archivedAt || session.updatedAt;
+const archiveDay = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+const archiveTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+
+function groupByArchiveDay(sessions: ArenaSessionSummary[]) {
+  const groups = new Map<string, ArenaSessionSummary[]>();
+  const sorted = [...sessions].sort((left, right) => Date.parse(archivedAt(right)) - Date.parse(archivedAt(left)));
+  for (const session of sorted) {
+    const day = archiveDay.format(new Date(archivedAt(session)));
+    const group = groups.get(day) ?? [];
+    group.push(session);
+    groups.set(day, group);
+  }
+  return [...groups];
+}
 
 /** Sessions in the header picker belong to the selected project and machine. */
 export function SessionArchivePicker({ archivedSessions, benchedSessions, active, online, refreshError, onRefresh, onRestore }: {
@@ -54,22 +70,16 @@ export function SessionArchivePicker({ archivedSessions, benchedSessions, active
     }
   }
 
-  function sessionList(sessions: ArenaSessionSummary[]) {
-    const sorted = [...sessions].sort((left, right) => Date.parse(closedAt(right)) - Date.parse(closedAt(left)));
-    return <List dense disablePadding>
-      {sorted.map(session => {
-        const action = session.benchedAt ? 'Resume' : 'Restore';
-        return <ListItem key={session.id} disableGutters sx={{ gap: 1, alignItems: 'flex-start' }}>
-          <ListItemText primary={session.title}
-            secondary={`${session.benchedAt ? 'Benched' : 'Archived'} ${new Date(closedAt(session)).toLocaleString()}`}
-            slotProps={{ primary: { sx: { overflowWrap: 'anywhere' } } }} />
-          <Button size="small" aria-label={`${action} ${session.title}`} disabled={!online || Boolean(restoring)}
-            onClick={() => void restore(session)} sx={{ flexShrink: 0, mt: 0.5 }}>
-            {restoring === session.id ? (session.benchedAt ? 'Resuming…' : 'Restoring…') : action}
-          </Button>
-        </ListItem>;
-      })}
-    </List>;
+  function sessionRow(session: ArenaSessionSummary, secondary: ReactNode) {
+    const action = session.benchedAt ? 'Resume' : 'Restore';
+    return <ListItem key={session.id} disableGutters sx={{ gap: 1, alignItems: 'flex-start' }}>
+      <ListItemText primary={session.title} secondary={secondary}
+        slotProps={{ primary: { sx: { overflowWrap: 'anywhere' } } }} />
+      <Button size="small" aria-label={`${action} ${session.title}`} disabled={!online || Boolean(restoring)}
+        onClick={() => void restore(session)} sx={{ flexShrink: 0, mt: 0.5 }}>
+        {restoring === session.id ? (session.benchedAt ? 'Resuming…' : 'Restoring…') : action}
+      </Button>
+    </ListItem>;
   }
 
   return <DesktopPopover key={active ? 'compact' : 'desktop'} control={popover}
@@ -99,11 +109,25 @@ export function SessionArchivePicker({ archivedSessions, benchedSessions, active
       {!online && <Typography role="status" variant="body2" color="text.secondary">This machine is offline.</Typography>}
       {benchLabel && <>
         <Typography variant="subtitle2">{benchLabel}</Typography>
-        {sessionList(benchedSessions)}
+        <List dense disablePadding>
+          {[...benchedSessions].sort((left, right) => Date.parse(benchedAt(right)) - Date.parse(benchedAt(left)))
+            .map(session => sessionRow(session, `Benched ${new Date(benchedAt(session)).toLocaleString()}`))}
+        </List>
       </>}
-      <Typography variant="subtitle2" sx={{ mb: 1 }}>Project archive</Typography>
-      {archivedSessions.length ? sessionList(archivedSessions)
-        : <Typography variant="body2" color="text.secondary">No archived sessions</Typography>}
+      <Typography component="h2" variant="subtitle2" sx={{ mb: 1 }}>Project archive</Typography>
+      {archivedSessions.length ? <Stack spacing={1}>
+        {groupByArchiveDay(archivedSessions).map(([day, sessions]) => <Box key={day}>
+          <Typography component="h3" variant="subtitle2" sx={{ px: 1, py: 0.5, borderRadius: 1, bgcolor: 'action.hover' }}>
+            {day}
+          </Typography>
+          <List dense disablePadding aria-label={day}>
+            {sessions.map(session => {
+              const timestamp = archivedAt(session);
+              return sessionRow(session, <time dateTime={timestamp}>{archiveTime.format(new Date(timestamp))}</time>);
+            })}
+          </List>
+        </Box>)}
+      </Stack> : <Typography variant="body2" color="text.secondary">No archived sessions</Typography>}
     </Box>}
   </DesktopPopover>;
 }
